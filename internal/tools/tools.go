@@ -222,6 +222,12 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	return nil, "", fmt.Errorf("path must be inside workspace/ or tmp/")
 }
 
+// OpenWorkspace returns a confined handle for storing uploaded files.
+func (r *Registry) OpenWorkspace() (*os.Root, error) {
+	root, _, err := r.openPath(".")
+	return root, err
+}
+
 // OpenWorkspaceFile opens a regular media file for the web UI using the same
 // directory identity and symlink checks as the built-in file tools.
 func (r *Registry) OpenWorkspaceFile(path string) (*os.File, error) {

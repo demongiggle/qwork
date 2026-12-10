@@ -21,6 +21,92 @@
   let shownMessages = [];
   let abortCtrl = null;
 
+  const picker = $("file-picker");
+  const attachBtn = $("btn-attach");
+  const status = $("composer-status");
+  const drafts = new Map();
+  let draft = { text: "", files: [] };
+  let submitting = null;
+
+  function chip(name, url, remove) {
+    const el = document.createElement("div");
+    el.className = "file-chip";
+    if (url) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = url;
+      el.append(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = name;
+    label.title = name;
+    el.append(label);
+    if (remove) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "×";
+      btn.setAttribute("aria-label", "Remove " + name);
+      btn.disabled = draft === submitting;
+      btn.onclick = remove;
+      el.append(btn);
+    }
+    return el;
+  }
+
+  function renderDraft() {
+    if (inputEl.value !== draft.text) inputEl.value = draft.text;
+    inputEl.readOnly = draft === submitting;
+    attachBtn.disabled = draft === submitting;
+    $("attachment-list").replaceChildren(...draft.files.map(entry => chip(entry.file.name, entry.url, () => {
+      draft.files.splice(draft.files.indexOf(entry), 1);
+      if (entry.url) URL.revokeObjectURL(entry.url);
+      status.textContent = "";
+      renderDraft();
+      inputEl.focus();
+    })));
+  }
+
+  function useDraft(id, carry = false) {
+    if (!carry) {
+      drafts.set(currentId, draft);
+      draft = drafts.get(id) || { text: "", files: [] };
+    }
+    drafts.set(id, draft);
+    status.textContent = "";
+    renderDraft();
+  }
+
+  function showSentFiles(el, paths) {
+    if (!paths?.length) return;
+    const list = document.createElement("div");
+    list.className = "sent-files";
+    for (const path of paths) {
+      const url = /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path) && path.startsWith("uploads/") ?
+        "/api/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
+      list.append(chip(path.split("/").pop(), url));
+    }
+    el.append(list);
+  }
+
+  inputEl.oninput = () => { draft.text = inputEl.value; };
+  attachBtn.onclick = () => picker.click();
+  picker.onchange = () => {
+    const files = [...picker.files];
+    picker.value = "";
+    const bytes = draft.files.reduce((n, item) => n + item.file.size, 0);
+    if (files.length + draft.files.length > 16 || bytes + files.reduce((n, file) => n + file.size, 0) > 32 * 1024 * 1024) {
+      status.textContent = "Choose up to 16 files totaling 32 MiB or less.";
+      return;
+    }
+    for (const file of files) {
+      const url = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
+      draft.files.push({ file, url });
+    }
+    status.textContent = "";
+    renderDraft();
+    inputEl.focus();
+  };
+
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -132,6 +218,7 @@
       if (m.role === "user") {
         div.className = "msg user";
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
+        showSentFiles(div, m.attachments);
       } else if (m.role === "tool") {
         div.className = "msg tool";
         div.innerHTML = `<div class="role">${esc(toolLabel(m))}</div>` +
@@ -164,6 +251,7 @@
     const r = await api("/api/sessions");
     sessions = await r.json();
     if (selectFirst && !currentId && sessions.length) {
+      useDraft(sessions[0].id);
       currentId = sessions[0].id;
     }
     renderList();
@@ -178,6 +266,7 @@
   }
 
   async function selectSession(id) {
+    if (id !== currentId) useDraft(id);
     currentId = id;
     renderList();
     updateHeader();
@@ -201,6 +290,7 @@
     const r = await api("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const s = await r.json();
     sessions.unshift({ id: s.id, title: s.title, created_at: s.created_at, updated_at: s.updated_at, message_count: 0 });
+    useDraft(s.id, !currentId);
     currentId = s.id;
     renderList();
     updateHeader();
@@ -233,20 +323,27 @@
 
   async function sendPrompt() {
     const prompt = inputEl.value.trim();
-    if (!prompt || sending) return;
+    if ((!prompt && !draft.files.length) || sending) return;
+    const outgoing = draft;
+    submitting = outgoing;
+    renderDraft();
+    status.textContent = outgoing.files.length ? "Uploading files…" : "";
     abortCtrl = new AbortController();
     setSending(true);
     try {
       if (!currentId) await newChat();
-      await streamPrompt(currentId, prompt);
+      await streamPrompt(currentId, prompt, outgoing);
+    } catch (e) {
+      status.textContent = e.message;
     } finally {
+      submitting = null;
+      renderDraft();
       setSending(false);
       inputEl.focus();
     }
   }
 
-  async function streamPrompt(id, prompt) {
-    inputEl.value = "";
+  async function streamPrompt(id, prompt, outgoing) {
     // Keep the in-flight view with its session when the user switches chats.
     const view = document.createElement("div");
     view.className = "stream-view";
@@ -257,6 +354,7 @@
     const user = document.createElement("div");
     user.className = "msg user";
     user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
+    showSentFiles(user, outgoing.files.map(entry => entry.file.name));
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
     thinking.textContent = "Thinking…";
@@ -292,16 +390,34 @@
       if (!frame) frame = requestAnimationFrame(paint);
     }
     try {
+      const headers = { Accept: "text/event-stream" };
+      let body;
+      if (outgoing.files.length) {
+        body = new FormData();
+        body.append("prompt", prompt);
+        for (const { file } of outgoing.files) body.append("files", file);
+      } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({ prompt });
+      }
       const resp = await fetch("/api/sessions/" + encodeURIComponent(id) + "/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
-        body: JSON.stringify({ prompt }),
+        method: "POST", headers, body,
         signal: abortCtrl ? abortCtrl.signal : undefined,
       });
       if (!resp.ok) {
         let msg = resp.status + " " + resp.statusText;
         try { const j = await resp.json(); if (j.error) msg = j.error; } catch {}
         throw new Error(msg);
+      }
+      for (const entry of outgoing.files) {
+        if (entry.url) URL.revokeObjectURL(entry.url);
+      }
+      outgoing.files = [];
+      outgoing.text = "";
+      submitting = null;
+      if (outgoing === draft) {
+        status.textContent = "";
+        renderDraft();
       }
       const ct = resp.headers.get("content-type") || "";
       if (!ct.includes("text/event-stream")) {
@@ -422,6 +538,7 @@
         msgsEl.scrollTop = msgsEl.scrollHeight;
       }
     } finally {
+      if (outgoing === draft && submitting === outgoing) status.textContent = "";
       activeChat = null;
       try { await loadSessions(false); } catch {}
     }
@@ -457,7 +574,13 @@
     if (!currentId) return;
     if (!confirm("Delete this chat?")) return;
     await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
+    for (const entry of draft.files) {
+      if (entry.url) URL.revokeObjectURL(entry.url);
+    }
+    drafts.delete(currentId);
     currentId = null;
+    draft = { text: "", files: [] };
+    renderDraft();
     await loadSessions(true);
     const s = sessions.find((x) => x.id === currentId);
     if (s) await selectSession(s.id);

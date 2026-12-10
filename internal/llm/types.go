@@ -21,11 +21,12 @@ type ToolCall struct {
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content,omitempty"`
-	Name       string     `json:"name,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	Role        string     `json:"role"`
+	Attachments []string   `json:"attachments,omitempty"`
+	Content     string     `json:"content,omitempty"`
+	Name        string     `json:"name,omitempty"`
+	ToolCallID  string     `json:"tool_call_id,omitempty"`
+	ToolCalls   []ToolCall `json:"tool_calls,omitempty"`
 }
 
 // Tool is a JSON-schema style function declaration exposed to the model.

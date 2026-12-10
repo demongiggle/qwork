@@ -45,6 +45,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -539,38 +540,15 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 400, err)
 		return
 	}
-	data, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	var body chatRequest
-	if err := json.Unmarshal(data, &body); err != nil {
-		s.log.Chatf("reject session=%s bad-json err=%v", id, err)
-		writeErr(w, 400, fmt.Errorf("bad JSON: %w", err))
-		return
-	}
-	if strings.TrimSpace(body.Prompt) == "" {
-		s.log.Chatf("reject session=%s empty-prompt", id)
-		writeErr(w, 400, fmt.Errorf("prompt is required"))
-		return
-	}
-
 	// Only one run per session: a second POST /chat while one is in flight
 	// gets 409 so the UI can force cancel-first instead of queueing silently.
-	if s.isActive(id) {
-		s.log.Chatf("reject session=%s busy", id)
-		writeErr(w, 409, fmt.Errorf("chat already running for session %q; cancel first", id))
-		return
-	}
-
-	// Serialize chats on the same session so history can't interleave.
 	lk := s.lockFor(id)
-	lk.Lock()
-	defer lk.Unlock()
-
-	// Re-check after acquiring the mutex (another tab may have started while waiting).
-	if s.isActive(id) {
+	if !lk.TryLock() {
 		s.log.Chatf("reject session=%s busy", id)
 		writeErr(w, 409, fmt.Errorf("chat already running for session %q; cancel first", id))
 		return
 	}
+	defer lk.Unlock()
 
 	sess, err := s.store.Get(id)
 	if err != nil {
@@ -579,25 +557,41 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	message, cleanup, err := s.readChatMessage(w, r)
+	if err != nil {
+		status := http.StatusBadRequest
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeErr(w, status, err)
+		return
+	}
+
 	// Auto-title the first turn so the sidebar is useful.
 	if sess.Title == "New chat" {
-		sess.Title = sessions.DefaultTitle(body.Prompt)
+		sess.Title = sessions.DefaultTitle(message.Content)
+		if strings.TrimSpace(message.Content) == "" && len(message.Attachments) > 0 {
+			sess.Title = sessions.DefaultTitle(path.Base(message.Attachments[0]))
+		}
 	}
-	sess.Messages = append(sess.Messages, llm.Message{Role: "user", Content: body.Prompt})
+	sess.Messages = append(sess.Messages, message)
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
+		cleanup(false)
 		s.log.Chatf("error session=%s save-prompt err=%v", id, err)
 		writeErr(w, 500, err)
 		return
 	}
 
+	cleanup(true)
 	stream := "json"
 	if wantsSSE(r) {
 		stream = "sse"
 	}
 	chatStart := time.Now()
 	s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
-		id, qlog.Preview(body.Prompt, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
+		id, qlog.Preview(message.Content, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
 
 	// Cancellable run: client abort (fetch AbortController) and explicit
 	// POST /cancel both funnel through this context.
@@ -660,11 +654,11 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	}
 	history := make([]llm.Message, 0, len(sess.Messages))
 	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
-	userPrompt := sess.Messages[len(sess.Messages)-1].Content
+	userMessage := sess.Messages[len(sess.Messages)-1]
 	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
-	final, err := ag.Run(ctx, userPrompt)
+	final, err := ag.RunMessage(ctx, userMessage, nil)
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
 			// Best-effort: keep tool steps completed before the cancel so
@@ -734,7 +728,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	if len(sess.Messages) > 0 {
 		history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	}
-	userPrompt := sess.Messages[len(sess.Messages)-1].Content
+	userMessage := sess.Messages[len(sess.Messages)-1]
 
 	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
@@ -748,7 +742,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		},
 	)
 
-	final, err := ag.RunStreaming(ctx, userPrompt, func(delta string) {
+	final, err := ag.RunMessage(ctx, userMessage, func(delta string) {
 		// If the client already went away, drop deltas instead of blocking on a dead pipe.
 		if ctx.Err() != nil {
 			return

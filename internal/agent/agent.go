@@ -145,6 +145,11 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 // RunStreaming emits the provider's text deltas to onText. With a nil
 // callback the agent uses its configured output writer, one line per turn.
 func (a *Agent) RunStreaming(ctx context.Context, userText string, onText llm.StreamCallback) (string, error) {
+	return a.RunMessage(ctx, llm.Message{Role: "user", Content: userText}, onText)
+}
+
+// RunMessage preserves the original prompt and attachments in the transcript.
+func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.StreamCallback) (string, error) {
 	writeTurn := onText == nil && a.out != nil
 	if writeTurn {
 		onText = func(delta string) { io.WriteString(a.out, delta) }
@@ -159,8 +164,8 @@ func (a *Agent) RunStreaming(ctx context.Context, userText string, onText llm.St
 	maxSteps := a.MaxSteps()
 	historyLen := len(a.messages)
 	a.log.Agentf("run start model=%s prompt=%q history=%d maxsteps=%d",
-		a.model, qlog.Preview(userText, 120), historyLen, maxSteps)
-	a.messages = append(a.messages, llm.Message{Role: "user", Content: userText})
+		a.model, qlog.Preview(message.Content, 120), historyLen, maxSteps)
+	a.messages = append(a.messages, message)
 
 	identical := map[string]int{}
 	for step := 0; step < a.MaxSteps(); step++ {
@@ -172,6 +177,11 @@ func (a *Agent) RunStreaming(ctx context.Context, userText string, onText llm.St
 			Model:    a.model,
 			Messages: append([]llm.Message(nil), a.messages...),
 			Tools:    a.tools.EnabledSchemas(),
+		}
+		for i, msg := range req.Messages {
+			if len(msg.Attachments) > 0 {
+				req.Messages[i].Content += "\n\nAttached files in the workspace:\n" + strings.Join(msg.Attachments, "\n")
+			}
 		}
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()

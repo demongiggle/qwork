@@ -28,9 +28,15 @@
     </header>
     <div id="messages" aria-live="polite"></div>
     <footer id="composer">
-      <textarea id="input" rows="3" placeholder="Type a message, Enter to send, Shift+Enter for a new line…"></textarea>
-      <button id="btn-send">Send</button>
-      <button id="btn-cancel" disabled>Cancel</button>
+      <div id="attachment-list" aria-label="Selected files"></div>
+      <textarea id="input" rows="2" aria-label="Message" placeholder="Add a message…"></textarea>
+      <div class="composer-actions">
+        <input type="file" id="file-picker" multiple hidden>
+        <button type="button" id="btn-attach" aria-label="Attach files" title="Attach files">+</button>
+        <span id="composer-status" role="status"></span>
+        <button id="btn-cancel" aria-label="Cancel" title="Cancel" disabled>■</button>
+        <button id="btn-send" aria-label="Send" title="Send">↑</button>
+      </div>
     </footer>
     <div id="hint">Put inputs in workspace/ and find results there. Scratch files go in tmp/.</div>
   </main>

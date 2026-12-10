@@ -75,6 +75,12 @@ On startup the server creates `workspace/`, `tmp/`, and `.qwork/sessions/` under
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
 multi-select delete not yet done.
 
+## File attachments
+
+Choose **+** in the composer to select one or more files. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
+
+On Send, the server saves each original file under `workspace/uploads/`. The transcript records workspace-relative paths, and the model receives those paths with the prompt for use with local tools. Image previews appear in the composer and in saved chats.
+
 ## Rich replies
 
 Put media files in `workspace/` and reference them in assistant messages with Markdown image syntax. For example, `![Experiment](<week 1/demo.webm>)` displays a video player and `![Plot](plot.png)` displays an image. Audio files such as `.mp3` and `.wav` get playback controls too. For HTTPS media, the chat offers a load button showing the host. Local media supports seeking through `GET /api/media/<workspace-relative-path>`.
@@ -114,7 +120,7 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 | GET | `/api/sessions/{id}` | full session (including `messages`) |
 | DELETE | `/api/sessions/{id}` | delete (missing → 404) |
 | POST | `/api/sessions/{id}/rename` | `{title}` → rename |
-| POST | `/api/sessions/{id}/chat` | `{prompt}` → run the agent (see below; 409 if already running) |
+| POST | `/api/sessions/{id}/chat` | JSON `{prompt}` or multipart `prompt` and repeated `files` fields → run the agent (see below; 409 if already running) |
 | POST | `/api/sessions/{id}/cancel` | cancel the running chat → `{cancelled: id}` (404 if idle) |
 
 `{id}` allows only `[A-Za-z0-9_-]` (`..`, slashes → 400/404); it maps to a filename.
