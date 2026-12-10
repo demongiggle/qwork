@@ -197,6 +197,10 @@
   }
 
   // Streaming chat: POST returns SSE (text/event-stream).
+  // The user bubble is appended optimistically FIRST and is never removed:
+  // the server persists the prompt before running the agent, so even when
+  // the run fails (provider down, 500, SSE error) the message stays in the
+  // window and in storage. Success paths replace it via full renderMessages.
   async function sendPrompt() {
     const prompt = inputEl.value.trim();
     if (!prompt || sending) return;
@@ -205,13 +209,13 @@
     sendBtn.disabled = true;
     inputEl.value = "";
 
-    // Optimistic user bubble.
+    // Optimistic user bubble: visible immediately, kept on failure.
     const u = document.createElement("div");
     u.className = "msg user";
     u.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
-    const th = appendThinking();
-    // Move thinking after user bubble (already appended in order).
-    void th;
+    msgsEl.appendChild(u);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+    appendThinking();
 
     // Live assistant bubble for deltas.
     let live = null;
@@ -300,11 +304,27 @@
       }
       await loadSessions(false);
     } catch (e) {
+      // Keep the optimistic user bubble above: the server already persisted
+      // the prompt before running the agent, so the message is not lost.
+      // Turn the thinking row into a permanent error record (drop its id so
+      // the next send gets a fresh #thinking) and keep any partial stream.
       const t = document.getElementById("thinking");
-      if (t) t.textContent = "Error: " + e.message;
-      if (live && liveBody) {
+      if (t) {
+        t.removeAttribute("id");
+        t.classList.remove("thinking");
+        t.classList.add("msg", "assistant", "error");
+        t.textContent = "Error: " + e.message + " — your message above is kept, fix the backend and retry.";
+      } else {
+        const d = document.createElement("div");
+        d.className = "msg assistant error";
+        d.textContent = "Error: " + e.message + " — your message above is kept, fix the backend and retry.";
+        msgsEl.appendChild(d);
+      }
+      if (live && liveBody && live.isConnected) {
         liveBody.innerHTML += `<br><span class="thinking">(interrupted: ${esc(e.message)})</span>`;
       }
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      try { await loadSessions(false); } catch {}
     } finally {
       sending = false;
       sendBtn.disabled = false;

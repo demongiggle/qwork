@@ -92,6 +92,8 @@ body {
 #btn-send:disabled { opacity: .5; }
 #hint { padding: 6px 16px 10px 16px; font-size: 12px; color: var(--muted); background: var(--panel); }
 .thinking { color: var(--muted); font-style: italic; }
+.msg.error { border-color: #dc2626; background: #fef2f2; }
+.msg.error { color: var(--text); }
 @media (max-width: 760px) {
   #sidebar { width: 200px; min-width: 160px; }
 }
