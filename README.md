@@ -74,6 +74,8 @@ Place inputs in `workspace/`. The file tools resolve `report.csv` inside that fo
 
 ## Server
 
+Web replies support `mermaid` diagrams, interactive HTML in `widget` fences, and images, video, and audio via `![description](workspace-relative-file)`. See [rich replies](docs/server.md#rich-replies) for examples.
+
 Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 
 ```text
@@ -118,7 +120,6 @@ All to stderr via `internal/qlog`, never logs `api_key`, prompts preview-trimmed
 ## Limits
 
 - Provider text streams as it arrives; echo is one chunk.
-- Frontend search/filter and `renderLite` (code fences + inline) only, no highlight.
 - Same-session concurrency waits, no 500.
 - Exposing `listen` beyond localhost is at your own risk.
 

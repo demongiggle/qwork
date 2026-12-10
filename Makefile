@@ -70,7 +70,7 @@ dist-linux: $(LINUX_BIN)
 dist-windows: $(WIN_BIN)
 
 # ---- linux package ----
-$(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null)
+$(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null) $(wildcard internal/server/web/* internal/server/web/vendor/*)
 	@mkdir -p $(LINUX_DIR)/bin
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(LINUX_BIN) $(MODULE)
 	cp run.sh $(LINUX_DIR)/run.sh
@@ -81,7 +81,7 @@ $(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find i
 	@echo "[qwork] linux package: $(LINUX_DIR)/ (cp qwork.toml.example qwork.toml, edit, then go)"
 
 # ---- windows package ----
-$(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null)
+$(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null) $(wildcard internal/server/web/* internal/server/web/vendor/*)
 	@mkdir -p $(WIN_DIR)/bin
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(WIN_BIN) $(MODULE)
 	cp run.sh $(WIN_DIR)/run.sh

@@ -102,3 +102,9 @@ body {
 @media (max-width: 760px) {
   #sidebar { width: 200px; min-width: 160px; }
 }
+
+.msg.assistant { max-width: min(860px, 100%); }
+.msg.assistant:has(.rich-frame, video, audio) { width: 100%; }
+.rich-frame { display: block; width: 100%; height: 340px; max-height: 65vh; background: white; border: 1px solid var(--border); border-radius: 6px; }
+.msg .body :is(img, video, audio) { display: block; max-width: 100%; margin: 6px 0; }
+.msg .body :is(img, video) { max-height: 65vh; object-fit: contain; }

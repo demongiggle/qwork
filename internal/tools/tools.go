@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,6 +220,31 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 		return root, rel, nil
 	}
 	return nil, "", fmt.Errorf("path must be inside workspace/ or tmp/")
+}
+
+// OpenWorkspaceFile opens a regular media file for the web UI using the same
+// directory identity and symlink checks as the built-in file tools.
+func (r *Registry) OpenWorkspaceFile(path string) (*os.File, error) {
+	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, `\:`) {
+		return nil, fs.ErrInvalid
+	}
+	name, err := filepath.Localize(path)
+	if err != nil {
+		return nil, err
+	}
+	root, name, err := r.openPath(name)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	return root.Open(name)
 }
 
 func (r *Registry) read(p string, offset, limit int) (string, error) {

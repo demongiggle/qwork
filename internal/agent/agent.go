@@ -84,13 +84,15 @@ func (a *Agent) SetHistory(msgs []llm.Message) {
 	a.messages = cp
 }
 
+const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Both directories are shared across chats."
+
 // New builds an agent with an explicit system prompt.
 func New(provider llm.Provider, model string, tools Toolset, out io.Writer, maxSteps int, system string) *Agent {
 	if maxSteps <= 0 {
 		maxSteps = 32
 	}
 	if system == "" {
-		system = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Both directories are shared across chats."
+		system = DefaultSystem
 	}
 	a := &Agent{provider: provider, model: model, tools: tools, out: out, system: system}
 	a.messages = []llm.Message{{Role: "system", Content: system}}

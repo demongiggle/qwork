@@ -69,11 +69,37 @@ On startup the server creates `workspace/`, `tmp/`, and `.qwork/sessions/` under
   the partial transcript stays on disk and the UI shows `⏹ Cancelled`.
 - Streaming: after sending you see `echo`-like deltas grow in live; a tool call inserts
   a `Calling tool: read …` line; after a run completes, the full transcript is redrawn once.
-- Rendering: pure frontend `renderLite` (``` blocks + `inline` + newlines), no CDN, works offline.
+- Assistant text streams live. When the turn finishes, the browser renders rich content from the saved message.
 - Tool results show the tool name and result length. Select the result summary to expand it.
 
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
 multi-select delete not yet done.
+
+## Rich replies
+
+Put media files in `workspace/` and reference them in assistant messages with Markdown image syntax. For example, `![Experiment](<week 1/demo.webm>)` displays a video player and `![Plot](plot.png)` displays an image. Audio files such as `.mp3` and `.wav` get playback controls too. For HTTPS media, the chat offers a load button showing the host. Local media supports seeking through `GET /api/media/<workspace-relative-path>`.
+
+Use a Mermaid fence for diagrams. The server embeds Mermaid 12.4.1 and loads it on demand. Invalid diagrams display their source.
+
+````markdown
+```mermaid
+flowchart LR
+  Sun --> Panel --> Battery
+```
+````
+
+Use a widget fence for a self-contained interactive example. The frame allows inline scripts and styles and isolates the widget from the chat document. Reopening a chat starts the widget from its original markup.
+
+````markdown
+```widget
+<label>Side length <input id="side" type="range" min="1" max="10" value="3"></label>
+<p>Square area: <output id="area">9</output></p>
+<script>
+  const side = document.querySelector("#side");
+  side.oninput = () => document.querySelector("#area").value = side.value ** 2;
+</script>
+```
+````
 
 ## HTTP API (same-origin, no auth, localhost only by default)
 

@@ -57,8 +57,11 @@ import (
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
-//go:embed web/index.html web/app.js web/style.css
+//go:embed web
 var webFS embed.FS
+
+// The CLI displays plain text. Only web chats advertise rich reply formats.
+const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed images, video, or audio with ![description](filename.ext) using a workspace-relative path or an HTTPS URL. Use angle brackets around paths with spaces. Use ordinary code fences for code examples.`
 
 // Server owns the localhost HTTP front.
 type Server struct {
@@ -151,7 +154,9 @@ func mkDirAll(dir string) error { return os.MkdirAll(dir, 0o755) }
 // Handler returns the HTTP handler (for net/http and tests).
 // It wraps the mux with request logging so every hit shows on stderr:
 // `[qwork:http] POST /api/sessions -> 200 (2ms)`.
-func (s *Server) Handler() http.Handler { return s.loggingMiddleware(s.mux) }
+func (s *Server) Handler() http.Handler {
+	return s.loggingMiddleware(http.NewCrossOriginProtection().Handler(s.mux))
+}
 
 // SetLogger swaps the debug logger (nil = silent).
 func (s *Server) SetLogger(l *qlog.Logger) { s.log = l }
@@ -297,6 +302,9 @@ func (s *Server) routes() {
 	// method/path specificity panics. Methods are checked inside handlers.
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
+	s.mux.HandleFunc("/api/media/", s.handleMedia)
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
@@ -339,6 +347,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
@@ -651,7 +660,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	history := make([]llm.Message, 0, len(sess.Messages))
 	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	userPrompt := sess.Messages[len(sess.Messages)-1].Content
-	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps)
+	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	final, err := ag.Run(ctx, userPrompt)
@@ -726,7 +735,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	userPrompt := sess.Messages[len(sess.Messages)-1].Content
 
-	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps)
+	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	ag.SetToolObserver(

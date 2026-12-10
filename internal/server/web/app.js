@@ -18,6 +18,7 @@
   let currentId = null;
   let sending = false;
   let activeChat = null;
+  let shownMessages = [];
   let abortCtrl = null;
 
   function esc(s) {
@@ -109,8 +110,15 @@
     return `[tool: ${name}${id}]`;
   }
 
-  function renderMessages(msgs) {
-    msgsEl.innerHTML = "";
+  function renderMessages(msgs = []) {
+    msgs = msgs || [];
+    // Keep existing widgets and media mounted while appending a finished turn.
+    const history = activeChat?.history;
+    const appendTurn = activeChat?.id === currentId && activeChat?.view.parentNode === msgsEl && history.length > 0 &&
+      history.length <= msgs.length && history.every((m, i) => JSON.stringify(m) === JSON.stringify(msgs[i]));
+    if (appendTurn) activeChat.view.remove();
+    else msgsEl.replaceChildren();
+    shownMessages = msgs;
     if (!msgs || msgs.length === 0) {
       const d = document.createElement("div");
       d.className = "msg assistant";
@@ -118,7 +126,7 @@
       msgsEl.appendChild(d);
       return;
     }
-    for (const m of msgs) {
+    for (const m of appendTurn ? msgs.slice(history.length) : msgs) {
       if (m.role === "system") continue;
       const div = document.createElement("div");
       if (m.role === "user") {
@@ -131,13 +139,14 @@
           `<div class="body">${renderLite(m.content)}</div></details>`;
       } else {
         div.className = "msg assistant";
-        let inner = `<div class="role">assistant</div><div class="body">${renderLite(m.content)}</div>`;
+        let inner = `<div class="role">assistant</div><div class="body"></div>`;
         if (m.tool_calls && m.tool_calls.length) {
           inner += `<details><summary>Tool calls ×${m.tool_calls.length}</summary><div class="body">` +
             m.tool_calls.map((tc) => esc(`• ${tc.name} ${shortArgs(tc.arguments)}`)).join("<br>") +
             `</div></details>`;
         }
         div.innerHTML = inner;
+        renderAssistant(div.querySelector(".body"), m.content);
       }
       msgsEl.appendChild(div);
     }
@@ -173,7 +182,11 @@
     renderList();
     updateHeader();
     if (activeChat?.id === id) {
-      msgsEl.replaceChildren(activeChat.view);
+      if (activeChat.view.parentNode !== msgsEl) {
+        renderMessages(activeChat.history);
+        if (!activeChat.history.length) msgsEl.replaceChildren();
+        msgsEl.append(activeChat.view);
+      }
       msgsEl.scrollTop = msgsEl.scrollHeight;
       return;
     }
@@ -237,9 +250,9 @@
     // Keep the in-flight view with its session when the user switches chats.
     const view = document.createElement("div");
     view.className = "stream-view";
-    view.append(...msgsEl.childNodes);
+    if (!shownMessages?.length) msgsEl.replaceChildren();
     msgsEl.appendChild(view);
-    activeChat = { id, view };
+    activeChat = { id, view, history: shownMessages || [] };
 
     const user = document.createElement("div");
     user.className = "msg user";
@@ -405,7 +418,7 @@
       error.textContent = "Error: " + e.message;
       view.appendChild(error);
       if (view.isConnected) {
-        msgsEl.replaceChildren(...view.childNodes);
+        view.replaceWith(...view.childNodes);
         msgsEl.scrollTop = msgsEl.scrollHeight;
       }
     } finally {
