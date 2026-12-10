@@ -112,7 +112,9 @@ Windows: `bin\python-dist\python.exe -m pip install requests`, same deal — wri
 
 ## Why this makes ./bin/python just work
 
-`qwork`'s `shell` tool spawns subprocesses via `os/exec` and inherits `qwork`'s `PATH`.
+`qwork`'s `shell` tool runs commands with `cmd.exe` on Windows and `sh` on Unix.
+On Windows, use a drive-letter path for the workspace. For a network share, use a mapped drive.
+The shell inherits `qwork`'s `PATH`.
 The launcher prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
 `python` in the shell or the agent's `shell` tool runs `python script.py`,
 what gets found is the portable copy.

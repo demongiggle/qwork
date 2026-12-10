@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -88,7 +87,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "shell", Description: "Run a shell command, return combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"command": strParam("sh -c command string."),
+				"command": strParam(shellCommandDescription),
 			},
 			"required": []string{"command"},
 		}},
@@ -242,7 +241,10 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, shellTimout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd, err := r.shellCommand(ctx, command)
+	if err != nil {
+		return "", err
+	}
 	cmd.Dir = r.root
 	out, err := cmd.CombinedOutput()
 	s := string(out)

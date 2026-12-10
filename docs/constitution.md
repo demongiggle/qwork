@@ -17,6 +17,7 @@
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
 - Tools' `read / write / shell` are confined to the working directory by default.
+- Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
 ## Article 3: Config and output may only live inside the working directory
 

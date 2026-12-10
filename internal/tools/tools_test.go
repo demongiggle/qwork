@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -116,14 +117,10 @@ func TestPathEscapesRejected(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	ctx := context.Background()
 
-	for _, p := range []string{"../escape.txt", "../../etc/passwd", "/etc/passwd", "/tmp/qwork-escape-test"} {
+	for _, p := range []string{"../escape.txt", filepath.Join(t.TempDir(), "escape.txt")} {
 		res, err := r.ExecuteDetailed(ctx, call("write", map[string]any{"path": p, "content": "x"}))
 		_ = err
 		if !res.IsError {
-			// Absolute paths under root are allowed via Join? No — resolve
-			// rejects anything whose Rel escapes root. /etc/passwd must fail.
-			// But /tmp/... on same root? TempDir is under /tmp, so /tmp/qwork-escape-test
-			// escapes the per-test root and must also fail.
 			t.Fatalf("path %q should escape, got %+v", p, res)
 		}
 		// read side too
@@ -162,11 +159,11 @@ func TestShell(t *testing.T) {
 	}
 
 	// Failing command: output captured + IsError (ExecuteDetailed maps err to result).
-	res, _ = r.ExecuteDetailed(ctx, call("shell", map[string]any{"command": "echo out; exit 3"}))
+	res, _ = r.ExecuteDetailed(ctx, call("shell", map[string]any{"command": "echo out 1>&2 && exit 3"}))
 	if !res.IsError {
 		t.Fatalf("exit 3 should be IsError, got %+v", res)
 	}
-	if !strings.Contains(res.Content, "out") {
+	if !strings.Contains(res.Content, "out") || !strings.Contains(res.Content, "exit status 3") {
 		t.Fatalf("failing output lost: %q", res.Content)
 	}
 }
@@ -174,16 +171,19 @@ func TestShell(t *testing.T) {
 func TestShellRunsInRoot(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	ctx := context.Background()
-	res, err := r.ExecuteDetailed(ctx, call("shell", map[string]any{"command": "pwd"}))
-	if err != nil || res.IsError {
-		t.Fatalf("pwd: %+v err=%v", res, err)
+	if err := os.WriteFile(filepath.Join(r.root, "file & name.txt"), []byte("workspace"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	// pwd should equal root (symlink-evaluated on some OSes; compare Clean).
-	if strings.TrimSpace(res.Content) != filepath.Clean(r.root) {
-		// Allow /private prefix on macOS.
-		if !strings.HasSuffix(strings.TrimSpace(res.Content), strings.TrimPrefix(filepath.Clean(r.root), "/private")) {
-			t.Fatalf("pwd = %q, root = %q", res.Content, r.root)
-		}
+	command := `cat "file & name.txt"`
+	if runtime.GOOS == "windows" {
+		command = `type "file & name.txt"`
+	}
+	res, err := r.ExecuteDetailed(ctx, call("shell", map[string]any{"command": command}))
+	if err != nil || res.IsError {
+		t.Fatalf("read workspace file: %+v err=%v", res, err)
+	}
+	if res.Content != "workspace" {
+		t.Fatalf("workspace file content = %q", res.Content)
 	}
 }
 
