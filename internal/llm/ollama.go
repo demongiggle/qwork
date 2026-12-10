@@ -54,6 +54,11 @@ func (p *Ollama) SetThinkingLevel(level string) error {
 func (p *Ollama) ThinkingLevel() string { return p.thinkingLevel }
 
 // Complete implements llm.Provider via POST /api/chat, stream:false.
+//
+// Transient overload (HTTP 429/502/503/504, e.g. ollama's 503 "server busy,
+// maximum pending requests exceeded") is retried with exponential backoff
+// (see retry.go) so a full queue waits instead of killing the chat.
+// Permanent errors (400/401/404, 500, connection refused) fail fast.
 func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallback) (Response, error) {
 	messages := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
@@ -103,80 +108,116 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 	if err != nil {
 		return Response{}, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/chat", bytes.NewReader(payload))
-	if err != nil {
-		return Response{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return Response{}, fmt.Errorf("ollama: %w (is ollama running at %s?)", err, p.baseURL)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	var lastErr error
+	for attempt := 1; attempt <= retryMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Response{}, err
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/chat", bytes.NewReader(payload))
+		if err != nil {
+			return Response{}, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			lastErr = fmt.Errorf("ollama: %w (is ollama running at %s?)", err, p.baseURL)
+			if isRetryableNetError(err) && attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, 0)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			return Response{}, lastErr
+		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return Response{}, fmt.Errorf("ollama: provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
-	}
-	var wire struct {
-		Message struct {
-			Role      string `json:"role"`
-			Content   string `json:"content"`
-			ToolCalls []struct {
-				Function struct {
-					Name      string          `json:"name"`
-					Arguments json.RawMessage `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"message"`
-		PromptEvalCount *int   `json:"prompt_eval_count"`
-		EvalCount       *int   `json:"eval_count"`
-		Error           string `json:"error"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return Response{}, fmt.Errorf("decode ollama response: %w", err)
-	}
-	if wire.Error != "" {
-		return Response{}, fmt.Errorf("ollama: %s", wire.Error)
-	}
-	out := Message{Role: "assistant"}
-	if wire.Message.Role != "" {
-		out.Role = wire.Message.Role
-	}
-	out.Content = wire.Message.Content
-	for _, tc := range wire.Message.ToolCalls {
-		args := tc.Function.Arguments
-		if len(bytes.TrimSpace(args)) == 0 {
-			args = json.RawMessage(`{}`)
-		} else if strings.HasPrefix(strings.TrimSpace(string(args)), `"`) {
-			// Some models return arguments as a JSON-encoded string.
-			var s string
-			if err := json.Unmarshal(args, &s); err == nil {
-				if strings.TrimSpace(s) == "" {
-					args = json.RawMessage(`{}`)
-				} else {
-					var v any
-					if err := json.Unmarshal([]byte(s), &v); err == nil {
-						args = json.RawMessage(s)
-					} else {
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+		status, code := resp.Status, resp.StatusCode
+		resp.Body.Close()
+		if code < 200 || code >= 300 {
+			lastErr = fmt.Errorf("ollama: provider returned %s: %s", status, strings.TrimSpace(string(data)))
+			if isRetryableHTTPStatus(code) && attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, retryAfter)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			if attempt > 1 {
+				return Response{}, fmt.Errorf("%w (after %d attempts)", lastErr, attempt)
+			}
+			return Response{}, lastErr
+		}
+		var wire struct {
+			Message struct {
+				Role      string `json:"role"`
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Function struct {
+						Name      string          `json:"name"`
+						Arguments json.RawMessage `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+			PromptEvalCount *int   `json:"prompt_eval_count"`
+			EvalCount       *int   `json:"eval_count"`
+			Error           string `json:"error"`
+		}
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return Response{}, fmt.Errorf("decode ollama response: %w", err)
+		}
+		if wire.Error != "" {
+			lastErr = fmt.Errorf("ollama: %s", wire.Error)
+			if isRetryableWireError(wire.Error) && attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, 0)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			if attempt > 1 {
+				return Response{}, fmt.Errorf("%w (after %d attempts)", lastErr, attempt)
+			}
+			return Response{}, lastErr
+		}
+		out := Message{Role: "assistant"}
+		if wire.Message.Role != "" {
+			out.Role = wire.Message.Role
+		}
+		out.Content = wire.Message.Content
+		for _, tc := range wire.Message.ToolCalls {
+			args := tc.Function.Arguments
+			if len(bytes.TrimSpace(args)) == 0 {
+				args = json.RawMessage(`{}`)
+			} else if strings.HasPrefix(strings.TrimSpace(string(args)), `"`) {
+				// Some models return arguments as a JSON-encoded string.
+				var s string
+				if err := json.Unmarshal(args, &s); err == nil {
+					if strings.TrimSpace(s) == "" {
 						args = json.RawMessage(`{}`)
+					} else {
+						var v any
+						if err := json.Unmarshal([]byte(s), &v); err == nil {
+							args = json.RawMessage(s)
+						} else {
+							args = json.RawMessage(`{}`)
+						}
 					}
 				}
 			}
+			out.ToolCalls = append(out.ToolCalls, ToolCall{Name: tc.Function.Name, Arguments: args})
 		}
-		out.ToolCalls = append(out.ToolCalls, ToolCall{Name: tc.Function.Name, Arguments: args})
-	}
-	var usage *Usage
-	if wire.PromptEvalCount != nil || wire.EvalCount != nil {
-		usage = &Usage{}
-		if wire.PromptEvalCount != nil {
-			usage.InputTokens = *wire.PromptEvalCount
+		var usage *Usage
+		if wire.PromptEvalCount != nil || wire.EvalCount != nil {
+			usage = &Usage{}
+			if wire.PromptEvalCount != nil {
+				usage.InputTokens = *wire.PromptEvalCount
+			}
+			if wire.EvalCount != nil {
+				usage.OutputTokens = *wire.EvalCount
+			}
 		}
-		if wire.EvalCount != nil {
-			usage.OutputTokens = *wire.EvalCount
+		if onText != nil && out.Content != "" {
+			onText(out.Content)
 		}
+		return Response{Message: out, Usage: usage}, nil
 	}
-	if onText != nil && out.Content != "" {
-		onText(out.Content)
-	}
-	return Response{Message: out, Usage: usage}, nil
+	return Response{}, lastErr
 }

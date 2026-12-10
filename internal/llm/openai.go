@@ -97,6 +97,10 @@ type openAIMessageWire struct {
 }
 
 // Complete implements llm.Provider: one non-streamed chat turn.
+//
+// Transient overload (HTTP 429/502/503/504) is retried with exponential
+// backoff (see retry.go); permanent errors (400/401/404, 500) fail fast.
+// OpenCodeGo delegates here, so it inherits the same behavior.
 func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText StreamCallback) (Response, error) {
 	messages := make([]openAIMessageWire, 0, len(req.Messages))
 	for _, m := range req.Messages {
@@ -145,67 +149,93 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 	if err != nil {
 		return Response{}, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return Response{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	if p.userAgent != "" {
-		httpReq.Header.Set("User-Agent", p.userAgent)
-	}
-	if p.sessionID != "" {
-		httpReq.Header.Set("x-opencode-session", p.sessionID)
-	}
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return Response{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	var lastErr error
+	for attempt := 1; attempt <= retryMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Response{}, err
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
+		if err != nil {
+			return Response{}, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		if p.userAgent != "" {
+			httpReq.Header.Set("User-Agent", p.userAgent)
+		}
+		if p.sessionID != "" {
+			httpReq.Header.Set("x-opencode-session", p.sessionID)
+		}
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			lastErr = err
+			if isRetryableNetError(err) && attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, 0)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			return Response{}, lastErr
+		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return Response{}, fmt.Errorf("%s: provider returned %s: %s", p.kind, resp.Status, strings.TrimSpace(string(data)))
-	}
-	var wire struct {
-		Choices []struct {
-			Message struct {
-				Role      string               `json:"role"`
-				Content   string               `json:"content"`
-				ToolCalls []openAIToolCallWire `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage *Usage `json:"usage"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return Response{}, fmt.Errorf("decode %s response: %w", p.kind, err)
-	}
-	if len(wire.Choices) == 0 {
-		return Response{}, fmt.Errorf("%s: empty choices", p.kind)
-	}
-	choice := wire.Choices[0].Message
-	out := Message{Role: "assistant"}
-	if choice.Role != "" {
-		out.Role = choice.Role
-	}
-	out.Content = choice.Content
-	for _, tc := range choice.ToolCalls {
-		args := json.RawMessage(tc.Function.Arguments)
-		if len(bytes.TrimSpace(args)) == 0 {
-			args = json.RawMessage(`{}`)
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+		status, code := resp.Status, resp.StatusCode
+		resp.Body.Close()
+		if code < 200 || code >= 300 {
+			lastErr = fmt.Errorf("%s: provider returned %s: %s", p.kind, status, strings.TrimSpace(string(data)))
+			if isRetryableHTTPStatus(code) && attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, retryAfter)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			if attempt > 1 {
+				return Response{}, fmt.Errorf("%w (after %d attempts)", lastErr, attempt)
+			}
+			return Response{}, lastErr
 		}
-		// Validate it is JSON; fall back to {} on garbage.
-		var v any
-		if err := json.Unmarshal(args, &v); err != nil {
-			args = json.RawMessage(`{}`)
+		var wire struct {
+			Choices []struct {
+				Message struct {
+					Role      string               `json:"role"`
+					Content   string               `json:"content"`
+					ToolCalls []openAIToolCallWire `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+			Usage *Usage `json:"usage"`
 		}
-		out.ToolCalls = append(out.ToolCalls, ToolCall{
-			ID: tc.ID, Name: tc.Function.Name, Arguments: args,
-		})
+		if err := json.Unmarshal(data, &wire); err != nil {
+			return Response{}, fmt.Errorf("decode %s response: %w", p.kind, err)
+		}
+		if len(wire.Choices) == 0 {
+			return Response{}, fmt.Errorf("%s: empty choices", p.kind)
+		}
+		choice := wire.Choices[0].Message
+		out := Message{Role: "assistant"}
+		if choice.Role != "" {
+			out.Role = choice.Role
+		}
+		out.Content = choice.Content
+		for _, tc := range choice.ToolCalls {
+			args := json.RawMessage(tc.Function.Arguments)
+			if len(bytes.TrimSpace(args)) == 0 {
+				args = json.RawMessage(`{}`)
+			}
+			// Validate it is JSON; fall back to {} on garbage.
+			var v any
+			if err := json.Unmarshal(args, &v); err != nil {
+				args = json.RawMessage(`{}`)
+			}
+			out.ToolCalls = append(out.ToolCalls, ToolCall{
+				ID: tc.ID, Name: tc.Function.Name, Arguments: args,
+			})
+		}
+		if onText != nil && out.Content != "" {
+			onText(out.Content)
+		}
+		return Response{Message: out, Usage: wire.Usage}, nil
 	}
-	if onText != nil && out.Content != "" {
-		onText(out.Content)
-	}
-	return Response{Message: out, Usage: wire.Usage}, nil
+	return Response{}, lastErr
 }
