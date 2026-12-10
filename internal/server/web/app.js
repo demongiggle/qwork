@@ -325,15 +325,26 @@
     const prompt = inputEl.value.trim();
     if ((!prompt && !draft.files.length) || sending) return;
     const outgoing = draft;
-    submitting = outgoing;
+    const files = outgoing.files.slice();
+    outgoing.text = "";
+    outgoing.files = [];
+    submitting = files.length ? outgoing : null;
     renderDraft();
-    status.textContent = outgoing.files.length ? "Uploading files…" : "";
+    status.textContent = files.length ? "Uploading files…" : "";
     abortCtrl = new AbortController();
     setSending(true);
     try {
       if (!currentId) await newChat();
-      await streamPrompt(currentId, prompt, outgoing);
+      await streamPrompt(currentId, prompt, outgoing, files);
     } catch (e) {
+      if (!outgoing.text && !outgoing.files.length) {
+        outgoing.text = prompt;
+        outgoing.files = files;
+      } else {
+        for (const entry of files) {
+          if (entry.url) URL.revokeObjectURL(entry.url);
+        }
+      }
       status.textContent = e.message;
     } finally {
       submitting = null;
@@ -343,7 +354,7 @@
     }
   }
 
-  async function streamPrompt(id, prompt, outgoing) {
+  async function streamPrompt(id, prompt, outgoing, files) {
     // Keep the in-flight view with its session when the user switches chats.
     const view = document.createElement("div");
     view.className = "stream-view";
@@ -354,7 +365,7 @@
     const user = document.createElement("div");
     user.className = "msg user";
     user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
-    showSentFiles(user, outgoing.files.map(entry => entry.file.name));
+    showSentFiles(user, files.map(entry => entry.file.name));
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
     thinking.textContent = "Thinking…";
@@ -389,13 +400,14 @@
       text += delta;
       if (!frame) frame = requestAnimationFrame(paint);
     }
+    let accepted = false;
     try {
       const headers = { Accept: "text/event-stream" };
       let body;
-      if (outgoing.files.length) {
+      if (files.length) {
         body = new FormData();
         body.append("prompt", prompt);
-        for (const { file } of outgoing.files) body.append("files", file);
+        for (const { file } of files) body.append("files", file);
       } else {
         headers["Content-Type"] = "application/json";
         body = JSON.stringify({ prompt });
@@ -409,11 +421,10 @@
         try { const j = await resp.json(); if (j.error) msg = j.error; } catch {}
         throw new Error(msg);
       }
-      for (const entry of outgoing.files) {
+      accepted = true;
+      for (const entry of files) {
         if (entry.url) URL.revokeObjectURL(entry.url);
       }
-      outgoing.files = [];
-      outgoing.text = "";
       submitting = null;
       if (outgoing === draft) {
         status.textContent = "";
@@ -509,6 +520,17 @@
     } catch (e) {
       finishBubble();
       try { thinking.remove(); } catch {}
+      if (!accepted) {
+        if (!outgoing.text && !outgoing.files.length) {
+          outgoing.text = prompt;
+          outgoing.files = files;
+          if (outgoing === draft) renderDraft();
+        } else {
+          for (const entry of files) {
+            if (entry.url) URL.revokeObjectURL(entry.url);
+          }
+        }
+      }
       if ((e && e.name === "AbortError") || (abortCtrl && abortCtrl.signal && abortCtrl.signal.aborted)) {
         const note = document.createElement("div");
         note.className = "msg assistant cancelled";

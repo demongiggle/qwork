@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -150,4 +151,51 @@ func TestChatBusy409AndCancel(t *testing.T) {
 	if m0["role"] != "user" {
 		t.Fatalf("first msg after cancel = %v, want user", m0)
 	}
+}
+
+func TestChatSSEFlushesHeadersBeforeModelReplies(t *testing.T) {
+	srv, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp := &blockProvider{started: make(chan struct{})}
+	srv.provider = bp
+	id := createSessionForCancel(t, srv)
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/sessions/"+id+"/chat", strings.NewReader(`{"prompt":"think"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+
+	respCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		respCh <- resp
+	}()
+
+	// Response headers must arrive while the provider is still blocked thinking.
+	select {
+	case err := <-errCh:
+		t.Fatalf("SSE request failed: %v", err)
+	case resp := <-respCh:
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+			t.Fatalf("unexpected SSE headers: status=%d ct=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SSE headers did not flush before model replied")
+	}
+
+	// Unblock provider by cancelling the run.
+	srv.cancelRun(id)
 }

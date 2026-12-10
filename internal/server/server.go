@@ -715,6 +715,10 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		writeErr(w, 500, fmt.Errorf("streaming not supported"))
 		return
 	}
+	// Flush SSE response headers immediately so the client knows the prompt
+	// and any uploaded files were accepted before the model finishes thinking.
+	w.WriteHeader(http.StatusOK)
+	fl.Flush()
 
 	send := func(event string, v any) bool {
 		data, err := json.Marshal(v)
