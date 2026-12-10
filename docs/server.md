@@ -70,7 +70,7 @@ On startup the server creates `workspace/`, `tmp/`, and `.qwork/sessions/` under
 - Streaming: after sending you see `echo`-like deltas grow in live; a tool call inserts
   a `Calling tool: read …` line; after a run completes, the full transcript is redrawn once.
 - Rendering: pure frontend `renderLite` (``` blocks + `inline` + newlines), no CDN, works offline.
-- Tool results land in a yellow dashed box: `[tool: name · id]` + result length, expanded by default.
+- Tool results show the tool name and result length. Select the result summary to expand it.
 
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
 multi-select delete not yet done.

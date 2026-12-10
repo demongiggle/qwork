@@ -127,7 +127,7 @@
       } else if (m.role === "tool") {
         div.className = "msg tool";
         div.innerHTML = `<div class="role">${esc(toolLabel(m))}</div>` +
-          `<details open><summary>Result (${(m.content || "").length} chars)</summary>` +
+          `<details><summary>Result (${(m.content || "").length} chars)</summary>` +
           `<div class="body">${renderLite(m.content)}</div></details>`;
       } else {
         div.className = "msg assistant";
