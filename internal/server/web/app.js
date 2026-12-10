@@ -85,7 +85,7 @@
       d.textContent = s.title || "(untitled)";
       const m = document.createElement("div");
       m.className = "m";
-      m.textContent = `${s.message_count} 則 · ${fmtTime(s.updated_at)}`;
+      m.textContent = `${s.message_count} messages · ${fmtTime(s.updated_at)}`;
       div.appendChild(d);
       div.appendChild(m);
       div.onclick = () => selectSession(s.id);
@@ -95,7 +95,7 @@
       const empty = document.createElement("div");
       empty.className = "m";
       empty.style.padding = "8px";
-      empty.textContent = "沒有對話，按「＋ 新對話」開始。";
+      empty.textContent = "No chats yet — press the + New chat button to start.";
       listEl.appendChild(empty);
     }
   }
@@ -111,7 +111,7 @@
     if (!msgs || msgs.length === 0) {
       const d = document.createElement("div");
       d.className = "msg assistant";
-      d.innerHTML = `<div class="role">assistant</div><div class="body">哈囉，我是本機跑的 qwork。問我任何事，需要讀檔或跑指令我會自己呼叫工具。</div>`;
+      d.innerHTML = `<div class="role">assistant</div><div class="body">Hi, I'm qwork running locally. Ask me anything — if I need to read files or run commands, I'll call tools myself.</div>`;
       msgsEl.appendChild(d);
       return;
     }
@@ -124,13 +124,13 @@
       } else if (m.role === "tool") {
         div.className = "msg tool";
         div.innerHTML = `<div class="role">${esc(toolLabel(m))}</div>` +
-          `<details open><summary>結果（${(m.content || "").length} 字）</summary>` +
+          `<details open><summary>Result (${(m.content || "").length} chars)</summary>` +
           `<div class="body">${renderLite(m.content)}</div></details>`;
       } else {
         div.className = "msg assistant";
         let inner = `<div class="role">assistant</div><div class="body">${renderLite(m.content)}</div>`;
         if (m.tool_calls && m.tool_calls.length) {
-          inner += `<details><summary>呼叫工具 x${m.tool_calls.length}</summary><div class="body">` +
+          inner += `<details><summary>Tool calls ×${m.tool_calls.length}</summary><div class="body">` +
             m.tool_calls.map((tc) => esc(`• ${tc.name} ${shortArgs(tc.arguments)}`)).join("<br>") +
             `</div></details>`;
         }
@@ -160,7 +160,7 @@
 
   function updateHeader() {
     const s = sessions.find((x) => x.id === currentId);
-    titleEl.textContent = s ? s.title : "選擇或開新對話";
+    titleEl.textContent = s ? s.title : "Select or start a new chat";
     renameBtn.disabled = !currentId;
     deleteBtn.disabled = !currentId;
   }
@@ -190,7 +190,7 @@
     const div = document.createElement("div");
     div.className = "msg assistant thinking";
     div.id = "thinking";
-    div.textContent = "思考中…（本機 agent 跑 loop + 工具）";
+    div.textContent = "Thinking… (local agent running loop + tools)";
     msgsEl.appendChild(div);
     msgsEl.scrollTop = msgsEl.scrollHeight;
     return div;
@@ -281,7 +281,7 @@
             ensureLive();
             const d = document.createElement("div");
             d.className = "thinking";
-            d.textContent = `呼叫工具：${payload.name || "tool"} …`;
+            d.textContent = `Calling tool: ${payload.name || "tool"} …`;
             msgsEl.appendChild(d);
           } else if (ev === "done") {
             donePayload = payload;
@@ -301,9 +301,9 @@
       await loadSessions(false);
     } catch (e) {
       const t = document.getElementById("thinking");
-      if (t) t.textContent = "出錯了：" + e.message;
+      if (t) t.textContent = "Error: " + e.message;
       if (live && liveBody) {
-        liveBody.innerHTML += `<br><span class="thinking">（中斷：${esc(e.message)}）</span>`;
+        liveBody.innerHTML += `<br><span class="thinking">(interrupted: ${esc(e.message)})</span>`;
       }
     } finally {
       sending = false;
@@ -324,7 +324,7 @@
   renameBtn.onclick = async () => {
     if (!currentId) return;
     const cur = sessions.find((x) => x.id === currentId);
-    const v = prompt("改名：", cur ? cur.title : "");
+    const v = prompt("Rename chat:", cur ? cur.title : "");
     if (v === null) return;
     const r = await api("/api/sessions/" + encodeURIComponent(currentId) + "/rename", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: v }),
@@ -335,7 +335,7 @@
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;
-    if (!confirm("確定刪除這個對話？")) return;
+    if (!confirm("Delete this chat?")) return;
     await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
     currentId = null;
     await loadSessions(true);

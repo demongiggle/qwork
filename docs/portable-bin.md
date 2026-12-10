@@ -1,41 +1,43 @@
-# 可攜 ./bin 與啟動殼
+# Portable ./bin and launchers
 
-> 位階：憲法（`constitution.md`）之下，實作細節。
-> 憲法第 1、2 條說整包目錄帶著跑、資料跟著 `cwd` 走，
-> 這份文件規定「跟著跑的工具」放哪裡、怎麼被找到。
+> Rank: under the constitution (`constitution.md`); implementation details.
+> Articles 1 and 2 of the constitution say the whole directory travels and data follows `cwd`;
+> this document defines where the carried-along tools live and how they get found.
 
-## 概念
+## Concept
 
-`qwork` 要呼叫外部工具（例如 `python`）時，不假設目標機器有開發環境。
-做法是：整包目錄裡自帶一個 `./bin`，要用的工具丟進去，啟動時把它放到 `PATH` 最前面。
+When `qwork` needs to call an external tool (e.g. `python`), it does not assume the
+target machine has a dev environment. The approach: the directory carries its own
+`./bin`, the tools it needs go in there, and the launcher puts it first on `PATH`
+at startup.
 
 ```text
-<workdir>/                 你帶著跑的整包
-  run.sh                  Linux / macOS 啟動殼
-  run.bat                 Windows 啟動殼
+<workdir>/                 the directory you carry around
+  run.sh                  Linux / macOS launcher
+  run.bat                 Windows launcher
   bin/
-    qwork / qwork.exe     主程式
-    python-dist/          自動下載的 standalone python（自帶 pip）
-      bin/python3         Linux/macOS 本體
-      python.exe          Windows 本體
-    python / python3      你自己放的也行（舊用法，有就優先用，不覆寫）
-    ffmpeg / ...          其他你想帶的工具
-  qwork.toml              設定，跟著目錄走
-  .qwork/                 執行期產出
+    qwork / qwork.exe     main binary
+    python-dist/          auto-downloaded standalone python (with pip)
+      bin/python3         Linux/macOS binary
+      python.exe          Windows binary
+    python / python3      your own drops work too (legacy layout, respected if present, never overwritten)
+    ffmpeg / ...          any other tool you want to carry
+  qwork.toml              config, travels with the directory
+  .qwork/                 runtime output
 ```
 
-- `binary` 放哪都行，但可攜工具一律放 `<workdir>/bin`。
-- 啟動殼只做三件事：`確保 python 在` + `PATH="<script dir>/bin:..."` + 啟動主程式。
-- 不 `cd`，工作目錄維持你的 `cwd`（憲法第 2 條）。
+- The `binary` itself can live anywhere, but portable tools always go in `<workdir>/bin`.
+- The launchers do exactly three things: `ensure python is present` + `PATH="<script dir>/bin:..."` + launch the main binary.
+- They do not `cd`; the working directory stays your `cwd` (constitution Article 2).
 
-## 兩個啟動殼
+## The two launchers
 
-| 平台 | 檔案 | 做法 |
-|------|------|------|
-| Linux / macOS | `run.sh` | `BIN_DIR="$(script dir)/bin"`，`PATH="$BIN_DIR:$PYDIST/bin:$PATH"`，`exec "$BIN_DIR/qwork" "$@"` |
-| Windows (cmd) | `run.bat` | `BIN_DIR=%~dp0bin`，`PATH=%BIN_DIR%;%PYDIR%;%PYDIR%\Scripts;%PATH%`，`"%BIN_DIR%\qwork.exe" %*` |
+| Platform | File | Behavior |
+|----------|------|----------|
+| Linux / macOS | `run.sh` | `BIN_DIR="$(script dir)/bin"`, `PATH="$BIN_DIR:$PYDIST/bin:$PATH"`, `exec "$BIN_DIR/qwork" "$@"` |
+| Windows (cmd) | `run.bat` | `BIN_DIR=%~dp0bin`, `PATH=%BIN_DIR%;%PYDIR%;%PYDIR%\Scripts;%PATH%`, `"%BIN_DIR%\qwork.exe" %*` |
 
-用法一樣，只是副檔名不同：
+Usage is identical, only the extension differs:
 
 ```sh
 # Linux
@@ -47,121 +49,122 @@ run.bat "hello qwork"
 run.bat --version
 ```
 
-參數原樣轉交給 `qwork`，所以 `-config / -provider / -model / -root` 都能用：
+Arguments are passed through to `qwork` verbatim, so `-config / -provider / -model / -root` all work:
 
 ```sh
 ./run.sh -provider ollama -model llama3.1 "hi"
 ```
 
-## 自動下載 standalone python3
+## Auto-download of standalone python3
 
-第一次啟動時，如果 `./bin` 裡還沒有 python，啟動殼會自動下載：
+On first launch, if `./bin` has no python yet, the launcher downloads it automatically:
 
 ```text
-來源：astral-sh/python-build-standalone（GitHub releases）
+Source: astral-sh/python-build-standalone (GitHub releases)
   Linux x86_64: cpython-3.12.16+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz
   Windows x86_64: cpython-...-x86_64-pc-windows-msvc-install_only.tar.gz
-  macOS / ARM64 / musl（Alpine）會按 uname 自動切 triple
-版本：預設 3.12.16（QWORK_PYTHON_VERSION），release tag 20261208
-位置：解到 ./bin/python-dist（tarball 內層 python/... strip 一層）
+  macOS / ARM64 / musl (Alpine) pick the triple automatically from uname
+Version: 3.12.16 by default (QWORK_PYTHON_VERSION), release tag 20261208
+Location: extracted into ./bin/python-dist (the python/... layer inside the tarball, one level stripped)
 ```
 
-行為保證：
+Guarantees:
 
-- `bin/python-dist/bin/python3`（Linux）/ `bin/python-dist/python.exe`（Windows）已存在 → **直接用，不下載**。
-- 你以前手動丟進 `bin/python` / `bin/python3` / `bin/python.exe` 的 → **照樣認，不覆寫**。
-- 第二次啟動 → 靜靜跳過，沒有下載訊息。
-- 下載失敗（沒網路）→ 報錯並告訴你三條路：先放好 `bin/python3`、設 `QWORK_PYTHON_URL=<鏡像>`、或 `QWORK_NO_PYTHON=1` 跳過。
+- `bin/python-dist/bin/python3` (Linux) / `bin/python-dist/python.exe` (Windows) exists → **used as-is, nothing downloaded**.
+- A `bin/python` / `bin/python3` / `bin/python.exe` you placed manually → **respected as-is, never overwritten**.
+- Second launch → silently skipped, no download messages.
+- Download failure (offline) → an error message listing three options: pre-place `bin/python3`, set `QWORK_PYTHON_URL=<mirror>`, or `QWORK_NO_PYTHON=1` to skip.
 
 ```sh
-# 關掉自動下載（CI / 堅持用系統 python 時）
+# Disable auto-download (CI / you insist on system python)
 QWORK_NO_PYTHON=1 ./run.sh --version
 
-# 換版本 / 換鏡像（內網、air-gapped 用）
+# Switch version / mirror (intranet, air-gapped)
 QWORK_PYTHON_VERSION=3.12.16 QWORK_PYTHON_RELEASE=20261208 ./run.sh --version
 QWORK_PYTHON_URL=https://mirror.internal/python.tar.gz ./run.sh serve
 ```
 
-Windows 同理（cmd）：
+Same on Windows (cmd):
 
 ```bat
 set QWORK_NO_PYTHON=1
 run.bat --version
 ```
 
-## local pip，不碰系統 python
+## Local pip, system python untouched
 
-下載來的這支自帶 `pip`（`python -m pip` 直接可用），而且是隔離的：
+The downloaded build ships `pip` (`python -m pip` works out of the box), and it is isolated:
 
-- `python -m pip install <pkg>` 裝進 `bin/python-dist/lib/.../site-packages`，跟著目錄一起帶著跑。
-- 系統的 `/usr/bin/python3` / `pip` 完全不受影響（實測 `pip show` 看不到可攜包）。
-- 啟動殼會設 `PYTHONNOUSERSITE=1`，不讀 `~/.local` 的包，避免機器間互相污染。
-- `pip` 的 cache 還是走預設（`~/.cache/pip`），那只是下載快取，重裝可丟，不算環境污染。
+- `python -m pip install <pkg>` installs into `bin/python-dist/lib/.../site-packages`, traveling with the directory.
+- System `/usr/bin/python3` / `pip` are completely unaffected (verified: `pip show` cannot see the portable pack).
+- The launcher sets `PYTHONNOUSERSITE=1` so `~/.local` packages are never read, keeping machines from polluting each other.
+- `pip`'s cache still uses its default (`~/.cache/pip`) — that is only a download cache, safe to delete, not environment pollution.
 
 ```sh
-# 可攜 pip 示範（Linux）
-./run.sh serve &   # 或任何讓啟動殼跑過一次的方式，先把 python 下下來
+# portable pip demo (Linux)
+./run.sh serve &   # or any session that lets the launcher run once, fetching python first
 ./bin/python-dist/bin/python3 -m pip install requests
 ./bin/python-dist/bin/python3 -c "import requests; print('ok')"
-# 之後 agent 的 shell tool 跑 python script.py，命中的就是這支
+# afterwards the agent's shell tool running python script.py hits this very binary
 ```
 
-Windows：`bin\python-dist\python.exe -m pip install requests`，一樣只寫進目錄裡。
+Windows: `bin\python-dist\python.exe -m pip install requests`, same deal — writes stay inside the directory.
 
-## 為什麼這樣就能用到 ./bin/python
+## Why this makes ./bin/python just work
 
-`qwork` 的 `shell` tool 是用 `os/exec` 直接起子程序，會繼承 `qwork` 進程的 `PATH`。
-啟動殼先把 `./bin`（+ `python-dist/bin`）插到最前面，之後不管是你在 shell 裡打 `python`，
-還是 agent 的 `shell` tool 去跑 `python script.py`，找到的都是可攜的那支。
+`qwork`'s `shell` tool spawns subprocesses via `os/exec` and inherits `qwork`'s `PATH`.
+The launcher prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
+`python` in the shell or the agent's `shell` tool runs `python script.py`,
+what gets found is the portable copy.
 
 ```text
 run.sh -> PATH=.../bin:.../python-dist/bin:... -> qwork -> shell tool -> python
-                                                              ^^^^^^^^ 優先命中可攜版
+                                                              ^^^^^^^^ portable copy wins
 ```
 
-驗證方式（Linux）：
+Verification (Linux):
 
 ```sh
-./run.sh --version                       # 第一次會自動下載 python
-./bin/python-dist/bin/python3 --version  # 應看到 3.12.16
-PATH="./bin:./bin/python-dist/bin:$PATH" python3 --version  # 等同啟動殼做的事
+./run.sh --version                       # first run auto-downloads python
+./bin/python-dist/bin/python3 --version  # should print 3.12.16
+PATH="./bin:./bin/python-dist/bin:$PATH" python3 --version  # same thing the launcher does
 ```
 
-Windows 同理，`run.bat` 會把 `bin\` + `bin\python-dist\` 插到最前面，`python` 優先命中可攜版。
+Same on Windows: `run.bat` prepends `bin\` + `bin\python-dist\`, `python` resolves to the portable copy first.
 
-## 帶 python 到沒環境的機器
+## Carrying python to a machine with no environment
 
-兩種走法都可以：
+Two routes, both fine:
 
-1. **懶人版（推薦）**：整包拷過去，第一次 `./run.sh serve` 自動下載（要能連 GitHub）。
-2. **預載版（沒網路的機器）**：在有網路的機器先跑一次 `./run.sh --version` 把 `bin/python-dist/` 生出來，再整包一起拷走。到新機器完全不用下載、不用安裝 python。
+1. **Lazy route (recommended)**: copy the whole directory over; the first `./run.sh serve` downloads automatically (needs GitHub access).
+2. **Pre-seeded route (offline machine)**: run `./run.sh --version` once on a connected machine to produce `bin/python-dist/`, then carry the whole thing over. The new machine needs no download and no python install at all.
 
 ```sh
-# 預載示範
-./run.sh --version          # 生出 bin/python-dist/
-cp -r my-work /usb/my-work  # 整包帶走（含 python-dist）
-cd /usb/my-work && ./run.sh serve   # 新機器直接跑，不下載
+# pre-seed demo
+./run.sh --version          # produces bin/python-dist/
+cp -r my-work /usb/my-work  # carry the whole thing (including python-dist)
+cd /usb/my-work && ./run.sh serve   # brand-new machine, runs directly, no download
 ```
 
-注意：
+Notes:
 
-- Linux 的 binary 有 glibc / musl 差異，`run.sh` 會自動偵測（Alpine → musl 版）。跨系列拷貝（Debian 打包 → Alpine 跑）請在目標系列重跑一次下載。
-- Windows 注意 64 / 32 位元，`run.bat` 按 `%PROCESSOR_ARCHITECTURE%` 選包（AMD64 / ARM64）。舊 32 位元機請用 `QWORK_PYTHON_URL` 指到 `i686` 包。
-- macOS 按 `uname -m` 選 `x86_64-apple-darwin` / `aarch64-apple-darwin`。
-- 太大的 runtime（幾十 MB 的 python-dist）不要進 git，`.gitignore` 的 `/bin/` 已經擋掉，帶著跑用複製目錄就好，不是用 `git push` 帶。
+- Linux binaries have a glibc / musl split; `run.sh` auto-detects (Alpine → musl). For cross-family copies (Debian package → Alpine machine), re-run the download on the target family.
+- Watch 64 / 32-bit on Windows; `run.bat` picks the package from `%PROCESSOR_ARCHITECTURE%` (AMD64 / ARM64). For old 32-bit machines, point `QWORK_PYTHON_URL` at an `i686` package.
+- macOS picks `x86_64-apple-darwin` / `aarch64-apple-darwin` from `uname -m`.
+- Don't commit oversized runtimes (tens of MB of python-dist) into git — `/bin/` in `.gitignore` already blocks it; carry by copying directories, not by `git push`.
 
-## 跟 git 的關係
+## Relationship to git
 
-- `run.sh / run.bat / docs/ / Makefile` 要進 git（啟動邏輯 + 發行邏輯是程式的一部分）。
-- `/bin/` 不進 git（裡面是 build 產物 + 可攜 runtime，太大且跟平台綁定）。
-- `/dist/` 不進 git（發行包，`make dist / make zip` 生出來，靠複製目錄或 `.zip` 帶走）。
-- 分發可攜包 = `make dist && make zip`，不要 `git archive` 手工湊。詳見 `docs/dist.md`。
+- `run.sh / run.bat / docs/ / Makefile` are committed (launcher logic + release logic are part of the program).
+- `/bin/` is not committed (build outputs + portable runtime, too big and platform-bound).
+- `/dist/` is not committed (release packages produced by `make dist / make zip`; carried by copying directories or via `.zip`).
+- Distributing the portable package = `make dist && make zip`; never `git archive` by hand. See `docs/dist.md`.
 
-## 常見問題
+## FAQ
 
-- **直接打 `./bin/qwork` 行不行？** 行，但那樣不會補 `PATH`、不會自動下載 python，會用到系統的 `python`。要可攜效果一律走 `run.sh / run.bat`。
-- **啟動殼會改我的系統 PATH 嗎？** 不會，只改它自己跟它生出來的子程序，關掉就沒了。
-- **PowerShell 呢？** 先用 `run.bat`，cmd 跟 PowerShell 都能叫 `.bat`。之後需要再補 `run.ps1`。
-- **`bin/qwork` 不見了？** 啟動殼會明確報錯，不會靜靜 fallback 到別的版本。
-- **下載很慢 / 沒網路？** 先在有網路的機器跑一次生出 `bin/python-dist/` 再整包拷走，或自建鏡像用 `QWORK_PYTHON_URL` 指過去。
-- **想鎖死版本？** `QWORK_PYTHON_VERSION` + `QWORK_PYTHON_RELEASE` 寫死，或把 tarball 託管到內網用 `QWORK_PYTHON_URL`。
+- **Can I just run `./bin/qwork` directly?** Yes, but then `PATH` is not augmented and python is not auto-downloaded, so you'll get the system `python`. For the portable behavior, always go through `run.sh / run.bat`.
+- **Does the launcher modify my system PATH?** No — only its own process and the subprocesses it spawns; once closed, no trace remains.
+- **What about PowerShell?** Use `run.bat` for now; both cmd and PowerShell can invoke `.bat`. A `run.ps1` can be added later if needed.
+- **`bin/qwork` is missing?** The launcher fails loudly instead of silently falling back to some other version.
+- **Download too slow / no network?** Pre-seed `bin/python-dist/` once on a connected machine and carry it over, or host your own mirror via `QWORK_PYTHON_URL`.
+- **Want to pin the version?** Fix `QWORK_PYTHON_VERSION` + `QWORK_PYTHON_RELEASE`, or host the tarball on your intranet via `QWORK_PYTHON_URL`.

@@ -1,40 +1,41 @@
 #!/bin/sh
 # qwork portable launcher — Linux / macOS
 #
-# 目的：把 ./bin 放到 PATH 最前面，讓 qwork 及它的 shell tool
-# 優先用到跟著目錄一起帶著跑的工具（例如 ./bin/python），
-# 方便搬到沒有開發環境的機器上直接跑。
+# Purpose: put ./bin first on PATH so qwork and its shell tool
+# prefer the tools carried with the directory (e.g. ./bin/python),
+# so the whole thing runs as-is on machines without a dev environment.
 #
-# 附帶：第一次啟動時自動下載 standalone python3 到 ./bin/python-dist，
-# 自帶 pip，pip install 只寫進目錄裡，不碰系統 python3。
-# 已存在就直接用，不重複下載。
+# Also: on first launch, auto-download standalone python3 into ./bin/python-dist,
+# with pip bundled; pip install stays inside the directory, system python3 untouched.
+# If it already exists, use it as-is - no repeat downloads.
 #
-# 憲法對應：docs/constitution.md 第 1、2、5 條
-#   - 整包目錄帶著跑，資料跟著 cwd 走，不跟著 binary 走
-#   - 這個 script 只補 PATH + 啟動，不改變工作目錄
-#   - 下載是明示例外：寫進 <workdir>/bin，不寫系統路徑；
-#     QWORK_NO_PYTHON=1 可關掉自動下載，QWORK_PYTHON_URL 可指到內網鏡像
+# Constitution: docs/constitution.md Articles 1, 2, 5
+#   - the whole directory is portable; data follows cwd, not the binary
+#   - this script only fixes PATH + launches, it never changes the working directory
+#   - downloading is an explicit exception: writes only to <workdir>/bin, never
+#     system paths; QWORK_NO_PYTHON=1 disables auto-download,
+#     QWORK_PYTHON_URL points at an internal mirror
 #
-# 用法：
+# Usage:
 #   ./run.sh "hello qwork"
 #   ./run.sh -provider ollama -model llama3.1 "hi"
 #   ./run.sh --version
 #
-# 佈局假設：
+# Layout assumption:
 #   <workdir>/
-#     run.sh            <- 這個檔案
-#     run.bat           <- Windows 版
-#     bin/qwork         <- 主程式
-#     bin/python-dist/  <- 自動下載的 standalone python（自帶 pip，可選）
-#     bin/python, bin/python3, bin/pip  <- 你自己放的也行，有就優先用
-#     qwork.toml        <- 設定，跟著目錄走
-#     .qwork/           <- 執行期產出
+#     run.sh            <- this file
+#     run.bat           <- Windows version
+#     bin/qwork         <- main binary
+#     bin/python-dist/  <- auto-downloaded standalone python (bundled pip, optional)
+#     bin/python, bin/python3, bin/pip  <- or drop your own in; existing ones win
+#     qwork.toml        <- config, travels with the directory
+#     .qwork/           <- runtime output
 #
-# 環境變數：
-#   QWORK_NO_PYTHON=1        關掉自動下載（用系統 python / CI 用）
-#   QWORK_PYTHON_VERSION=3.12.16   要哪版 cpython（預設 3.12.16）
-#   QWORK_PYTHON_RELEASE=20261208  對應 python-build-standalone 的 release tag
-#   QWORK_PYTHON_URL=https://...   完整 tarball URL 蓋掉預設（內網鏡像用）
+# Environment variables:
+#   QWORK_NO_PYTHON=1        disable auto-download (use system python / for CI)
+#   QWORK_PYTHON_VERSION=3.12.16   which cpython (default 3.12.16)
+#   QWORK_PYTHON_RELEASE=20261208  python-build-standalone release tag
+#   QWORK_PYTHON_URL=https://...   full tarball URL overriding the default (internal mirror)
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -47,7 +48,7 @@ QWORK_PYTHON_RELEASE="${QWORK_PYTHON_RELEASE:-20261208}"
 
 mkdir -p "$BIN_DIR"
 
-# 系統 python 完全不受影響的關鍵：不要讀 ~/.local 的包。
+# The key to keeping system python untouched: never read ~/.local packages.
 PYTHONNOUSERSITE=1
 export PYTHONNOUSERSITE
 PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -65,7 +66,7 @@ qwork_python_triple() {
       esac
       ;;
     Linux)
-      # musl（Alpine / OpenWrt 之類）要用 musl 版，不然 gnu 版跑不起來。
+      # musl (Alpine / OpenWrt etc.) needs the musl build; the gnu build won't run.
       libc="gnu"
       if [ -f /etc/alpine-release ]; then
         libc="musl"
@@ -96,15 +97,15 @@ qwork_python_url() {
 }
 
 qwork_ensure_python() {
-  # 1) 已經有就能用，直接跳過下載。
+  # 1) Already available, skip the download.
   if [ -x "$PYBIN" ]; then
     return 0
   fi
-  # 2) 使用者自己丟進 ./bin 的 python（舊用法）也算數，不覆寫。
+  # 2) A python you dropped into ./bin yourself (legacy) counts too; never overwritten.
   if [ -x "$BIN_DIR/python3" ] || [ -x "$BIN_DIR/python" ]; then
     return 0
   fi
-  # 3) 明確說不要就不要。
+  # 3) Explicitly told not to - don't.
   if [ "${QWORK_NO_PYTHON:-0}" = "1" ]; then
     return 0
   fi
@@ -136,7 +137,7 @@ qwork_ensure_python() {
   fi
 
   mkdir -p "$PYDIST"
-  # tarball 內層是 python/...，strip 掉一層直接進 python-dist。
+  # Tarball layout is python/...; strip one level straight into python-dist.
   tar -xzf "$tmp_tgz" -C "$PYDIST" --strip-components=1 || {
     echo "[qwork] extract failed: $tmp_tgz" >&2
     return 1
@@ -157,7 +158,7 @@ qwork_ensure_python() {
 
 qwork_ensure_python
 
-# 已經在 PATH 裡就不要重複加。
+# Already on PATH, don't add it twice.
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) PATH="$BIN_DIR:$PATH"; export PATH ;;
@@ -169,7 +170,7 @@ if [ -d "$PYDIST/bin" ]; then
   esac
 fi
 
-# 主程式不存在給一句人話。
+# If the main binary is missing, say so plainly.
 if [ ! -x "$BIN_DIR/qwork" ]; then
   echo "[qwork] missing $BIN_DIR/qwork (did you build? try: go build -o ./bin/qwork ./cmd/qwork)" >&2
   exit 1

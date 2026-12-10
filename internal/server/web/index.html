@@ -1,37 +1,37 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>qwork — 本機 AI 工作台</title>
+<title>qwork — Local AI Workbench</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div id="app">
   <aside id="sidebar">
     <div class="side-top">
-      <button id="btn-new" title="開新對話">＋ 新對話</button>
-      <input id="search" type="search" placeholder="搜尋對話…" autocomplete="off">
+      <button id="btn-new" title="New chat">+ New chat</button>
+      <input id="search" type="search" placeholder="Search chats…" autocomplete="off">
     </div>
-    <div id="session-list" aria-label="對話列表"></div>
+    <div id="session-list" aria-label="Chat list"></div>
     <div class="side-foot">
-      <span id="backend-info" title="後端資訊">…</span>
+      <span id="backend-info" title="Backend info">…</span>
     </div>
   </aside>
   <main id="main">
     <header id="chat-header">
-      <div id="chat-title">選擇或開新對話</div>
+      <div id="chat-title">Select or start a new chat</div>
       <div class="header-actions">
-        <button id="btn-rename" title="改名" disabled>改名</button>
-        <button id="btn-delete" title="刪除" disabled>刪除</button>
+        <button id="btn-rename" title="Rename" disabled>Rename</button>
+        <button id="btn-delete" title="Delete" disabled>Delete</button>
       </div>
     </header>
     <div id="messages" aria-live="polite"></div>
     <footer id="composer">
-      <textarea id="input" rows="3" placeholder="輸入訊息，Enter 送出，Shift+Enter 換行…"></textarea>
-      <button id="btn-send">送出</button>
+      <textarea id="input" rows="3" placeholder="Type a message, Enter to send, Shift+Enter for a new line…"></textarea>
+      <button id="btn-send">Send</button>
     </footer>
-    <div id="hint">本機運算 · 工作目錄 = 啟動 qwork 的目錄 · 設定只讀 ./qwork.toml · 資料只寫 ./.qwork/</div>
+    <div id="hint">Runs locally · working directory = the directory qwork was started from · config read-only from ./qwork.toml · data written only to ./.qwork/</div>
   </main>
 </div>
 <script src="/app.js"></script>

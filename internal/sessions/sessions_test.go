@@ -117,7 +117,7 @@ func TestDefaultTitle(t *testing.T) {
 	if got := DefaultTitle("hi"); got != "hi" {
 		t.Fatalf("short = %q", got)
 	}
-	long := "這是一段很長很長很長很長很長很長很長很長的提示詞要截斷掉"
+	long := "this is a very long prompt that should be truncated by the default title logic"
 	got := DefaultTitle(long)
 	if len([]rune(got)) != 25 || !strings.HasSuffix(got, "…") { // 24 + …
 		t.Fatalf("long = %q", got)

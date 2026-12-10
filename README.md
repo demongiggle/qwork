@@ -1,110 +1,110 @@
-# qwork — 本機端 AI 工作台
+# qwork — local AI workbench
 
-> 一支跑在本機的 client-server 程式：所有運算邏輯都在這支程式裡，
-> 瀏覽器只用 `localhost` 連上來操作。介面先參考 ChatGPT。
+> A client-server program that runs on your machine: all computation lives inside this one program,
+> and the browser drives it over `localhost` only. The UI is modeled on ChatGPT for now.
 
-從 [qcode](https://github.com/DemonGiggle/qcode) `@ a0ec122` 萃取出來的
-核心 loop + 基本 tool call，現在已長成 server + web（單一 binary，瀏覽器走 localhost）。
+Extracted from [qcode](https://github.com/DemonGiggle/qcode) `@ a0ec122` —
+the core loop + basic tool calls — it has since grown into server + web (single binary, browser over localhost).
 
-> 憲法先行：本產品最高原則見 [`docs/constitution.md`](./docs/constitution.md) ——
-> 整包目錄帶著跑，設定和產出只長在工作目錄裡，不散到系統各地。
+> Constitution first: the supreme principles of this product live in [`docs/constitution.md`](./docs/constitution.md) —
+> the whole directory travels together, and config and output live only inside the working directory.
 
-## 產品概念
+## Product concept
 
 ```text
 +------------------+     localhost      +------------------+
-|  qwork (本機)    |  <-------------->  |  瀏覽器 (thin)    |
-|                  |   http://         |                    |
-|  agent loop      |   127.0.0.1:7788  |  多個聊天紀錄      |
-|  tools           |                   |  像 ChatGPT 那樣   |
-|  provider 連線   |                   |  左側列表 + 右側對話 |
-|  工作目錄 = cwd  |                   |                    |
-+------------------+                   +------------------+
+|  qwork (local)   |  <-------------->  |  Browser (thin)  |
+|                  |   http://         |                   |
+|  agent loop      |   127.0.0.1:7788  |  multiple chats   |
+|  tools           |                   |  like ChatGPT     |
+|  provider conn.  |                   |  list left, chat  |
+|  workdir = cwd   |                   |  on the right     |
++------------------+                   +-------------------+
 ```
 
-- **本機運算**：agent 推理、tool 執行（read / write / shell）、provider
-  呼叫全部在 `qwork` 這個 binary 裡面跑，不依賴外部服務。
-- **瀏覽器只是殼**：用 `localhost` 連線，沒有後端雲，關掉 `qwork`
-  就什麼都沒有了。
-- **工作目錄 = 整包帶著跑**：在哪個目錄下執行 `qwork`，那個目錄就是工作目錄。
-  設定只讀 `./qwork.toml`，產出只寫 `./.qwork/`，不碰 `~/.config` 這類系統路徑。
-  tools 的 read / write / shell 全部鎖在這個目錄底下。詳見憲法。
-- **多個聊天紀錄**：web 介面像 ChatGPT，左邊一排歷史對話，
-  右邊是當前對話，可以開新話題、切換、繼續聊。
+- **Local compute**: agent inference, tool execution (read / write / shell) and provider
+  calls all run inside the `qwork` binary — no external services required.
+- **The browser is just a shell**: it talks over `localhost`, there is no backend cloud; close `qwork`
+  and there is nothing left.
+- **Working directory = the whole thing travels**: whichever directory you launch `qwork` from is the working directory.
+  Config is read from `./qwork.toml` only, output is written to `./.qwork/` only, and nothing ever touches `~/.config`-style system paths.
+  The tools' read / write / shell are all confined to this directory. See the constitution.
+- **Multiple chats**: the web UI works like ChatGPT — a column of history on the left,
+  the current conversation on the right; start new topics, switch, keep chatting.
 
-## Web 介面（先參考 ChatGPT）
+## Web UI (modeled on ChatGPT)
 
 ```text
 +--------+----------------------------------+
-| 新對話 |  當前對話標題              ...   |
+| New    |  Current chat title         ...  |
 +--------+----------------------------------+
-| 搜尋   |                                  |
-|-------- |  user: 幫我看一下這個 repo      |
-| 對話 1 |                                  |
-| 對話 2 |  assistant: 好，這是結構 ...     |
-| 對話 3 |  [tool: read go.mod]             |
+| Search |                                  |
+|-------- |  user: take a look at this repo |
+| Chat 1 |                                  |
+| Chat 2 |  assistant: sure, here is the…   |
+| Chat 3 |  [tool: read go.mod]             |
 | ...    |                                  |
-|        |  > 輸入框 ................ [送出] |
+|        |  > input box .............. [Send]|
 +--------+----------------------------------+
 ```
 
-第一版已上線（詳見 `docs/server.md`）：
+The first version is live (see `docs/server.md`):
 
-- 左側：對話列表 + 開新對話 + 切換 + 搜尋（前端過濾）
-- 右側：訊息串 + 輸入框 + 送出（`Enter` 送出，`Shift+Enter` 換行）
-- 串流輸出：SSE `delta / tool_start / tool_end / done`（provider 回什麼就即時顯示什麼）
-- 改名、刪除已有；code block 簡易渲染（``` + `inline`，無高亮）已有
-- 之後再加：code 高亮、搜尋後端化、多選刪除
+- Left: chat list + new chat + switching + search (frontend filter)
+- Right: message stream + input box + send (`Enter` sends, `Shift+Enter` newline)
+- Streaming output: SSE `delta / tool_start / tool_end / done` (whatever the provider gives, shown live)
+- Rename and delete already done; simple code block rendering (``` + `inline`, no highlighting) done
+- Later: code highlighting, server-side search, multi-select delete
 
 ## Server
 
-單一 binary，同時是：
+A single binary that is also:
 
 ```text
-cmd/qwork            進入點
-  ├─ http server     127.0.0.1:7788，serve 內嵌 web + /api
-  ├─ agent loop      internal/agent（已從 qcode 搬過來）
-  ├─ tools           internal/tools（read / write / shell）
-  └─ provider        internal/llm（先 echo stub，之後接 qcode）
+cmd/qwork            entry point
+  ├─ http server     127.0.0.1:7788, serves embedded web + /api
+  ├─ agent loop      internal/agent (moved over from qcode)
+  ├─ tools           internal/tools (read / write / shell)
+  └─ provider        internal/llm (echo stub first, qcode to follow)
 ```
 
-現在 CLI + server + web 全通：
+CLI + server + web are all working now:
 
-- [x] core loop + tool call，可 compile、可跑
-- [x] config 檔讀取（`qwork.toml`，只留需要的四段）
-- [x] 真實 provider（`openai` chat-completions + `ollama` 原生 `/api/chat` + `opencode-go` chat-completions，從 qcode 拷貝簡化）
-- [x] http server + 內嵌 web 靜態檔（`internal/server/web/`，`go:embed`，無 CDN）
-- [x] 多對話 sessions API + 存檔（`./.qwork/sessions/<id>.json`，SSE 串流）
+- [x] core loop + tool call, compiles and runs
+- [x] config file loading (`qwork.toml`, only the four sections that are needed)
+- [x] real providers (`openai` chat-completions + native `ollama` `/api/chat` + `opencode-go` chat-completions, copied from qcode with simplifications)
+- [x] http server + embedded web static files (`internal/server/web/`, `go:embed`, no CDN)
+- [x] multi-chat sessions API + persistence (`./.qwork/sessions/<id>.json`, SSE streaming)
 
-## Provider（從 qcode 拷貝）
+## Providers (copied from qcode)
 
-qcode 那邊 `internal/llm` 已經支援的，之後照順序搬過來：
+What qcode's `internal/llm` already supports, to be ported in order:
 
 ```text
-ollama       本機模型，開發時最方便
-openai       Responses API 為主
-gemini       原生 + OpenAI 相容兩種
-chatgpt      Codex 帳號體系
-opencode-go  相容層
+ollama       local models, most convenient for development
+openai       primarily the Responses API
+gemini       native + OpenAI-compatible, both flavors
+chatgpt      Codex account system
+opencode-go  compatibility layer
 ```
 
-`qwork` 先不全搬，第一批 `openai + ollama + opencode-go` 把
-server → agent → provider 這條路打通，其他再慢慢加。
+`qwork` does not port everything at once; the first batch is `openai + ollama + opencode-go`
+to get the server → agent → provider path working end to end; the rest come later.
 
-`opencode-go` 目前只走 `/chat/completions`（跟 `openai` 同 wire，附
-`User-Agent: qwork` + `x-opencode-session`）。qcode 那邊部分 model 會走
-`/responses` / `/messages`，這段還沒搬，`OpenCodeGoRoute()` 只留查表提醒。
+`opencode-go` currently only does `/chat/completions` (same wire format as `openai`, plus
+`User-Agent: qwork` + `x-opencode-session`). Some qcode models go through
+`/responses` / `/messages`; that part has not been ported yet, `OpenCodeGoRoute()` is just a lookup table reminder.
 
-## Config（只留現在需要的）
+## Config (only what's needed now)
 
-先用一個簡單 TOML，不學 qcode 那整套，只留四樣：
-server 要聽哪裡、provider 用哪家、model 用哪顆、key 去哪找。
+Start with one simple TOML, not the whole qcode machinery — only four things:
+where the server listens, which provider, which model, and where the key comes from.
 
-可攜式規則：預設只讀 `./qwork.toml`，沒有家目錄 fallback。
-`-config` 可明確指到別處，那是例外不是預設。
+Portability rule: `./qwork.toml` is the only file read by default; there is no home-directory fallback.
+`-config` can point elsewhere explicitly — that's the exception, not the default.
 
 ```toml
-# qwork.toml（放在執行目錄下）
+# qwork.toml (place it in the run directory)
 
 [server]
 listen = "127.0.0.1:7788"
@@ -113,99 +113,98 @@ listen = "127.0.0.1:7788"
 max_steps = 32
 
 [provider]
-name = "openai"      # 先只支援 openai / ollama
+name = "openai"      # only openai / ollama supported for now
 model = "gpt-5-mini"
-api_key = ""         # 沒填就去讀 OPENAI_API_KEY
-base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自架用）
+api_key = ""         # empty → falls back to OPENAI_API_KEY
+base_url = ""        # empty → default; set to override (for ollama / self-hosted)
 ```
 
-說明：
+Notes:
 
-- `server.listen`：預設只聽本機，不對外開。要改 port 改這裡就好。
-- `agent.max_steps`：一個 prompt 最多讓模型轉幾圈，對應現在
-  CLI 的 `-maxsteps`。
-- `provider.name / model`：之後直接對應 qcode 的 provider kind。
-- `api_key / base_url`：空字串 = 用預設 / 環境變數，有填 = 蓋掉。
-  qcode 那套多層 config、profiles、thinking、redaction 全部先不搬。
+- `server.listen`: localhost-only by default, not exposed. Change the port here if you need to.
+- `agent.max_steps`: how many rounds one prompt may spin the model, maps to the CLI's `-maxsteps`.
+- `provider.name / model`: will map directly onto qcode's provider kind.
+- `api_key / base_url`: empty string = default / env var; set = override.
+  qcode's layered config, profiles, thinking, redaction are all not being ported for now.
 
-## 目前目錄
+## Directory layout
 
 ```text
-docs/constitution.md       憲法：整包帶著跑，位階最高，先看這份
-docs/server.md             web + server + sessions：跑法、API、檔案格式、可攜注意
-docs/portable-bin.md       可攜 ./bin 說明：啟動殼怎麼補 PATH、怎麼帶 python
-docs/dist.md               發行可攜包：make dist / zip 產出佈局、拷貝即用流程
-Makefile                   發行線：build / dist-linux / dist-windows / zip / clean
-run.sh / run.bat           啟動殼：把 ./bin 放到 PATH 最前面再啟動（Linux / Windows）
-bin/                       可攜工具家：qwork + python 等，不進 git，靠複製目錄帶著跑
-cmd/qwork/main.go        進入點：有 prompt 跑 CLI，`serve` 或無 prompt 跑 web server
-internal/agent/          core loop（system/user/tool 迴圈、maxSteps、
-                         相同 tool 連打 x3 擋掉、call_<step>_<idx> 補 id、
-                         SetHistory + tool observer 給 server 用）
-internal/sessions/       多對話存檔（./.qwork/sessions/<id>.json，可攜 file-store）
-internal/server/         localhost http + 內嵌 web（go:embed）+ sessions API + SSE
-internal/server/web/     前端三件套：index.html + app.js + style.css（vanilla，無 CDN）
-internal/config/         qwork.toml 讀取（server/agent/provider 三段，零依賴手寫小 parser）
-internal/llm/            Provider 介面 + echo（免 key 可跑）+ openai（chat-completions）
-                         + ollama（原生 /api/chat）+ opencode-go + NewProvider 工廠
-internal/tools/          read / write / shell（鎖在 root 下，shell 30s timeout）
-.qwork/                  執行期產出（sessions/ 已接，logs/ tmp/ 預留，不進 git）
+docs/constitution.md       the constitution: the whole directory travels, highest authority, read this first
+docs/server.md             web + server + sessions: how to run, API, file format, portability notes
+docs/portable-bin.md       portable ./bin explained: how the launcher fixes PATH, how python is carried
+docs/dist.md               release packages: make dist / zip output layout, copy-and-go workflow
+Makefile                   release pipeline: build / dist-linux / dist-windows / zip / clean
+run.sh / run.bat           launchers: prepend ./bin to PATH, then start (Linux / Windows)
+bin/                       portable tools home: qwork + python etc., not committed to git, carried by copying the directory
+cmd/qwork/main.go        entry point: with a prompt it runs the CLI, `serve` or no prompt runs the web server
+internal/agent/          core loop (system/user/tool loops, maxSteps,
+                         blocks the same tool called 3x in a row identically, fills in call_<step>_<idx> ids,
+                         SetHistory + tool observer for the server)
+internal/sessions/       multi-chat persistence (./.qwork/sessions/<id>.json, portable file store)
+internal/server/         localhost http + embedded web (go:embed) + sessions API + SSE
+internal/server/web/     frontend trio: index.html + app.js + style.css (vanilla, no CDN)
+internal/config/         qwork.toml loader (server/agent/provider sections, zero-dep hand-written mini parser)
+internal/llm/            Provider interface + echo (runs without a key) + openai (chat-completions)
+                         + ollama (native /api/chat) + opencode-go + NewProvider factory
+internal/tools/          read / write / shell (confined to root, shell 30s timeout)
+.qwork/                  runtime output (sessions/ wired up; logs/ tmp/ reserved; not committed to git)
 ```
 
-## Build & run（web 是主角，CLI 還在）
+## Build & run (web is the main act, CLI still around)
 
-開發時走 `make`（版本自動跟 `git describe`）：
+Development goes through `make` (version auto-tracks `git describe`):
 
 ```sh
 make build   # = CGO_ENABLED=0 go build -o ./bin/qwork ./cmd/qwork
 make vet
 make test
-cp qwork.toml.example qwork.toml   # 沒這個檔就用 echo stub 跑
+cp qwork.toml.example qwork.toml   # without this file, the echo stub is used
 
-# 可攜啟動：一律走 run.sh（Linux）/ run.bat（Windows），
-# 它們會把 ./bin 放到 PATH 最前面再啟動，詳見 docs/portable-bin.md
+# Portable launch: always go through run.sh (Linux) / run.bat (Windows);
+# they prepend ./bin to PATH before starting, see docs/portable-bin.md
 
-# --- web（主流程）---
-./run.sh serve                       # 讀 ./qwork.toml，開 http://127.0.0.1:7788
+# --- web (main flow) ---
+./run.sh serve                       # reads ./qwork.toml, opens http://127.0.0.1:7788
 ./run.sh serve -listen 127.0.0.1:8899
 ./run.sh -provider ollama -model llama3.1 serve
-# 沒 prompt 在終端機直接打 ./run.sh 也會進 serve（web 才是產品本體）
+# no prompt argument in the terminal also lands in serve (web is the real product)
 
-# --- CLI 單發（有 prompt 就是 CLI）---
+# --- one-shot CLI (with a prompt it's the CLI) ---
 ./run.sh "hello qwork"
 ./run.sh -maxsteps 10 -root /tmp/ws "read go.mod"
 echo "hi" | ./run.sh
 ./run.sh -config ./qwork.toml -provider ollama -model llama3.1 "hi"
 ```
 
-要帶到沒環境的機器，用發行包（詳見 `docs/dist.md`）：
+To carry it to a machine with no environment, use the release package (see `docs/dist.md`):
 
 ```sh
-make dist    # 產 dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
-make zip     # 再壓成 dist/qwork-<版本>-<os>-amd64.zip，方便帶走
+make dist    # produces dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
+make zip     # pack those into dist/qwork-<version>-<os>-amd64.zip for easy carrying
 
-# 拷其中一包走，改設定就能用：
+# copy one package over; edit the config and go:
 cp -r dist/qwork-linux-amd64 /tmp/demo-work
 cd /tmp/demo-work
-vim qwork.toml      # 填 api_key 或切 ollama
-./run.sh serve      # 開 web，瀏覽器開 http://127.0.0.1:7788
-./run.sh "hello qwork"   # CLI 單發也還能用
+vim qwork.toml      # fill in api_key or switch to ollama
+./run.sh serve      # web opens at http://127.0.0.1:7788
+./run.sh "hello qwork"   # one-shot CLI still works
 ```
 
-直接打 `./bin/qwork` 也能跑，但不會補 `PATH`，
-要用到 `./bin/python` 這類自帶工具時請走 `run.sh / run.bat`。
+Running `./bin/qwork` directly also works, but it does not prepend `PATH`;
+if you need carried-along tools like `./bin/python`, go through `run.sh / run.bat`.
 
-provider 說明（`internal/llm` 從 qcode 簡化拷貝）：
+provider notes (`internal/llm`, simplified copy from qcode):
 
 ```text
-echo    免 key，本機假回覆，沒 config 時的預設
-openai  POST {base}/chat/completions，api_key 沒填就讀 OPENAI_API_KEY
-ollama  POST {base}/api/chat stream:false，預設 http://127.0.0.1:11434，免 key
+echo    no key needed, local fake replies, the default when no config exists
+openai  POST {base}/chat/completions, reads OPENAI_API_KEY when api_key is unset
+ollama  POST {base}/api/chat stream:false, default http://127.0.0.1:11434, no key needed
 ```
 
-server 版用法（已實現）：
+server mode usage (implemented):
 
 ```sh
-./run.sh serve             # 在當前目錄啟動，讀 ./qwork.toml
-open http://127.0.0.1:7788 # 瀏覽器打開聊（詳見 docs/server.md）
+./run.sh serve             # starts in the current directory, reads ./qwork.toml
+open http://127.0.0.1:7788 # chat in your browser (see docs/server.md)
 ```
