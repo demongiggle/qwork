@@ -1,43 +1,57 @@
-// Command qwork — minimal core-loop runner.
+// Command qwork — local client-server AI workbench.
 //
-// v0.3 adds opencode-go (chat/completions + identity headers):
-// qwork.toml -> internal/config -> internal/llm factory -> agent loop.
+// Two modes in one binary:
 //
-// Usage:
+//	qwork "your prompt"              # CLI one-shot: prompt -> agent.Run -> print answer
+//	qwork serve                       # server: localhost HTTP + embedded web UI + sessions API
+//	qwork                             # no prompt on a terminal: same as serve (web is the product)
 //
-//	qwork "your prompt"              # single prompt, print final answer
-//	echo "hi" | qwork                # stdin prompt
-//	qwork -maxsteps 10 "prompt"      # custom turn limit
-//	qwork -root /tmp/ws "prompt"     # tool workspace root
-//	qwork -config ./qwork.toml "..." # explicit config file
-//	qwork -provider ollama -model llama3.1 "..."  # flag overrides config
+// Portable per docs/constitution.md: workdir = cwd (or -root),
+// config only ./qwork.toml (or -config), data only ./.qwork/.
 package main
 
 import (
-	"bufio"
 	"context"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/DemonGiggle/qwork/internal/agent"
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/server"
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
 var version = "v0.3.0-qcode-a0ec122"
 
 func main() {
+	// `qwork serve ...` subcommand in any position (`qwork serve`,
+	// `qwork -config x.toml serve`, ...): strip it before flag parsing.
+	// `-serve` flag works too.
+	serveArg := false
+	filtered := []string{os.Args[0]}
+	for _, a := range os.Args[1:] {
+		if a == "serve" && !serveArg {
+			serveArg = true
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	os.Args = filtered
+
 	var (
 		maxSteps  = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
-		root      = flag.String("root", ".", "tool workspace root")
+		root      = flag.String("root", ".", "tool workspace root (= workdir; sessions live in ./.qwork/sessions/)")
 		showVer   = flag.Bool("version", false, "print version")
 		cfgPath   = flag.String("config", "", "config file path (default ./qwork.toml)")
 		provFlag  = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")
 		modelFlag = flag.String("model", "", "model override")
+		serveFlag = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
+		listenFlg = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
 	)
 	flag.Parse()
 	if *showVer {
@@ -63,23 +77,42 @@ func main() {
 	if *maxSteps > 0 {
 		steps = *maxSteps
 	}
+	listen := cfg.Server.Listen
+	if strings.TrimSpace(*listenFlg) != "" {
+		listen = strings.TrimSpace(*listenFlg)
+	}
+	cfg.Provider.Name = provName
+	cfg.Provider.Model = model
+	cfg.Agent.MaxSteps = steps
+	cfg.Server.Listen = listen
 
-	prompt := strings.Join(flag.Args(), " ")
-	if prompt == "" {
-		// No args: try stdin (pipe or interactive one-liner).
+	rest := strings.Join(flag.Args(), " ")
+	serveMode := serveArg || *serveFlag
+	if !serveMode && strings.TrimSpace(rest) == "" {
+		// No prompt: pipe => CLI one-shot from stdin; terminal => server (web is the product).
 		if fi, _ := os.Stdin.Stat(); fi != nil && (fi.Mode()&os.ModeCharDevice) == 0 {
-			data, _ := io.ReadAll(os.Stdin)
-			prompt = strings.TrimSpace(string(data))
+			// piped stdin: fall through to CLI below.
 		} else {
-			fmt.Print("qwork> ")
-			sc := bufio.NewScanner(os.Stdin)
-			if sc.Scan() {
-				prompt = sc.Text()
-			}
+			serveMode = true
+		}
+	}
+
+	if serveMode {
+		runServe(cfg, *root)
+		return
+	}
+
+	// ---- CLI one-shot mode ----
+	prompt := rest
+	if prompt == "" {
+		if fi, _ := os.Stdin.Stat(); fi != nil && (fi.Mode()&os.ModeCharDevice) == 0 {
+			data, _ := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
+			prompt = strings.TrimSpace(string(data))
 		}
 	}
 	if strings.TrimSpace(prompt) == "" {
 		fmt.Fprintln(os.Stderr, "usage: qwork [-config FILE] [-provider NAME] [-model NAME] [-maxsteps N] [-root DIR] \"prompt\"")
+		fmt.Fprintln(os.Stderr, "   or: qwork serve [-listen 127.0.0.1:7788] [-root DIR]   # localhost web UI")
 		os.Exit(2)
 	}
 
@@ -106,4 +139,23 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println(final)
+}
+
+func runServe(cfg config.Config, workRoot string) {
+	srv, err := server.New(cfg, workRoot, version)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "server:", err)
+		os.Exit(1)
+	}
+	addr := cfg.Server.Listen
+	if strings.TrimSpace(addr) == "" {
+		addr = "127.0.0.1:7788"
+	}
+	fmt.Fprintf(os.Stderr, "qwork %s serving on http://%s  (workdir=%s provider=%s model=%s)\n",
+		version, addr, workRoot, cfg.Provider.Name, cfg.Provider.Model)
+	fmt.Fprintf(os.Stderr, "open http://%s in your browser (localhost only)\n", addr)
+	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+		fmt.Fprintln(os.Stderr, "serve:", err)
+		os.Exit(1)
+	}
 }

@@ -108,15 +108,17 @@ dist-readme:
 	"   - ollama 免 key，base_url 預設 http://127.0.0.1:11434" \
 	"   - qwork.toml 有 key，跟著目錄一起被帶著跑，分享前記得清 key" \
 	"" \
-	"2) 跑起來" \
-	"   Linux:   ./run.sh \"hello qwork\"" \
+	"2) 跑起來（web 是主角）" \
+	"   Linux:   ./run.sh serve   # 開 http://127.0.0.1:7788，瀏覽器打開聊" \
 	"            ./run.sh --version" \
-	"            ./run.sh -provider ollama -model llama3.1 \"hi\"" \
-	"   Windows: run.bat \"hello qwork\"" \
+	"            ./run.sh \"hello qwork\"   # CLI 單發也還能用" \
+	"            ./run.sh -provider ollama -model llama3.1 serve" \
+	"   Windows: run.bat serve" \
 	"            run.bat --version" \
 	"" \
 	"   一律走 run.sh / run.bat，不要直接打 bin/ 底下的 binary，" \
 	"   啟動殼會把 ./bin 放到 PATH 最前面。" \
+	"   聊天紀錄存在 ./.qwork/sessions/，跟著目錄走。" \
 	"" \
 	"3) 自帶 python（給沒開發環境的機器）" \
 	"   - 把 python / python.exe + 需要的 lib 丟進 bin/，" \

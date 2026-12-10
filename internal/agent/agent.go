@@ -40,6 +40,37 @@ type Agent struct {
 
 	maxSteps atomic.Int64
 	lastResp atomic.Value // string
+
+	// Server hooks (optional, for web SSE): notified around each tool call.
+	// Nil = no-op. Set via SetToolObserver.
+	onToolStart func(llm.ToolCall)
+	onToolEnd   func(llm.ToolCall, llm.ToolResult)
+}
+
+// SetToolObserver registers start/end callbacks for tool execution.
+// Used by the web server to stream tool activity; CLI leaves it nil.
+func (a *Agent) SetToolObserver(start func(llm.ToolCall), end func(llm.ToolCall, llm.ToolResult)) {
+	a.onToolStart = start
+	a.onToolEnd = end
+}
+
+// SetHistory replaces the conversation (server resume).
+// Empty keeps a single system message; a history that already starts
+// with a system message is used as-is, otherwise the agent's system
+// prompt is prepended. Caller owns the slice (it is copied).
+func (a *Agent) SetHistory(msgs []llm.Message) {
+	if len(msgs) == 0 {
+		a.messages = []llm.Message{{Role: "system", Content: a.system}}
+		return
+	}
+	cp := make([]llm.Message, len(msgs))
+	copy(cp, msgs)
+	if cp[0].Role != "system" {
+		cp = append([]llm.Message{{Role: "system", Content: a.system}}, cp...)
+	} else if cp[0].Content == "" {
+		cp[0].Content = a.system
+	}
+	a.messages = cp
 }
 
 // New builds an agent with an explicit system prompt.
@@ -147,9 +178,15 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 					tc.Name, identical[key]-1,
 				)
 			}
+			if a.onToolStart != nil {
+				a.onToolStart(tc)
+			}
 			res, err := a.tools.ExecuteDetailed(ctx, tc)
 			if err != nil {
 				res = llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "error: " + err.Error(), IsError: true}
+			}
+			if a.onToolEnd != nil {
+				a.onToolEnd(tc, res)
 			}
 			a.messages = append(a.messages, llm.Message{
 				Role:       "tool",
