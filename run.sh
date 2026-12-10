@@ -54,6 +54,12 @@ export PYTHONNOUSERSITE
 PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_DISABLE_PIP_VERSION_CHECK
 
+# Force Python UTF-8 mode so CJK prints correctly even in C/POSIX locale.
+PYTHONUTF8=1
+export PYTHONUTF8
+PYTHONIOENCODING=utf-8
+export PYTHONIOENCODING
+
 qwork_python_triple() {
   os="$(uname -s)"
   arch="$(uname -m)"

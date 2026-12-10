@@ -51,6 +51,9 @@ if not exist "%BIN_DIR%\" mkdir "%BIN_DIR%" 2>nul
 rem Keep system python clean: ignore %APPDATA%\Python / user site.
 set "PYTHONNOUSERSITE=1"
 set "PIP_DISABLE_PIP_VERSION_CHECK=1"
+rem Force Python UTF-8 mode so Chinese prints correctly on zh-TW Windows (default cp950).
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 
 rem 1) python-dist already there -> use it. 2) legacy pre-placed one -> respect it.
 if exist "%PYEXE%" goto :python_ready
