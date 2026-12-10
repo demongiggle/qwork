@@ -12,8 +12,8 @@ const shellCommandDescription = "Command string in Windows Command Prompt (cmd.e
 
 func (r *Registry) shellCommand(ctx context.Context, command string) (*exec.Cmd, error) {
 	// cmd.exe silently falls back to the Windows directory for a UNC working directory.
-	if strings.HasPrefix(r.root, `\\`) {
-		return nil, fmt.Errorf("cmd.exe requires a drive-letter workspace path, got %q", r.root)
+	if strings.HasPrefix(r.workspace.path, `\\`) {
+		return nil, fmt.Errorf("cmd.exe requires a drive-letter workspace path, got %q", r.workspace.path)
 	}
 	cmd := exec.CommandContext(ctx, "cmd.exe")
 	// cmd.exe parses the text after /c itself. /s strips the outer pair of

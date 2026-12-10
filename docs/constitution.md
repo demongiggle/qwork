@@ -16,25 +16,31 @@
 - The working directory is defined as the `cwd` at the moment `qwork` is executed.
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
-- Tools' `read / write / shell` are confined to the working directory by default.
+- The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
+- Built-in file tools can read and write inside `workspace/` and `tmp/` under that root. Relative file paths start in `workspace/`.
+- Shell commands start in `workspace/` with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the root’s `tmp/` folder.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
 The chat display shows assistant text as the provider generates it. Completed turns are saved in the session transcript.
 
 ## Article 3: Config and output may only live inside the working directory
 
-Everything `qwork` reads or writes may, in principle, appear in exactly two places:
+When launched from the portable package directory, qwork uses this layout.
 
 ```text
 <workdir>/
   qwork.toml          config file (the only source of config)
-  .qwork/             home of runtime output (sessions / logs / tmp will all live here)
+  bin/                qwork executable and portable tools, located beside the launcher
+  workspace/          shared inputs, generated code, and results
+  tmp/                shared scratch files for LLM work
+  .qwork/             qwork runtime state
     sessions/         chat history (multiple conversations)
-    logs/             server / agent logs
-    tmp/              temp files, e.g. for atomic writes
+    logs/             reserved for log files (current logs go to stderr)
 ```
 
-Writing to any of the following is forbidden (unless Article 5 grants an exception):
+CLI and web chat create `workspace/` and `tmp/` during tool setup and preserve their contents between runs. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
+
+Writing qwork-managed state to any of the following is forbidden (unless Article 5 grants an exception):
 
 - `~/.config / ~/.local/share / ~/Library / %APPDATA%`
 - `/etc / /var / registry / system-wide locations`

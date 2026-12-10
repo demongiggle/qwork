@@ -7,7 +7,7 @@
 //	qwork                             # no prompt on a terminal: same as serve (web is the product)
 //
 // Portable per docs/constitution.md: workdir = cwd (or -root),
-// config only ./qwork.toml (or -config), data only ./.qwork/.
+// config only ./qwork.toml (or -config), agent files in workspace/ and tmp/, sessions in .qwork/.
 package main
 
 import (
@@ -46,7 +46,7 @@ func main() {
 
 	var (
 		maxSteps  = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
-		root      = flag.String("root", ".", "tool workspace root (= workdir; sessions live in ./.qwork/sessions/)")
+		root      = flag.String("root", ".", "parent of workspace/, tmp/, and .qwork/sessions/ (default: launch directory)")
 		showVer   = flag.Bool("version", false, "print version")
 		cfgPath   = flag.String("config", "", "config file path (default ./qwork.toml)")
 		provFlag  = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")

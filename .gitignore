@@ -1,7 +1,8 @@
-# qwork — portable workdir: only ./qwork.toml + ./.qwork/ are runtime state.
+# qwork local config, runtime state, and scratch files.
 # /bin/ holds build output + carried tools (python, etc.): too big + platform-bound, carry by copying the dir, not by git.
 /qwork
 /bin/
 /qwork.toml
 /.qwork/
+/tmp/
 /dist/

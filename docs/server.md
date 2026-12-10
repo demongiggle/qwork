@@ -43,7 +43,7 @@ qwork v0.3.0 serving on http://127.0.0.1:7788  (workdir=. provider=openai model=
 open http://127.0.0.1:7788 in your browser (localhost only)
 ```
 
-On startup it auto-`mkdir -p ./.qwork/sessions/`; an empty directory still lets the web UI open with an empty list.
+On startup the server creates `workspace/`, `tmp/`, and `.qwork/sessions/` under its work root. Chats share the workspace and scratch directories.
 
 ## Web UI (modeled on ChatGPT)
 

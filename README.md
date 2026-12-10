@@ -10,7 +10,10 @@ Ported from `qcode @ a0ec122` agent core. Rule: whole directory is portable — 
 <workdir>/          # cwd = workdir, data follows cwd not binary
   qwork.toml        # only config source (or -config)
   .qwork/sessions/  # one <id>.json per chat, auto-created
-  bin/qwork         # built binary, launched via run.sh / run.bat
+  workspace/        # inputs, generated code, and results shared across chats
+  tmp/              # scratch files, retained until cleaned up
+  bin/qwork         # built binary (qwork.exe on Windows)
+  bin/python-dist/  # optional portable Python beside the launcher
 ```
 
 No `~/.config`, no system paths. `qwork.toml` holds secrets, never committed.
@@ -18,7 +21,7 @@ No `~/.config`, no system paths. `qwork.toml` holds secrets, never committed.
 ## Run
 
 ```sh
-make build
+make build                  # requires Go 1.25 or later
 cp qwork.toml.example qwork.toml
 ./run.sh serve              # http://127.0.0.1:7788
 ./run.sh -provider ollama -model llama3.1 serve
@@ -63,9 +66,11 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
-- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=root, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=workspace/, 30s timeout, 64K truncation, inherits launcher `PATH`
 
-All paths resolved under root; `../` and absolute escapes rejected.
+Place inputs in `workspace/`. The file tools resolve `report.csv` inside that folder and `../tmp/preview.csv` inside its sibling scratch directory. Both folders are created at startup. Built-in file access is limited to these directories. File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the absolute scratch directory.
+
+`-root DIR` selects the parent of `workspace/`, `tmp/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 
 ## Server
 

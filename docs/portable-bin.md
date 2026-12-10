@@ -23,7 +23,9 @@ at startup.
     python / python3      your own drops work too (legacy layout, respected if present, never overwritten)
     ffmpeg / ...          any other tool you want to carry
   qwork.toml              config, travels with the directory
-  .qwork/                 runtime output
+  workspace/              inputs, generated scripts, and results
+  tmp/                    temporary agent files
+  .qwork/                 runtime state
 ```
 
 - The `binary` itself can live anywhere, but portable tools always go in `<workdir>/bin`.

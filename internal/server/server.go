@@ -85,7 +85,7 @@ type Server struct {
 }
 
 // New builds a server. workRoot "" means "." (cwd).
-// It resolves the provider, tools (rooted at workRoot) and the
+// It resolves the provider, tools (using workspace/ and tmp/ under workRoot) and the
 // session store, and mkdir -p's .qwork/sessions up front.
 // Logs to stderr (see NewWithLogger to override).
 func New(cfg config.Config, workRoot, version string) (*Server, error) {

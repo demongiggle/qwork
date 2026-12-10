@@ -6,9 +6,7 @@
 //   - write: create/overwrite a file (path, content)
 //   - shell: run a shell command, capture combined output (command)
 //
-// Path handling is intentionally conservative: absolute-clean + symlink
-// eval, must stay under root (workspace). This mirrors qcode's
-// secure-path idea without the full grant/sandbox stack.
+// File tools operate through directory handles scoped to workspace/ or tmp/.
 package tools
 
 import (
@@ -31,9 +29,30 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
-	root     string
-	mu       sync.RWMutex
-	disabled map[string]bool
+	workspace toolDirectory
+	tmp       toolDirectory
+	mu        sync.RWMutex
+	disabled  map[string]bool
+}
+
+type toolDirectory struct {
+	path string
+	info os.FileInfo
+}
+
+func prepareDirectory(parent *os.Root, name string) (toolDirectory, error) {
+	path := filepath.Join(parent.Name(), name)
+	if err := parent.Mkdir(name, 0o755); err != nil && !os.IsExist(err) {
+		return toolDirectory{}, fmt.Errorf("prepare %s: %w", path, err)
+	}
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return toolDirectory{}, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return toolDirectory{}, fmt.Errorf("%s must be a directory", path)
+	}
+	return toolDirectory{path: path, info: info}, nil
 }
 
 func New(root string) (*Registry, error) {
@@ -41,10 +60,23 @@ func New(root string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if canon, evalErr := filepath.EvalSymlinks(abs); evalErr == nil {
-		abs = canon
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return nil, err
 	}
-	return &Registry{root: abs, disabled: map[string]bool{}}, nil
+	parent, err := os.OpenRoot(abs)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	workspace, err := prepareDirectory(parent, "workspace")
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := prepareDirectory(parent, "tmp")
+	if err != nil {
+		return nil, err
+	}
+	return &Registry{workspace: workspace, tmp: tmp, disabled: map[string]bool{}}, nil
 }
 
 // ToolNames lists all known tools (stable order).
@@ -71,24 +103,24 @@ func intParam(desc string) map[string]any {
 
 func (r *Registry) Schemas() []llm.Tool {
 	return []llm.Tool{
-		{Name: "read", Description: "Read a file under the workspace.", Parameters: map[string]any{
+		{Name: "read", Description: "Read a file in workspace/ or tmp/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Workspace-relative or absolute path."),
+				"path":   strParam("Path relative to workspace/ (use ../tmp/ for scratch), or absolute inside either directory."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "write", Description: "Create or overwrite a file under the workspace.", Parameters: map[string]any{
+		{Name: "write", Description: "Create or overwrite a file in workspace/ or tmp/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Workspace-relative or absolute path."),
+				"path":    strParam("Path relative to workspace/ (use ../tmp/ for scratch), or absolute inside either directory."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
 		}},
-		{Name: "shell", Description: "Run a shell command, return combined output (truncated).", Parameters: map[string]any{
+		{Name: "shell", Description: "Run a command in workspace/ with temporary files directed to ../tmp/. Returns combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -161,46 +193,41 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	return res, nil
 }
 
-// resolve keeps paths inside root.
-func (r *Registry) resolve(p string) (string, error) {
+// openPath selects a directory, then anchors the actual I/O to its handle.
+// Check the opened directory's identity in case a shell replaced it after setup.
+func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	if p == "" {
-		return "", fmt.Errorf("path is required")
+		return nil, "", fmt.Errorf("path is required")
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(r.root, p)
+		p = filepath.Join(r.workspace.path, p)
 	}
-	clean := filepath.Clean(p)
-	// Eval symlinks for the existing prefix; non-existent tail stays lexical.
-	base := clean
-	for {
-		if _, err := os.Lstat(base); err == nil {
-			if canon, err := filepath.EvalSymlinks(base); err == nil {
-				rel, err := filepath.Rel(r.root, strings.TrimSuffix(strings.Replace(clean, base, canon, 1), string(filepath.Separator)))
-				_ = rel
-				_ = err
-				clean = strings.Replace(clean, base, canon, 1)
-			}
-			break
+	for _, dir := range []toolDirectory{r.workspace, r.tmp} {
+		rel, err := filepath.Rel(dir.path, p)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
 		}
-		parent := filepath.Dir(base)
-		if parent == base {
-			break
+		root, err := os.OpenRoot(dir.path)
+		if err != nil {
+			return nil, "", err
 		}
-		base = parent
+		info, err := root.Stat(".")
+		if err != nil || !os.SameFile(dir.info, info) {
+			root.Close()
+			return nil, "", fmt.Errorf("tool directory changed: %s", dir.path)
+		}
+		return root, rel, nil
 	}
-	rel, err := filepath.Rel(r.root, clean)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path escapes workspace root")
-	}
-	return clean, nil
+	return nil, "", fmt.Errorf("path must be inside workspace/ or tmp/")
 }
 
 func (r *Registry) read(p string, offset, limit int) (string, error) {
-	fp, err := r.resolve(p)
+	root, name, err := r.openPath(p)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(fp)
+	defer root.Close()
+	data, err := root.ReadFile(name)
 	if err != nil {
 		return "", err
 	}
@@ -226,17 +253,18 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 }
 
 func (r *Registry) write(p, content string) (string, error) {
-	fp, err := r.resolve(p)
+	root, name, err := r.openPath(p)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(fp, []byte(content), 0o644); err != nil {
+	if err := root.WriteFile(name, []byte(content), 0o644); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("wrote %d bytes to %s", len(content), fp), nil
+	return fmt.Sprintf("wrote %d bytes to %s", len(content), filepath.Join(root.Name(), name)), nil
 }
 
 func (r *Registry) shell(ctx context.Context, command string) (string, error) {
@@ -249,7 +277,8 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd.Dir = r.root
+	cmd.Dir = r.workspace.path
+	cmd.Env = append(cmd.Environ(), "TMPDIR="+r.tmp.path, "TMP="+r.tmp.path, "TEMP="+r.tmp.path)
 	out, err := cmd.CombinedOutput()
 	s := string(out)
 	if len(s) > maxOutput {

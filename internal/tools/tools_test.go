@@ -27,17 +27,36 @@ func call(name string, args map[string]any) llm.ToolCall {
 	return llm.ToolCall{ID: "call-1", Name: name, Arguments: raw}
 }
 
-func TestNewResolvesAbs(t *testing.T) {
+func TestNewPreservesWorkAndScratchFiles(t *testing.T) {
 	r, root := newTestRegistry(t)
-	abs, _ := filepath.Abs(root)
-	// EvalSymlinks may differ on macOS /tmp; just check non-empty and dir exists.
-	if r.root == "" {
-		t.Fatal("empty root")
+	for _, name := range []string{"result.txt", "../tmp/preview.txt"} {
+		if _, err := r.write(name, name); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := os.Stat(r.root); err != nil {
+	reopened, err := New(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = abs
+	for _, name := range []string{"workspace/result.txt", "tmp/preview.txt"} {
+		got, err := reopened.read(filepath.Join(root, name), 1, 1)
+		if err != nil || !strings.HasSuffix(got, filepath.Base(name)) {
+			t.Fatalf("%s: got %q, error %v", name, got, err)
+		}
+	}
+}
+
+func TestNewReportsConflictingFile(t *testing.T) {
+	for _, name := range []string{"workspace", "tmp"} {
+		root := t.TempDir()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(root); err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected error identifying %s, got %v", path, err)
+		}
+	}
 }
 
 func TestSchemasStable(t *testing.T) {
@@ -117,7 +136,7 @@ func TestPathEscapesRejected(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	ctx := context.Background()
 
-	for _, p := range []string{"../escape.txt", filepath.Join(t.TempDir(), "escape.txt")} {
+	for _, p := range []string{"../escape.txt", "../qwork.toml", "../.qwork/sessions/chat.json", "../bin/qwork", filepath.Join(t.TempDir(), "escape.txt")} {
 		res, err := r.ExecuteDetailed(ctx, call("write", map[string]any{"path": p, "content": "x"}))
 		_ = err
 		if !res.IsError {
@@ -134,7 +153,7 @@ func TestPathEscapesRejected(t *testing.T) {
 func TestAbsoluteUnderRootAllowed(t *testing.T) {
 	r, root := newTestRegistry(t)
 	ctx := context.Background()
-	abs := filepath.Join(root, "abs.txt")
+	abs := filepath.Join(root, "workspace", "abs.txt")
 	res, err := r.ExecuteDetailed(ctx, call("write", map[string]any{"path": abs, "content": "hi"}))
 	if err != nil || res.IsError {
 		t.Fatalf("abs under root: %+v err=%v", res, err)
@@ -168,10 +187,10 @@ func TestShell(t *testing.T) {
 	}
 }
 
-func TestShellRunsInRoot(t *testing.T) {
+func TestShellRunsInWorkspace(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	ctx := context.Background()
-	if err := os.WriteFile(filepath.Join(r.root, "file & name.txt"), []byte("workspace"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.workspace.path, "file & name.txt"), []byte("workspace"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := `cat "file & name.txt"`
@@ -242,5 +261,70 @@ func TestLargeOutputTruncated(t *testing.T) {
 	res, _ := r.ExecuteDetailed(ctx, call("read", map[string]any{"path": "big.txt"}))
 	if !strings.Contains(res.Content, "truncated") {
 		t.Fatalf("large read should truncate, got %d chars", len(res.Content))
+	}
+}
+
+func TestToolDirectorySymlinks(t *testing.T) {
+	r, root := newTestRegistry(t)
+	outside := t.TempDir()
+	link := filepath.Join(root, "workspace", "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := r.write("link/missing/file", "test"); err == nil {
+		t.Fatal("write followed external directory link")
+	}
+	if err := os.Symlink(filepath.Join(outside, "missing"), filepath.Join(r.tmp.path, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.write("../tmp/dangling", "test"); err == nil {
+		t.Fatal("write followed external dangling link")
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.read("link/secret", 1, 1); err == nil {
+		t.Fatal("read followed external directory link")
+	}
+	if err := os.Rename(r.tmp.path, filepath.Join(root, "old-tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, r.tmp.path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.write("../tmp/secret", "changed"); err == nil {
+		t.Fatal("write followed replaced tmp directory")
+	}
+	if _, err := New(root); err == nil {
+		t.Fatal("accepted a symlink as tmp directory")
+	}
+}
+
+func TestShellUsesPortablePathAndScratch(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project with spaces")
+	r, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script, contents := "portable-tool", "#!/bin/sh\nprintf scratch > \"$TMPDIR/test.txt\"\nprintf '%s\\n' \"$TMP\" \"$TEMP\" > dirs.txt\n"
+	if runtime.GOOS == "windows" {
+		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, script), []byte(contents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := r.shell(context.Background(), "portable-tool"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "tmp", "test.txt"))
+	if err != nil || strings.TrimSpace(string(got)) != "scratch" {
+		t.Fatalf("scratch = %q, error %v", got, err)
+	}
+	got, err = os.ReadFile(filepath.Join(root, "workspace", "dirs.txt"))
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(got), "\r\n", "\n")), "\n")
+	if err != nil || len(lines) != 2 || lines[0] != r.tmp.path || lines[1] != r.tmp.path {
+		t.Fatalf("temp variables = %q, error %v", got, err)
 	}
 }
