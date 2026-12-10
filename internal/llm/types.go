@@ -17,6 +17,12 @@ type ToolCall struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+// Image is provider-neutral binary image input attached to a message.
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
 // Message is a single conversation turn. ToolCallID/ToolCalls follow the
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
@@ -27,6 +33,7 @@ type Message struct {
 	Name        string     `json:"name,omitempty"`
 	ToolCallID  string     `json:"tool_call_id,omitempty"`
 	ToolCalls   []ToolCall `json:"tool_calls,omitempty"`
+	Images      []Image    `json:"-"`
 }
 
 // Tool is a JSON-schema style function declaration exposed to the model.
@@ -61,10 +68,11 @@ type Response struct {
 
 // ToolResult is one tool execution result fed back to the model.
 type ToolResult struct {
-	ToolCallID string `json:"tool_call_id"`
-	Name       string `json:"name"`
-	Content    string `json:"content"`
-	IsError    bool   `json:"is_error,omitempty"`
+	ToolCallID string  `json:"tool_call_id"`
+	Name       string  `json:"name"`
+	Content    string  `json:"content"`
+	IsError    bool    `json:"is_error,omitempty"`
+	Images     []Image `json:"-"`
 }
 
 // StreamCallback receives streamed text deltas (may be nil = ignore).

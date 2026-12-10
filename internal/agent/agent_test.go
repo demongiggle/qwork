@@ -161,6 +161,54 @@ func TestRunToolLoop(t *testing.T) {
 	}
 }
 
+func TestRunCarriesToolImagesToNextModelTurn(t *testing.T) {
+	p := &scriptProvider{resps: []llm.Response{
+		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "c1", Name: "view_image", Arguments: json.RawMessage(`{"path":"pixel.png"}`)},
+		}}},
+		{Message: llm.Message{Role: "assistant", Content: "seen"}},
+	}}
+	ts := &stubToolset{schemas: []llm.Tool{testTool("view_image")}}
+	ts.exec = func(_ context.Context, tc llm.ToolCall) (llm.ToolResult, error) {
+		return llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "Loaded image", Images: []llm.Image{{MediaType: "image/png", Data: []byte{1, 2, 3}}}}, nil
+	}
+	a := New(p, "m", ts, io.Discard, 5, "")
+	if _, err := a.Run(context.Background(), "look"); err != nil {
+		t.Fatal(err)
+	}
+	var carried *llm.Message
+	for i := range p.last.Messages {
+		if p.last.Messages[i].Role == "user" && len(p.last.Messages[i].Images) > 0 {
+			carried = &p.last.Messages[i]
+		}
+	}
+	if carried == nil || carried.Content != "Image data loaded by the requested tool calls." || carried.Images[0].MediaType != "image/png" {
+		t.Fatalf("request did not carry image: %+v", p.last.Messages)
+	}
+
+	msgs := a.Messages()
+	found := false
+	for _, msg := range msgs {
+		if len(msg.Images) == 1 && msg.Images[0].MediaType == "image/png" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("conversation missing image message: %+v", msgs)
+	}
+	// Messages returns a deep copy of image bytes.
+	for i := range msgs {
+		if len(msgs[i].Images) > 0 {
+			msgs[i].Images[0].Data[0] = 99
+		}
+	}
+	for _, msg := range a.Messages() {
+		if len(msg.Images) > 0 && msg.Images[0].Data[0] != 1 {
+			t.Fatal("image data was not copied")
+		}
+	}
+}
+
 func TestRunBackfillsEmptyToolID(t *testing.T) {
 	p := &scriptProvider{resps: []llm.Response{
 		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{

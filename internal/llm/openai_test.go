@@ -132,6 +132,40 @@ func TestOpenAIHandlesBadArgsAndEmptyChoices(t *testing.T) {
 	}
 }
 
+func TestOpenAISendsImageParts(t *testing.T) {
+	srv := openAITestServer(t, func(t *testing.T, r *http.Request, body map[string]any) {
+		messages, _ := body["messages"].([]any)
+		if len(messages) != 1 {
+			t.Fatalf("messages = %v", body["messages"])
+		}
+		msg, _ := messages[0].(map[string]any)
+		parts, ok := msg["content"].([]any)
+		if !ok || len(parts) != 2 {
+			t.Fatalf("content = %v", msg["content"])
+		}
+		text, _ := parts[0].(map[string]any)
+		if text["type"] != "text" || text["text"] != "describe" {
+			t.Fatalf("text part = %v", parts[0])
+		}
+		image, _ := parts[1].(map[string]any)
+		imageURL, _ := image["image_url"].(map[string]any)
+		if image["type"] != "image_url" || imageURL["url"] != "data:image/png;base64,AQID" {
+			t.Fatalf("image part = %v", parts[1])
+		}
+	}, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`, 0)
+	defer srv.Close()
+
+	resp, err := NewOpenAI(srv.URL, "k").Complete(context.Background(), Request{
+		Model: "m",
+		Messages: []Message{{
+			Role: "user", Content: "describe", Images: []Image{{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		}},
+	}, nil)
+	if err != nil || resp.Message.Content != "ok" {
+		t.Fatalf("resp = %+v, %v", resp, err)
+	}
+}
+
 func TestOpenAICompatibleKind(t *testing.T) {
 	p := NewOpenAICompatible("gateway", "http://x", "k")
 	if p.Name() != "gateway" || p.Kind() != "gateway" {

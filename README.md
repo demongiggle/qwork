@@ -67,8 +67,13 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
 - `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=workspace/, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `web_fetch(url)` — fetch a public HTTP(S) page, extract readable text, 2 MiB / 20s limits, 64K truncation
+- `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
+- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from `workspace/` or `tmp/` and send it to a vision-capable model
 
 Place inputs in `workspace/`. The file tools resolve `report.csv` inside that folder and `../tmp/preview.csv` inside its sibling scratch directory. Both folders are created at startup. Built-in file access is limited to these directories. File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the absolute scratch directory.
+
+Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` uses the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
 `-root DIR` selects the parent of `workspace/`, `tmp/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 

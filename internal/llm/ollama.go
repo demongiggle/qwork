@@ -4,6 +4,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -59,6 +60,13 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 		item := map[string]any{"role": m.Role, "content": m.Content}
 		if m.Role == "tool" && m.Name != "" {
 			item["tool_name"] = m.Name
+		}
+		if len(m.Images) > 0 {
+			images := make([]string, 0, len(m.Images))
+			for _, image := range m.Images {
+				images = append(images, base64.StdEncoding.EncodeToString(image.Data))
+			}
+			item["images"] = images
 		}
 		if len(m.ToolCalls) > 0 {
 			calls := make([]map[string]any, 0, len(m.ToolCalls))

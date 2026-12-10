@@ -82,6 +82,32 @@ func TestOllamaToolCallsAndStringArgs(t *testing.T) {
 	}
 }
 
+func TestOllamaSendsImages(t *testing.T) {
+	srv := ollamaServer(t, `{"message":{"role":"assistant","content":"seen"}}`, 0,
+		func(t *testing.T, r *http.Request, body map[string]any) {
+			messages, _ := body["messages"].([]any)
+			if len(messages) != 1 {
+				t.Fatalf("messages = %v", body["messages"])
+			}
+			msg, _ := messages[0].(map[string]any)
+			images, _ := msg["images"].([]any)
+			if len(images) != 1 || images[0] != "AQID" {
+				t.Fatalf("images = %v", msg["images"])
+			}
+		})
+	defer srv.Close()
+
+	resp, err := NewOllama(srv.URL).Complete(context.Background(), Request{
+		Model: "m",
+		Messages: []Message{{
+			Role: "user", Content: "describe", Images: []Image{{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		}},
+	}, nil)
+	if err != nil || resp.Message.Content != "seen" {
+		t.Fatalf("resp = %+v, %v", resp, err)
+	}
+}
+
 func TestOllamaErrors(t *testing.T) {
 	srv := ollamaServer(t, `{"error":"model not found"}`, 0, nil)
 	defer srv.Close()

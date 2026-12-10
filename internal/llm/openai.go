@@ -12,6 +12,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -90,10 +91,16 @@ type openAIToolCallWire struct {
 
 type openAIMessageWire struct {
 	Role       string               `json:"role"`
-	Content    string               `json:"content,omitempty"`
+	Content    any                  `json:"content,omitempty"`
 	Name       string               `json:"name,omitempty"`
 	ToolCallID string               `json:"tool_call_id,omitempty"`
 	ToolCalls  []openAIToolCallWire `json:"tool_calls,omitempty"`
+}
+
+type openAIResponseMessageWire struct {
+	Role      string               `json:"role"`
+	Content   string               `json:"content"`
+	ToolCalls []openAIToolCallWire `json:"tool_calls"`
 }
 
 // Complete implements llm.Provider: one chat turn.
@@ -105,7 +112,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 	messages := make([]openAIMessageWire, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		w := openAIMessageWire{
-			Role: m.Role, Content: m.Content, Name: m.Name, ToolCallID: m.ToolCallID,
+			Role: m.Role, Content: openAIContent(m), Name: m.Name, ToolCallID: m.ToolCallID,
 		}
 		for _, tc := range m.ToolCalls {
 			var item openAIToolCallWire
@@ -208,7 +215,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		}
 		var wire struct {
 			Choices []struct {
-				Message openAIMessageWire `json:"message"`
+				Message openAIResponseMessageWire `json:"message"`
 			} `json:"choices"`
 			Usage *Usage `json:"usage"`
 		}
@@ -233,6 +240,26 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		return Response{Message: out, Usage: wire.Usage}, nil
 	}
 	return Response{}, lastErr
+}
+
+// openAIContent emits the multimodal chat-completions content shape when a
+// message carries images; plain text messages stay plain strings.
+func openAIContent(message Message) any {
+	if len(message.Images) == 0 {
+		return message.Content
+	}
+	parts := make([]map[string]any, 0, len(message.Images)+1)
+	if message.Content != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": message.Content})
+	}
+	for _, image := range message.Images {
+		dataURL := "data:" + image.MediaType + ";base64," + base64.StdEncoding.EncodeToString(image.Data)
+		parts = append(parts, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]any{"url": dataURL},
+		})
+	}
+	return parts
 }
 
 func (tc openAIToolCallWire) toolCall() ToolCall {

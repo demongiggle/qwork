@@ -62,11 +62,17 @@ func TestNewReportsConflictingFile(t *testing.T) {
 func TestSchemasStable(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	names := r.ToolNames()
-	if len(names) != 3 || names[0] != "read" || names[1] != "write" || names[2] != "shell" {
+	want := []string{"read", "write", "shell", "web_fetch", "web_search", "view_image"}
+	if len(names) != len(want) {
 		t.Fatalf("ToolNames = %v", names)
 	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("ToolNames = %v", names)
+		}
+	}
 	schemas := r.Schemas()
-	if len(schemas) != 3 {
+	if len(schemas) != len(want) {
 		t.Fatalf("Schemas = %d", len(schemas))
 	}
 	for _, s := range schemas {

@@ -129,6 +129,16 @@ func (a *Agent) setLastResponse(s string) { a.lastResp.Store(s) }
 func (a *Agent) Messages() []llm.Message {
 	out := make([]llm.Message, len(a.messages))
 	copy(out, a.messages)
+	for i := range out {
+		if len(out[i].Images) == 0 {
+			continue
+		}
+		out[i].Images = make([]llm.Image, len(a.messages[i].Images))
+		for j := range out[i].Images {
+			out[i].Images[j] = a.messages[i].Images[j]
+			out[i].Images[j].Data = append([]byte(nil), a.messages[i].Images[j].Data...)
+		}
+	}
 	return out
 }
 
@@ -217,6 +227,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 		}
 
 		// Execute tools sequentially (qcode parallelizes later; v0.1 keeps order).
+		var pendingImages []llm.Image
 		for _, tc := range msg.ToolCalls {
 			key := tc.Name + "\x00" + string(canonicalArgs(tc.Arguments))
 			identical[key]++
@@ -252,6 +263,18 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 				Content:    res.Content,
 				Name:       res.Name,
 				ToolCallID: res.ToolCallID,
+			})
+			if !res.IsError && len(res.Images) > 0 {
+				pendingImages = append(pendingImages, res.Images...)
+			}
+		}
+		// Images cannot ride on a tool-role message for OpenAI-compatible
+		// providers, so attach them as a user turn before the next model round.
+		if len(pendingImages) > 0 {
+			a.messages = append(a.messages, llm.Message{
+				Role:    "user",
+				Content: "Image data loaded by the requested tool calls.",
+				Images:  pendingImages,
 			})
 		}
 	}
