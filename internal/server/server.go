@@ -27,7 +27,7 @@
 //
 //	event: delta      {"delta":"..."}
 //	event: tool_start {"name":"read","args":{...}}
-//	event: tool_end   {"name":"read","ok":true}
+//	event: tool_end   {"name":"read","ok":true,"content":"..."}
 //	event: done       {"id":..,"title":..,"messages":[...]}
 //	event: cancelled  {"id":..,"title":..,"messages":[...]}  # partial transcript after cancel
 //	event: error      {"error":"..."}
@@ -747,7 +747,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments)})
 		},
 		func(tc llm.ToolCall, res llm.ToolResult) {
-			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError})
+			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content})
 		},
 	)
 

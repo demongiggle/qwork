@@ -190,10 +190,117 @@
     }
   }
 
-  function toolLabel(m) {
-    const name = m.name || "tool";
-    const id = m.tool_call_id ? " · " + m.tool_call_id : "";
-    return `[tool: ${name}${id}]`;
+  const TOOL_ICONS = {
+    read: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    write: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    install: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
+    download: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    script: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    build: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+    git: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+    process: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+    shell: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+    tool: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  };
+
+  function parseToolArgs(raw) {
+    if (!raw) return {};
+    if (typeof raw === "object") return raw;
+    try { const v = JSON.parse(raw); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+  }
+
+  function classifyTool(name, rawArgs) {
+    const nm = String(name || "tool").toLowerCase();
+    const args = parseToolArgs(rawArgs);
+    const fileBase = (p) => {
+      if (!p) return "";
+      const parts = String(p).replace(/\\/g, "/").split("/");
+      return parts[parts.length - 1] || String(p);
+    };
+    if (nm === "read") {
+      const f = fileBase(args.path);
+      return { cat: "read", title: f ? `Reading ${f}` : "Reading file", doneTitle: f ? `Read ${f}` : "Read file" };
+    }
+    if (nm === "write") {
+      const f = fileBase(args.path);
+      return { cat: "write", title: f ? `Writing ${f}` : "Writing file", doneTitle: f ? `Wrote ${f}` : "Wrote file" };
+    }
+    if (nm === "shell") {
+      const cmd = String(args.command || "").trim();
+      const cmdStart = /(?:^|[;&|(]\s*)(?:sudo\s+)?/;
+      const hasCmd = (re) => new RegExp(cmdStart.source + re.source, "i").test(cmd);
+      if (/\b(pip3?|uv\s+pip|npm|pnpm|yarn|bun|conda|mamba|apt(?:-get)?|brew|yum|dnf|apk|pacman|cargo|winget|choco)\b[^\n;|&]*\b(install|add|upgrade|i)\b|\b(uv\s+add|go\s+(install|get))\b/i.test(cmd)) {
+        return { cat: "install", title: "Installing packages", doneTitle: "Package install" };
+      }
+      if (hasCmd(/(curl|wget|git\s+(clone|fetch|pull)|scp|rsync|Invoke-WebRequest)\b/)) {
+        return { cat: "download", title: "Downloading / fetching", doneTitle: "Download / fetch" };
+      }
+      if (/\b(pytest|unittest|go\s+(test|build|vet)|npm\s+(test|run\s+build)|cargo\s+(test|build))\b/i.test(cmd) || hasCmd(/(make|cmake|gcc|g\+\+|clang|javac|tsc)\b/)) {
+        return { cat: "build", title: "Building / testing", doneTitle: "Build / test" };
+      }
+      if (hasCmd(/git\b/)) {
+        return { cat: "git", title: "Running git", doneTitle: "Git command" };
+      }
+      if (hasCmd(/(grep|rg|find|fd|locate|ls|dir|tree|where|which)\b/)) {
+        return { cat: "search", title: "Searching files", doneTitle: "File search" };
+      }
+      if (hasCmd(/(tar|unzip|zip|gzip|gunzip|7z|ffmpeg|ffprobe|convert|magick|pdftotext|sqlite3)\b/)) {
+        return { cat: "process", title: "Processing files", doneTitle: "File processing" };
+      }
+      if (hasCmd(/(python3?|py|node|deno|bun|bash|sh|ruby|perl|Rscript)\b/)) {
+        return { cat: "script", title: "Running script", doneTitle: "Script execution" };
+      }
+      return { cat: "shell", title: "Running command", doneTitle: "Shell command" };
+    }
+    return { cat: "tool", title: `Running ${name || "tool"}`, doneTitle: name || "Tool" };
+  }
+
+  function fmtElapsed(sec) {
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}m ${s}s`;
+  }
+
+  function buildToolHeader(name, id, rawArgs, state) {
+    const info = classifyTool(name, rawArgs);
+    const head = document.createElement("div");
+    head.className = "tool-head";
+    const icon = document.createElement("span");
+    icon.className = `tool-icon cat-${info.cat}`;
+    icon.innerHTML = TOOL_ICONS[info.cat] || TOOL_ICONS.tool;
+    const meta = document.createElement("div");
+    meta.className = "tool-meta";
+    const title = document.createElement("div");
+    title.className = "tool-title";
+    title.textContent = state === "running" ? info.title : info.doneTitle;
+    const sub = document.createElement("div");
+    sub.className = "tool-sub";
+    sub.textContent = id ? `${name || "tool"} · ${id}` : (name || "tool");
+    meta.append(title, sub);
+    head.append(icon, meta);
+    let badge = null;
+    if (state) {
+      badge = document.createElement("span");
+      badge.className = "tool-badge";
+      head.appendChild(badge);
+    }
+    return { head, title, badge, info };
+  }
+
+  function setToolBadge(badge, state, sec) {
+    if (!badge) return;
+    const dur = typeof sec === "number" ? ` · ${fmtElapsed(sec)}` : "";
+    if (state === "running") {
+      badge.innerHTML = `<span class="tool-spinner" aria-hidden="true"></span><span>Running${dur}</span>`;
+    } else if (state === "done") {
+      badge.textContent = `✓ Completed${dur}`;
+    } else if (state === "failed") {
+      badge.textContent = `✕ Failed${dur}`;
+    } else if (state === "cancelled") {
+      badge.textContent = `■ Stopped${dur}`;
+    }
   }
 
   function renderMessages(msgs = []) {
@@ -212,6 +319,14 @@
       msgsEl.appendChild(d);
       return;
     }
+    const callById = new Map();
+    for (const m of msgs) {
+      if (m.tool_calls) {
+        for (const tc of m.tool_calls) {
+          if (tc.id) callById.set(tc.id, tc);
+        }
+      }
+    }
     for (const m of appendTurn ? msgs.slice(history.length) : msgs) {
       if (m.role === "system") continue;
       const div = document.createElement("div");
@@ -220,16 +335,28 @@
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
         showSentFiles(div, m.attachments);
       } else if (m.role === "tool") {
-        div.className = "msg tool";
-        div.innerHTML = `<div class="role">${esc(toolLabel(m))}</div>` +
-          `<details><summary>Result (${(m.content || "").length} chars)</summary>` +
-          `<div class="body">${renderLite(m.content)}</div></details>`;
+        const isErr = typeof m.content === "string" && m.content.startsWith("error:");
+        div.className = "msg tool " + (isErr ? "failed" : "done");
+        const matched = m.tool_call_id ? callById.get(m.tool_call_id) : null;
+        const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
+        setToolBadge(badge, isErr ? "failed" : "done");
+        const det = document.createElement("details");
+        const sum = document.createElement("summary");
+        sum.textContent = `Result (${(m.content || "").length} chars)`;
+        const body = document.createElement("div");
+        body.className = "body";
+        body.innerHTML = renderLite(m.content);
+        det.append(sum, body);
+        div.append(head, det);
       } else {
         div.className = "msg assistant";
         let inner = `<div class="role">assistant</div><div class="body"></div>`;
         if (m.tool_calls && m.tool_calls.length) {
           inner += `<details><summary>Tool calls ×${m.tool_calls.length}</summary><div class="body">` +
-            m.tool_calls.map((tc) => esc(`• ${tc.name} ${shortArgs(tc.arguments)}`)).join("<br>") +
+            m.tool_calls.map((tc) => {
+              const info = classifyTool(tc.name, tc.arguments);
+              return `<div class="tool-call-row">${TOOL_ICONS[info.cat] || TOOL_ICONS.tool}<span>${esc(`${tc.name} ${shortArgs(tc.arguments)}`)}</span></div>`;
+            }).join("") +
             `</div></details>`;
         }
         div.innerHTML = inner;
@@ -376,6 +503,22 @@
     let text = "";
     let frame = 0;
     let tool = null;
+    function stopActiveTool(state) {
+      if (!tool) return;
+      const cur = tool;
+      tool = null;
+      if (cur._timer) {
+        clearInterval(cur._timer);
+        cur._timer = null;
+      }
+      const sec = cur._startedAt ? Math.max(0, Math.floor((Date.now() - cur._startedAt) / 1000)) : undefined;
+      cur.classList.remove("running");
+      if (state) {
+        cur.classList.add(state);
+        if (cur._titleEl && cur._info) cur._titleEl.textContent = cur._info.doneTitle;
+        setToolBadge(cur._badgeEl, state, sec);
+      }
+    }
     function paint() {
       frame = 0;
       if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true });
@@ -463,15 +606,65 @@
             appendDelta(payload.delta);
           } else if (ev === "tool_start") {
             finishBubble();
-            thinking.remove();
+            stopActiveTool("done");
+            try { thinking.remove(); } catch {}
             tool = document.createElement("div");
-            tool.className = "msg tool";
-            tool.textContent = `Calling tool: ${payload.name} …`;
+            tool.className = "msg tool running";
+            {
+              const nm = payload.name || "tool";
+              const argsText = typeof payload.args === "string" ? payload.args : JSON.stringify(payload.args ?? {});
+              const { head, title, badge, info } = buildToolHeader(nm, payload.id, argsText, "running");
+              const startedAt = Date.now();
+              setToolBadge(badge, "running", 0);
+              const timer = setInterval(() => {
+                setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+              }, 1000);
+              const det = document.createElement("details");
+              det.open = true;
+              const sum = document.createElement("summary");
+              sum.textContent = `Arguments — click to collapse`;
+              const body = document.createElement("div");
+              body.className = "body";
+              const pre = document.createElement("pre");
+              const code = document.createElement("code");
+              code.textContent = argsText;
+              pre.appendChild(code);
+              body.appendChild(pre);
+              det.append(sum, body);
+              const slot = document.createElement("div");
+              slot.className = "tool-result";
+              tool.append(head, det, slot);
+              tool._titleEl = title;
+              tool._badgeEl = badge;
+              tool._info = info;
+              tool._startedAt = startedAt;
+              tool._timer = timer;
+              tool._argsDet = det;
+              tool._resultSlot = slot;
+              tool._toolName = nm;
+              tool._toolId = payload.id;
+            }
             view.appendChild(tool);
             if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
           } else if (ev === "tool_end" && tool) {
-            tool.textContent = `${payload.name} · ${payload.ok ? "completed" : "failed"}`;
-            tool = null;
+            const cur = tool;
+            const state = payload.ok ? "done" : "failed";
+            stopActiveTool(state);
+            if (cur._argsDet) cur._argsDet.open = false;
+            {
+              const content = typeof payload.content === "string" ? payload.content : "";
+              const det = document.createElement("details");
+              const sum = document.createElement("summary");
+              sum.textContent = `Result (${content.length} chars) — click to expand`;
+              const body = document.createElement("div");
+              body.className = "body";
+              body.innerHTML = renderLite(content);
+              det.append(sum, body);
+              if (cur._resultSlot) cur._resultSlot.replaceWith(det);
+              else cur.appendChild(det);
+            }
+            view.appendChild(thinking);
+            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
           } else if (ev === "done") {
             donePayload = payload;
           } else if (ev === "cancelled") {
@@ -491,6 +684,8 @@
         }
       }
       finishBubble();
+      stopActiveTool(wasCancelled ? "cancelled" : "done");
+      try { thinking.remove(); } catch {}
       if (wasCancelled) {
         // Server stopped mid-run and saved a partial transcript.
         // Render what we have, then mark it clearly as cancelled.
@@ -519,6 +714,8 @@
       }
     } catch (e) {
       finishBubble();
+      const aborted = (e && e.name === "AbortError") || (abortCtrl && abortCtrl.signal && abortCtrl.signal.aborted);
+      stopActiveTool(aborted ? "cancelled" : "failed");
       try { thinking.remove(); } catch {}
       if (!accepted) {
         if (!outgoing.text && !outgoing.files.length) {
@@ -560,6 +757,7 @@
         msgsEl.scrollTop = msgsEl.scrollHeight;
       }
     } finally {
+      stopActiveTool("cancelled");
       if (outgoing === draft && submitting === outgoing) status.textContent = "";
       activeChat = null;
       try { await loadSessions(false); } catch {}
