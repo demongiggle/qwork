@@ -117,9 +117,9 @@ func TestLoadExplicitMissingIsError(t *testing.T) {
 
 func TestLoadRejectsUnknown(t *testing.T) {
 	cases := map[string]string{
-		"unknown section": "[nope]\nfoo = \"bar\"\n",
-		"unknown server key": "[server]\nfoo = \"bar\"\n",
-		"unknown agent key":  "[agent]\nfoo = 1\n",
+		"unknown section":      "[nope]\nfoo = \"bar\"\n",
+		"unknown server key":   "[server]\nfoo = \"bar\"\n",
+		"unknown agent key":    "[agent]\nfoo = 1\n",
 		"unknown provider key": "[provider]\nfoo = \"bar\"\n",
 		"bad line":             "[server]\nnotakeyvalue\n",
 	}

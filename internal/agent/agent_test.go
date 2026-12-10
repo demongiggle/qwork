@@ -47,12 +47,12 @@ func (v *validProvider) ValidateModel(model string) error { return v.validateErr
 
 // stubToolset is a configurable Toolset for loop tests.
 type stubToolset struct {
-	schemas []llm.Tool
-	exec    func(ctx context.Context, tc llm.ToolCall) (llm.ToolResult, error)
+	schemas  []llm.Tool
+	exec     func(ctx context.Context, tc llm.ToolCall) (llm.ToolResult, error)
 	executed []llm.ToolCall
 }
 
-func (s *stubToolset) Schemas() []llm.Tool { return s.schemas }
+func (s *stubToolset) Schemas() []llm.Tool        { return s.schemas }
 func (s *stubToolset) EnabledSchemas() []llm.Tool { return s.schemas }
 func (s *stubToolset) ExecuteDetailed(ctx context.Context, tc llm.ToolCall) (llm.ToolResult, error) {
 	s.executed = append(s.executed, tc)

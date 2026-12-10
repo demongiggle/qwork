@@ -62,15 +62,19 @@ func (r *Registry) ToolEnabled(name string) bool {
 	return !r.disabled[name]
 }
 
-func strParam(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
-func intParam(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+func strParam(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+func intParam(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
 
 func (r *Registry) Schemas() []llm.Tool {
 	return []llm.Tool{
 		{Name: "read", Description: "Read a file under the workspace.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("Workspace-relative or absolute path."),
+				"path":   strParam("Workspace-relative or absolute path."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
