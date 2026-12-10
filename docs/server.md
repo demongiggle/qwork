@@ -69,7 +69,7 @@ On startup the server creates `workspace/`, `tmp/`, and `.qwork/sessions/` under
   the partial transcript stays on disk and the UI shows `⏹ Cancelled`.
 - Streaming: after sending you see `echo`-like deltas grow in live; a tool call inserts
   a `Calling tool: read …` line; after a run completes, the full transcript is redrawn once.
-- Assistant text streams live. When the turn finishes, the browser renders rich content from the saved message.
+- Assistant Markdown renders as it streams and when a chat is reopened. Replies support bold and italic text, headings, lists, links, blockquotes, tables, and code. When the turn finishes, the browser renders rich content from the saved message.
 - Tool results show the tool name and result length. Select the result summary to expand it.
 
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,

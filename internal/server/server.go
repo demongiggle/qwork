@@ -302,6 +302,7 @@ func (s *Server) routes() {
 	// method/path specificity panics. Methods are checked inside handlers.
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
 	s.mux.HandleFunc("/api/media/", s.handleMedia)

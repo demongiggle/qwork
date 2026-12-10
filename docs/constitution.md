@@ -21,7 +21,7 @@
 - Shell commands start in `workspace/` with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the root’s `tmp/` folder.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
-The chat display shows assistant text as the provider generates it. Completed assistant replies can display workspace media, Mermaid diagrams, and self-contained interactive widgets. Widgets run in isolated browser frames. The session transcript stores the original message text.
+The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display workspace media, Mermaid diagrams, and self-contained interactive widgets. Widgets run in isolated browser frames. The session transcript stores the original message text.
 
 ## Article 3: Config and output may only live inside the working directory
 

@@ -269,7 +269,7 @@
     let tool = null;
     function paint() {
       frame = 0;
-      if (live) live.querySelector(".body").innerHTML = renderLite(text);
+      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true });
       if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
     }
     function finishBubble() {

@@ -1,5 +1,3 @@
-// Only completed assistant messages use the rich renderer. All ordinary text
-// is inserted through DOM text nodes. Generated HTML lives in an opaque frame.
 window.renderAssistant = (() => {
   const video = /\.(mp4|m4v|webm|ogv)$/i;
   const audio = /\.(mp3|m4a|wav|ogg|flac)$/i;
@@ -41,23 +39,6 @@ window.renderAssistant = (() => {
     load.textContent = "Load " + (label || kind) + " from " + url.host;
     load.onclick = () => { load.replaceWith(el); el.src = url.href; };
     return load;
-  }
-
-  function appendInline(body, text) {
-    const tokens = /`([^`\n]+)`|!\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))\)/g;
-    let start = 0;
-    for (const m of text.matchAll(tokens)) {
-      body.append(text.slice(start, m.index));
-      if (m[1] !== undefined) {
-        const code = document.createElement("code");
-        code.textContent = m[1];
-        body.append(code);
-      } else {
-        body.append(media(m[2], m[3] || m[4]) || m[0]);
-      }
-      start = m.index + m[0].length;
-    }
-    body.append(text.slice(start));
   }
 
   // Sandboxed frames have opaque origins. Accept only a bounded height from
@@ -112,32 +93,42 @@ window.renderAssistant = (() => {
     return frame;
   }
 
-  return function renderAssistant(body, content) {
-    const lines = (content || "").replace(/\r\n/g, "\n").split("\n");
-    let prose = [];
-    function flush() {
-      if (prose.length) appendInline(body, prose.join("\n"));
-      prose = [];
-    }
-    for (let i = 0; i < lines.length; i++) {
-      const opening = /^ {0,3}(`{3,})([^`]*)$/.exec(lines[i]);
-      if (!opening) { prose.push(lines[i]); continue; }
-      flush();
-      const language = opening[2].trim().toLowerCase();
-      const closing = new RegExp("^ {0,3}`{" + opening[1].length + ",}\\s*$");
-      const start = ++i;
-      while (i < lines.length && !closing.test(lines[i])) i++;
-      const source = lines.slice(start, i).join("\n");
-      if (i < lines.length && (language === "widget" || language === "mermaid")) {
-        body.append(richFrame(language, source));
-      } else {
-        const pre = document.createElement("pre");
-        const code = document.createElement("code");
-        code.textContent = source;
-        pre.append(code);
-        body.append(pre);
+  const markdown = window.markdownit({ html: false, breaks: true });
+  const codeFence = markdown.renderer.rules.fence;
+
+  // Reserve DOM slots for content that needs a media element or an isolated frame.
+  function slot(env, create) {
+    const index = env.embeds.push(create) - 1;
+    return `<span data-chat-embed="${index}"></span>`;
+  }
+
+  markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
+    const token = tokens[index];
+    const label = renderer.renderInlineAsText(token.children, options, env);
+    const target = token.attrGet("src");
+    if (env.streaming) return markdown.utils.escapeHtml(label || target);
+    return slot(env, () => media(label, target) || document.createTextNode(label || target));
+  };
+
+  markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
+    const token = tokens[index];
+    const language = token.info.trim().toLowerCase();
+    if (!env.streaming && (language === "widget" || language === "mermaid")) {
+      // The source range includes both fence lines only when the fence is closed.
+      const contentLines = token.content.split("\n").length - 1;
+      if (token.map[1] - token.map[0] === contentLines + 2) {
+        return slot(env, () => richFrame(language, token.content));
       }
     }
-    flush();
+    return codeFence(tokens, index, options, env, renderer);
+  };
+
+  return function renderAssistant(body, content, { streaming = false } = {}) {
+    const env = { streaming, embeds: [] };
+    body.classList.add("markdown-body");
+    body.innerHTML = markdown.render(content || "", env);
+    for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {
+      placeholder.replaceWith(env.embeds[placeholder.dataset.chatEmbed]());
+    }
   };
 })();
