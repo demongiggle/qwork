@@ -1,8 +1,7 @@
-// Package llm — provider factory for qwork.
+// Package llm - provider factory for qwork.
 //
-// Names mirror qcode/internal/llm registry kinds, but only the two
-// backends qwork needs today: "openai" and "ollama". "echo" stays for
-// offline smoke tests.
+// Names mirror qcode/internal/llm registry kinds: "openai", "ollama" and
+// "opencode-go". "echo" stays for offline smoke tests.
 package llm
 
 import (
@@ -20,7 +19,7 @@ const (
 
 // NewProvider builds a Provider by name.
 // Empty baseURL selects the backend default; empty model selects the
-// backend default model. apiKey is required for openai only.
+// backend default model. apiKey is required for openai and opencode-go.
 func NewProvider(name, model, apiKey, baseURL string) (Provider, string, error) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "echo":
@@ -33,7 +32,7 @@ func NewProvider(name, model, apiKey, baseURL string) (Provider, string, error) 
 			model = DefaultOpenAIModel
 		}
 		if strings.TrimSpace(apiKey) == "" {
-			return nil, "", fmt.Errorf("provider openai needs an api key: set [provider] api_key in qwork.toml or OPENAI_API_KEY env")
+			return nil, "", fmt.Errorf("provider openai needs an api key: [REDACTED] [provider] api_key in qwork.toml or OPENAI_API_KEY env")
 		}
 		return NewOpenAI(baseURL, apiKey), model, nil
 	case "ollama":
@@ -41,7 +40,19 @@ func NewProvider(name, model, apiKey, baseURL string) (Provider, string, error) 
 			model = DefaultOllamaModel
 		}
 		return NewOllama(baseURL), model, nil
+	case "opencode-go", "opencode_go", "opencode":
+		if strings.TrimSpace(model) == "" {
+			model = DefaultOpenCodeGoModel
+		}
+		if strings.TrimSpace(apiKey) == "" {
+			return nil, "", fmt.Errorf("provider opencode-go needs an api key: [REDACTED] [provider] api_key in qwork.toml or OPENCODE_API_KEY / QWORK_API_KEY env")
+		}
+		p, err := NewOpenCodeGo(baseURL, apiKey)
+		if err != nil {
+			return nil, "", err
+		}
+		return p, model, nil
 	default:
-		return nil, "", fmt.Errorf("unknown provider %q: want one of echo/openai/ollama", name)
+		return nil, "", fmt.Errorf("unknown provider %q: want one of echo/openai/ollama/opencode-go", name)
 	}
 }

@@ -22,10 +22,12 @@ import (
 
 // OpenAICompatible is a minimal /chat/completions client.
 type OpenAICompatible struct {
-	baseURL string
-	apiKey  string
-	client  *http.Client
-	kind    string
+	baseURL   string
+	apiKey    string
+	client    *http.Client
+	kind      string
+	userAgent string
+	sessionID string
 }
 
 // NewOpenAI builds the OpenAI backend. Empty baseURL selects
@@ -128,6 +130,12 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 	httpReq.Header.Set("Content-Type", "application/json")
 	if p.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
+	if p.userAgent != "" {
+		httpReq.Header.Set("User-Agent", p.userAgent)
+	}
+	if p.sessionID != "" {
+		httpReq.Header.Set("x-opencode-session", p.sessionID)
 	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {

@@ -1,6 +1,6 @@
 // Command qwork — minimal core-loop runner.
 //
-// v0.2 wires config + real providers:
+// v0.3 adds opencode-go (chat/completions + identity headers):
 // qwork.toml -> internal/config -> internal/llm factory -> agent loop.
 //
 // Usage:
@@ -28,15 +28,15 @@ import (
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
-const version = "v0.2.0-qcode-a0ec122"
+const version = "v0.3.0-qcode-a0ec122"
 
 func main() {
 	var (
-		maxSteps = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
-		root     = flag.String("root", ".", "tool workspace root")
-		showVer  = flag.Bool("version", false, "print version")
-		cfgPath  = flag.String("config", "", "config file path (default ./qwork.toml)")
-		provFlag = flag.String("provider", "", "provider override: echo/openai/ollama")
+		maxSteps  = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
+		root      = flag.String("root", ".", "tool workspace root")
+		showVer   = flag.Bool("version", false, "print version")
+		cfgPath   = flag.String("config", "", "config file path (default ./qwork.toml)")
+		provFlag  = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")
 		modelFlag = flag.String("model", "", "model override")
 	)
 	flag.Parse()

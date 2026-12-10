@@ -31,7 +31,7 @@ type Agent struct {
 }
 
 // Provider selects the LLM backend.
-// Name: "echo" (no network, default), "openai", "ollama".
+// Name: "echo" (no network, default), "openai", "ollama", "opencode-go".
 // Model: e.g. "gpt-5-mini" / "llama3.1".
 // APIKey: empty = use env (OPENAI_API_KEY for openai; ollama needs none).
 // BaseURL: empty = provider default.
@@ -113,6 +113,13 @@ func applyEnvFallback(cfg *Config) {
 	case "ollama":
 		// Local daemon usually needs no key; allow override anyway.
 		if k := strings.TrimSpace(os.Getenv("OLLAMA_API_KEY")); k != "" {
+			cfg.Provider.APIKey = k
+		}
+	case "opencode-go", "opencode_go", "opencode":
+		// OPENCODE_API_KEY matches opencode tooling; QWORK_API_KEY is generic fallback.
+		if k := strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")); k != "" {
+			cfg.Provider.APIKey = k
+		} else if k := strings.TrimSpace(os.Getenv("QWORK_API_KEY")); k != "" {
 			cfg.Provider.APIKey = k
 		}
 	}

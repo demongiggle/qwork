@@ -8,19 +8,27 @@ listen = "127.0.0.1:7788"
 max_steps = 32
 
 [provider]
-# echo = offline stub (default when no file), openai / ollama = real backends.
+# echo = offline stub (default when no file), openai / ollama / opencode-go = real backends.
 name = "openai"
 model = "gpt-5-mini"
-# Empty api_key falls back to OPENAI_API_KEY env (ollama needs none).
+# Empty api_key falls back to env (openai: OPENAI_API_KEY, opencode-go: OPENCODE_API_KEY/QWORK_API_KEY, ollama needs none).
 api_key = ""
 # Empty base_url uses the backend default:
 #   openai https://api.openai.com/v1
 #   ollama http://127.0.0.1:11434
+#   opencode-go https://opencode.ai/zen/go/v1
 base_url = ""
 
 # --- ollama example (uncomment to use local daemon) ---
 # [provider]
 # name = "ollama"
 # model = "llama3.1"
+# api_key = ""
+# base_url = ""
+
+# --- opencode-go example (OpenCode Go compatible gateway) ---
+# [provider]
+# name = "opencode-go"
+# model = "kimi-k3"
 # api_key = ""
 # base_url = ""

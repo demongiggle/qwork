@@ -63,11 +63,11 @@ cmd/qwork            進入點
   └─ provider        internal/llm（先 echo stub，之後接 qcode）
 ```
 
-現在 `v0.2` CLI 已接上 config + 真實 provider，server + web 是下一步：
+現在 `v0.3` CLI 已接上 config + 真實 provider（含 opencode-go），server + web 是下一步：
 
 - [x] core loop + tool call，可 compile、可跑
 - [x] config 檔讀取（`qwork.toml`，只留需要的四段）
-- [x] 真實 provider（`openai` chat-completions + `ollama` 原生 `/api/chat`，從 qcode 拷貝簡化）
+- [x] 真實 provider（`openai` chat-completions + `ollama` 原生 `/api/chat` + `opencode-go` chat-completions，從 qcode 拷貝簡化）
 - [ ] http server + 內嵌 web 靜態檔
 - [ ] 多對話 sessions API + 存檔
 
@@ -83,8 +83,12 @@ chatgpt      Codex 帳號體系
 opencode-go  相容層
 ```
 
-`qwork` 先不全搬，第一批只搬 `openai + ollama` 就夠把
+`qwork` 先不全搬，第一批 `openai + ollama + opencode-go` 把
 server → agent → provider 這條路打通，其他再慢慢加。
+
+`opencode-go` 目前只走 `/chat/completions`（跟 `openai` 同 wire，附
+`User-Agent: qwork` + `x-opencode-session`）。qcode 那邊部分 model 會走
+`/responses` / `/messages`，這段還沒搬，`OpenCodeGoRoute()` 只留查表提醒。
 
 ## Config（只留現在需要的）
 
