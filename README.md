@@ -1,42 +1,132 @@
-# qwork
+# qwork — 本機端 AI 工作台
 
-Minimal agent core, extracted from [qcode](https://github.com/DemonGiggle/qcode) @ `a0ec122`.
+> 一支跑在本機的 client-server 程式：所有運算邏輯都在這支程式裡，
+> 瀏覽器只用 `localhost` 連上來操作。介面先參考 ChatGPT。
 
-v0.1 goal: **core loop + basic tools compile and run**. Everything else
-(compaction, steering, planning, learning, trust gates, TUI, providers)
-stays in qcode and gets ported step by step.
+從 [qcode](https://github.com/DemonGiggle/qcode) `@ a0ec122` 萃取出來的
+核心 loop + 基本 tool call，目前先求可以 compile，之後再長成 server + web。
 
-## What was ported
-
-```text
-qcode/internal/llm/types.go (Provider/Request/Response/Message/Tool)
-  -> qwork/internal/llm/types.go (minimal subset + ToolResult)
-
-qcode/internal/agent/agent.go + run.go + run_tools.go (runTurns loop)
-  -> qwork/internal/agent/agent.go (system/user/tool loop, maxSteps,
-     identical-call guard x3, call_<step>_<idx> backfill)
-
-qcode/internal/agent/toolset.go (Toolset interface)
-  -> qwork/internal/agent/toolset.go (same shape)
-
-qcode/internal/tools (read/write/shell subset, secure-path idea)
-  -> qwork/internal/tools/tools.go (read/write/shell only)
-```
-
-Dropped for now: prompt caching, compaction, steering replans, planning
-questions, learning store, prompt-injection gates, streaming UI,
-persistence, sub-agents, sandbox/bwrap, MCP, web tools.
-
-## Layout
+## 產品概念
 
 ```text
-cmd/qwork/main.go        CLI: prompt -> agent.Run -> final answer
-internal/agent/          core loop (New / Run / SetMaxSteps / Reset)
-internal/llm/            Provider iface + echo stub (no network)
-internal/tools/          read / write / shell under workspace root
++------------------+     localhost      +------------------+
+|  qwork (本機)    |  <-------------->  |  瀏覽器 (thin)    |
+|                  |   http://         |                    |
+|  agent loop      |   127.0.0.1:7788  |  多個聊天紀錄      |
+|  tools           |                   |  像 ChatGPT 那樣   |
+|  provider 連線   |                   |  左側列表 + 右側對話 |
+|  工作目錄 = cwd  |                   |                    |
++------------------+                   +------------------+
 ```
 
-## Build & run (no API key needed, echo provider)
+- **本機運算**：agent 推理、tool 執行（read / write / shell）、provider
+  呼叫全部在 `qwork` 這個 binary 裡面跑，不依賴外部服務。
+- **瀏覽器只是殼**：用 `localhost` 連線，沒有後端雲，關掉 `qwork`
+  就什麼都沒有了。
+- **工作目錄**：在哪個目錄下執行 `qwork`，那個目錄就是工作目錄。
+  tools 的 read / write / shell 全部鎖在這個目錄底下。
+- **多個聊天紀錄**：web 介面像 ChatGPT，左邊一排歷史對話，
+  右邊是當前對話，可以開新話題、切換、繼續聊。
+
+## Web 介面（先參考 ChatGPT）
+
+```text
++--------+----------------------------------+
+| 新對話 |  當前對話標題              ...   |
++--------+----------------------------------+
+| 搜尋   |                                  |
+|-------- |  user: 幫我看一下這個 repo      |
+| 對話 1 |                                  |
+| 對話 2 |  assistant: 好，這是結構 ...     |
+| 對話 3 |  [tool: read go.mod]             |
+| ...    |                                  |
+|        |  > 輸入框 ................ [送出] |
++--------+----------------------------------+
+```
+
+第一版先求有就好：
+
+- 左側：對話列表 + 開新對話 + 切換
+- 右側：訊息串 + 輸入框 + 送出
+- 串流輸出：provider 回來什麼就即時顯示什麼
+- 之後再加：改名、刪除、搜尋、code block 渲染
+
+## Server
+
+單一 binary，同時是：
+
+```text
+cmd/qwork            進入點
+  ├─ http server     127.0.0.1:7788，serve 內嵌 web + /api
+  ├─ agent loop      internal/agent（已從 qcode 搬過來）
+  ├─ tools           internal/tools（read / write / shell）
+  └─ provider        internal/llm（先 echo stub，之後接 qcode）
+```
+
+現在 `v0.1` 只有 CLI 能跑，server + web 是下一步：
+
+- [x] core loop + tool call，可 compile、可跑
+- [ ] http server + 內嵌 web 靜態檔
+- [ ] 多對話 sessions API + 存檔
+- [ ] config 檔讀取
+- [ ] 真實 provider（從 qcode 拷貝）
+
+## Provider（從 qcode 拷貝）
+
+qcode 那邊 `internal/llm` 已經支援的，之後照順序搬過來：
+
+```text
+ollama       本機模型，開發時最方便
+openai       Responses API 為主
+gemini       原生 + OpenAI 相容兩種
+chatgpt      Codex 帳號體系
+opencode-go  相容層
+```
+
+`qwork` 先不全搬，第一批只搬 `openai + ollama` 就夠把
+server → agent → provider 這條路打通，其他再慢慢加。
+
+## Config（只留現在需要的）
+
+先用一個簡單 TOML，不學 qcode 那整套，只留四樣：
+server 要聽哪裡、provider 用哪家、model 用哪顆、key 去哪找。
+
+```toml
+# qwork.toml（放在執行目錄下）
+
+[server]
+listen = "127.0.0.1:7788"
+
+[agent]
+max_steps = 32
+
+[provider]
+name = "openai"      # 先只支援 openai / ollama
+model = "gpt-5-mini"
+api_key = ""         # 沒填就去讀 OPENAI_API_KEY
+base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自架用）
+```
+
+說明：
+
+- `server.listen`：預設只聽本機，不對外開。要改 port 改這裡就好。
+- `agent.max_steps`：一個 prompt 最多讓模型轉幾圈，對應現在
+  CLI 的 `-maxsteps`。
+- `provider.name / model`：之後直接對應 qcode 的 provider kind。
+- `api_key / base_url`：空字串 = 用預設 / 環境變數，有填 = 蓋掉。
+  qcode 那套多層 config、profiles、thinking、redaction 全部先不搬。
+
+## 目前目錄
+
+```text
+cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案
+internal/agent/          core loop（system/user/tool 迴圈、maxSteps、
+                         相同 tool 連打 x3 擋掉、call_<step>_<idx> 補 id）
+internal/llm/            Provider 介面 + echo 假 provider（免 key 可跑）
+internal/tools/          read / write / shell（鎖在 root 下，shell 30s timeout）
+```
+
+## Build & run（目前還是 CLI，server 還沒接）
 
 ```sh
 go vet ./...
@@ -46,5 +136,9 @@ go build -o /tmp/qwork ./cmd/qwork
 echo "hi" | /tmp/qwork
 ```
 
-Next steps: swap `llm.EchoProvider` for a real provider ported from
-`qcode/internal/llm` (OpenAI Responses first), then add `edit` + approvals.
+之後長成 server 版，預期用法會變成：
+
+```sh
+./qwork                    # 在當前目錄啟動，讀 ./qwork.toml
+open http://127.0.0.1:7788 # 瀏覽器打開聊
+```
