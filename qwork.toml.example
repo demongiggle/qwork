@@ -1,0 +1,26 @@
+# qwork.toml — copy to ./qwork.toml and edit.
+# Only these keys are read today; unknown keys/sections are rejected.
+
+[server]
+listen = "127.0.0.1:7788"
+
+[agent]
+max_steps = 32
+
+[provider]
+# echo = offline stub (default when no file), openai / ollama = real backends.
+name = "openai"
+model = "gpt-5-mini"
+# Empty api_key falls back to OPENAI_API_KEY env (ollama needs none).
+api_key = ""
+# Empty base_url uses the backend default:
+#   openai https://api.openai.com/v1
+#   ollama http://127.0.0.1:11434
+base_url = ""
+
+# --- ollama example (uncomment to use local daemon) ---
+# [provider]
+# name = "ollama"
+# model = "llama3.1"
+# api_key = ""
+# base_url = ""

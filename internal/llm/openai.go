@@ -1,0 +1,181 @@
+// Package llm — OpenAI-compatible chat provider ported from
+// qcode/internal/llm/openai.go (chat-completions route only).
+//
+// qcode speaks Responses for "openai" proper; qwork starts simpler:
+// POST {baseURL}/chat/completions with stream:false. This same wire
+// works for OpenAI plus any OpenAI-compatible gateway (vLLM, Ollama
+// /v1, self-hosted). Native Ollama /api/chat lives in ollama.go.
+//
+// Wire shape mirrors qcode's openAITool/openAIMessage/openAIToolCall.
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// OpenAICompatible is a minimal /chat/completions client.
+type OpenAICompatible struct {
+	baseURL string
+	apiKey  string
+	client  *http.Client
+	kind    string
+}
+
+// NewOpenAI builds the OpenAI backend. Empty baseURL selects
+// https://api.openai.com/v1.
+func NewOpenAI(baseURL, apiKey string) *OpenAICompatible {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	return &OpenAICompatible{
+		baseURL: baseURL,
+		apiKey:  strings.TrimSpace(apiKey),
+		client:  &http.Client{Timeout: 120 * time.Second},
+		kind:    "openai",
+	}
+}
+
+// NewOpenAICompatible builds the same client under a custom kind name
+// (used by tests / compatible gateways).
+func NewOpenAICompatible(kind, baseURL, apiKey string) *OpenAICompatible {
+	p := NewOpenAI(baseURL, apiKey)
+	if kind != "" {
+		p.kind = kind
+	}
+	return p
+}
+
+func (p *OpenAICompatible) Name() string { return p.kind }
+func (p *OpenAICompatible) Kind() string { return p.kind }
+
+type openAIToolWire struct {
+	Type     string `json:"type"`
+	Function Tool   `json:"function"`
+}
+
+type openAIToolCallWire struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments,omitempty"`
+	} `json:"function"`
+}
+
+type openAIMessageWire struct {
+	Role       string               `json:"role"`
+	Content    string               `json:"content,omitempty"`
+	Name       string               `json:"name,omitempty"`
+	ToolCallID string               `json:"tool_call_id,omitempty"`
+	ToolCalls  []openAIToolCallWire `json:"tool_calls,omitempty"`
+}
+
+// Complete implements llm.Provider: one non-streamed chat turn.
+func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText StreamCallback) (Response, error) {
+	messages := make([]openAIMessageWire, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		w := openAIMessageWire{
+			Role: m.Role, Content: m.Content, Name: m.Name, ToolCallID: m.ToolCallID,
+		}
+		for _, tc := range m.ToolCalls {
+			var item openAIToolCallWire
+			item.ID = tc.ID
+			item.Type = "function"
+			item.Function.Name = tc.Name
+			item.Function.Arguments = string(tc.Arguments)
+			if item.Function.Arguments == "" {
+				item.Function.Arguments = "{}"
+			}
+			w.ToolCalls = append(w.ToolCalls, item)
+		}
+		messages = append(messages, w)
+	}
+	tools := make([]openAIToolWire, 0, len(req.Tools))
+	for _, t := range req.Tools {
+		params := t.Parameters
+		if params == nil {
+			params = map[string]any{"type": "object"}
+		}
+		tools = append(tools, openAIToolWire{Type: "function", Function: Tool{
+			Name: t.Name, Description: t.Description, Parameters: params,
+		}})
+	}
+	body := map[string]any{
+		"model":    req.Model,
+		"messages": messages,
+		"stream":   false,
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+		body["tool_choice"] = "auto"
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return Response{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return Response{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if p.apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return Response{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return Response{}, fmt.Errorf("%s: provider returned %s: %s", p.kind, resp.Status, strings.TrimSpace(string(data)))
+	}
+	var wire struct {
+		Choices []struct {
+			Message struct {
+				Role      string               `json:"role"`
+				Content   string               `json:"content"`
+				ToolCalls []openAIToolCallWire `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage *Usage `json:"usage"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+		return Response{}, fmt.Errorf("decode %s response: %w", p.kind, err)
+	}
+	if len(wire.Choices) == 0 {
+		return Response{}, fmt.Errorf("%s: empty choices", p.kind)
+	}
+	choice := wire.Choices[0].Message
+	out := Message{Role: "assistant"}
+	if choice.Role != "" {
+		out.Role = choice.Role
+	}
+	out.Content = choice.Content
+	for _, tc := range choice.ToolCalls {
+		args := json.RawMessage(tc.Function.Arguments)
+		if len(bytes.TrimSpace(args)) == 0 {
+			args = json.RawMessage(`{}`)
+		}
+		// Validate it is JSON; fall back to {} on garbage.
+		var v any
+		if err := json.Unmarshal(args, &v); err != nil {
+			args = json.RawMessage(`{}`)
+		}
+		out.ToolCalls = append(out.ToolCalls, ToolCall{
+			ID: tc.ID, Name: tc.Function.Name, Arguments: args,
+		})
+	}
+	if onText != nil && out.Content != "" {
+		onText(out.Content)
+	}
+	return Response{Message: out, Usage: wire.Usage}, nil
+}

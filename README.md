@@ -63,13 +63,13 @@ cmd/qwork            進入點
   └─ provider        internal/llm（先 echo stub，之後接 qcode）
 ```
 
-現在 `v0.1` 只有 CLI 能跑，server + web 是下一步：
+現在 `v0.2` CLI 已接上 config + 真實 provider，server + web 是下一步：
 
 - [x] core loop + tool call，可 compile、可跑
+- [x] config 檔讀取（`qwork.toml`，只留需要的四段）
+- [x] 真實 provider（`openai` chat-completions + `ollama` 原生 `/api/chat`，從 qcode 拷貝簡化）
 - [ ] http server + 內嵌 web 靜態檔
 - [ ] 多對話 sessions API + 存檔
-- [ ] config 檔讀取
-- [ ] 真實 provider（從 qcode 拷貝）
 
 ## Provider（從 qcode 拷貝）
 
@@ -119,10 +119,12 @@ base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自�
 ## 目前目錄
 
 ```text
-cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案
+cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案（已接 config + provider）
 internal/agent/          core loop（system/user/tool 迴圈、maxSteps、
                          相同 tool 連打 x3 擋掉、call_<step>_<idx> 補 id）
-internal/llm/            Provider 介面 + echo 假 provider（免 key 可跑）
+internal/config/         qwork.toml 讀取（server/agent/provider 三段，零依賴手寫小 parser）
+internal/llm/            Provider 介面 + echo（免 key 可跑）+ openai（chat-completions）
+                         + ollama（原生 /api/chat）+ NewProvider 工廠
 internal/tools/          read / write / shell（鎖在 root 下，shell 30s timeout）
 ```
 
@@ -130,10 +132,20 @@ internal/tools/          read / write / shell（鎖在 root 下，shell 30s time
 
 ```sh
 go vet ./...
-go build -o /tmp/qwork ./cmd/qwork
-/tmp/qwork "hello qwork"
-/tmp/qwork -maxsteps 10 -root /tmp/ws "read go.mod"
-echo "hi" | /tmp/qwork
+go build -o ./bin/qwork ./cmd/qwork
+cp qwork.toml.example qwork.toml   # 沒這個檔就用 echo stub 跑
+./bin/qwork "hello qwork"
+./bin/qwork -maxsteps 10 -root /tmp/ws "read go.mod"
+echo "hi" | ./bin/qwork
+./bin/qwork -config ./qwork.toml -provider ollama -model llama3.1 "hi"
+```
+
+provider 說明（`internal/llm` 從 qcode 簡化拷貝）：
+
+```text
+echo    免 key，本機假回覆，沒 config 時的預設
+openai  POST {base}/chat/completions，api_key 沒填就讀 OPENAI_API_KEY
+ollama  POST {base}/api/chat stream:false，預設 http://127.0.0.1:11434，免 key
 ```
 
 之後長成 server 版，預期用法會變成：

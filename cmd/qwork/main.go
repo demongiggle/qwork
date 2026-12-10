@@ -1,16 +1,16 @@
 // Command qwork — minimal core-loop runner.
 //
-// v0.1 goal: compile + run. Wires the ported agent loop (internal/agent)
-// to the basic tool registry (internal/tools) with an echo provider so no
-// API key is needed. A real provider (OpenAI/Anthropic/Ollama) plugs into
-// llm.Provider later, same as qcode.
+// v0.2 wires config + real providers:
+// qwork.toml -> internal/config -> internal/llm factory -> agent loop.
 //
 // Usage:
 //
-//	qwork "your prompt"            # single prompt, print final answer
-//	echo "hi" | qwork              # stdin prompt
-//	qwork -maxsteps 10 "prompt"    # custom turn limit
-//	qwork -root /tmp/ws "prompt"  # tool workspace root
+//	qwork "your prompt"              # single prompt, print final answer
+//	echo "hi" | qwork                # stdin prompt
+//	qwork -maxsteps 10 "prompt"      # custom turn limit
+//	qwork -root /tmp/ws "prompt"     # tool workspace root
+//	qwork -config ./qwork.toml "..." # explicit config file
+//	qwork -provider ollama -model llama3.1 "..."  # flag overrides config
 package main
 
 import (
@@ -23,22 +23,45 @@ import (
 	"strings"
 
 	"github.com/DemonGiggle/qwork/internal/agent"
+	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
-const version = "v0.1.0-qcode-a0ec122"
+const version = "v0.2.0-qcode-a0ec122"
 
 func main() {
 	var (
-		maxSteps = flag.Int("maxsteps", 32, "max model turns per prompt")
+		maxSteps = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
 		root     = flag.String("root", ".", "tool workspace root")
 		showVer  = flag.Bool("version", false, "print version")
+		cfgPath  = flag.String("config", "", "config file path (default ./qwork.toml)")
+		provFlag = flag.String("provider", "", "provider override: echo/openai/ollama")
+		modelFlag = flag.String("model", "", "model override")
 	)
 	flag.Parse()
 	if *showVer {
 		fmt.Println("qwork", version)
 		return
+	}
+
+	cfg, usedPath, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(1)
+	}
+	// Flags override config.
+	provName := cfg.Provider.Name
+	if strings.TrimSpace(*provFlag) != "" {
+		provName = *provFlag
+	}
+	model := cfg.Provider.Model
+	if strings.TrimSpace(*modelFlag) != "" {
+		model = *modelFlag
+	}
+	steps := cfg.Agent.MaxSteps
+	if *maxSteps > 0 {
+		steps = *maxSteps
 	}
 
 	prompt := strings.Join(flag.Args(), " ")
@@ -56,7 +79,7 @@ func main() {
 		}
 	}
 	if strings.TrimSpace(prompt) == "" {
-		fmt.Fprintln(os.Stderr, "usage: qwork [-maxsteps N] [-root DIR] \"prompt\"")
+		fmt.Fprintln(os.Stderr, "usage: qwork [-config FILE] [-provider NAME] [-model NAME] [-maxsteps N] [-root DIR] \"prompt\"")
 		os.Exit(2)
 	}
 
@@ -66,10 +89,17 @@ func main() {
 		os.Exit(1)
 	}
 
-	// v0.1: echo provider (no network). Swap for a real llm.Provider next.
-	var provider llm.Provider = llm.EchoProvider{}
+	provider, model, err := llm.NewProvider(provName, model, cfg.Provider.APIKey, cfg.Provider.BaseURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "provider:", err)
+		os.Exit(1)
+	}
 
-	ag := agent.NewWithDefaultSystem(provider, "echo", reg, nil, *maxSteps)
+	if usedPath == "" && *cfgPath == "" && provName == "echo" {
+		fmt.Fprintln(os.Stderr, "(no qwork.toml: using echo provider; copy qwork.toml.example to get started)")
+	}
+
+	ag := agent.NewWithDefaultSystem(provider, model, reg, nil, steps)
 	final, err := ag.Run(context.Background(), prompt)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "run:", err)
