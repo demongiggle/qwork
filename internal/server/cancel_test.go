@@ -199,3 +199,88 @@ func TestChatSSEFlushesHeadersBeforeModelReplies(t *testing.T) {
 	// Unblock provider by cancelling the run.
 	srv.cancelRun(id)
 }
+
+type timeoutProvider struct{}
+
+func (timeoutProvider) Name() string { return "timeout" }
+func (timeoutProvider) Complete(_ context.Context, _ llm.Request, _ llm.StreamCallback) (llm.Response, error) {
+	return llm.Response{}, context.DeadlineExceeded
+}
+
+func TestProviderTimeoutIsErrorNotCancel(t *testing.T) {
+	srv, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.provider = timeoutProvider{}
+	h := srv.Handler()
+	id := createSessionForCancel(t, srv)
+
+	// SSE: provider timeout must surface as event: error, not event: cancelled.
+	r := httptest.NewRequest(http.MethodPost, "/api/sessions/"+id+"/chat", strings.NewReader(`{"prompt":"slow"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	if strings.Contains(body, "event: cancelled") {
+		t.Fatalf("provider timeout misclassified as cancelled: %q", body)
+	}
+	if !strings.Contains(body, "event: error") {
+		t.Fatalf("expected event: error for provider timeout, got: %q", body)
+	}
+
+	// JSON: provider timeout must surface as 500, not 409 cancelled.
+	r2 := httptest.NewRequest(http.MethodPost, "/api/sessions/"+id+"/chat?stream=0", strings.NewReader(`{"prompt":"slow2"}`))
+	r2.Header.Set("Content-Type", "application/json")
+	r2.Header.Set("Accept", "application/json")
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, r2)
+	if w2.Code != http.StatusInternalServerError {
+		t.Fatalf("JSON provider timeout status = %d, want 500 (%s)", w2.Code, w2.Body.String())
+	}
+}
+
+type slowProvider struct {
+	delay time.Duration
+}
+
+func (p slowProvider) Name() string { return "slow" }
+func (p slowProvider) Complete(ctx context.Context, _ llm.Request, onText llm.StreamCallback) (llm.Response, error) {
+	select {
+	case <-time.After(p.delay):
+	case <-ctx.Done():
+		return llm.Response{}, ctx.Err()
+	}
+	if onText != nil {
+		onText("finished")
+	}
+	return llm.Response{Message: llm.Message{Role: "assistant", Content: "finished"}}, nil
+}
+
+func TestChatSSEEmitsKeepaliveDuringLongRun(t *testing.T) {
+	old := sseKeepaliveInterval
+	sseKeepaliveInterval = 20 * time.Millisecond
+	t.Cleanup(func() { sseKeepaliveInterval = old })
+
+	srv, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.provider = slowProvider{delay: 90 * time.Millisecond}
+	id := createSessionForCancel(t, srv)
+
+	r := httptest.NewRequest(http.MethodPost, "/api/sessions/"+id+"/chat", strings.NewReader(`{"prompt":"wait"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+
+	body := w.Body.String()
+	if !strings.Contains(body, ": keepalive\n\n") {
+		t.Fatalf("expected SSE keepalive comment in long run, got: %q", body)
+	}
+	if !strings.Contains(body, "event: done") {
+		t.Fatalf("expected event: done, got: %q", body)
+	}
+}

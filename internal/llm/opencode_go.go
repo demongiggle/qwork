@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"net/http"
 )
 
 // Default endpoint + model for opencode-go.
@@ -82,7 +80,7 @@ func NewOpenCodeGo(baseURL, apiKey string) (*OpenCodeGo, error) {
 	inner := &OpenAICompatible{
 		baseURL:   baseURL,
 		apiKey:    apiKey,
-		client:    &http.Client{Timeout: 120 * time.Second},
+		client:    newProviderHTTPClient(10 * time.Minute),
 		kind:      "opencode-go",
 		userAgent: "qwork",
 		sessionID: sessionID,

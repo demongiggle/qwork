@@ -165,3 +165,24 @@ func TestOpenAIRetries503ThenSucceeds(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", calls.Load())
 	}
 }
+
+func TestProviderHTTPClientAllowsLongStreams(t *testing.T) {
+	oc, err := NewOpenCodeGo("", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := map[string]*http.Client{
+		"openai":      NewOpenAI("", "k").client,
+		"opencode-go": oc.inner.client,
+		"ollama":      NewOllama("").client,
+	}
+	for name, c := range clients {
+		if c.Timeout != 0 {
+			t.Errorf("%s client.Timeout = %v, want 0 (must not cap long streams)", name, c.Timeout)
+		}
+		tr, ok := c.Transport.(*http.Transport)
+		if !ok || tr.ResponseHeaderTimeout <= 0 {
+			t.Errorf("%s transport missing bounded ResponseHeaderTimeout: %#v", name, c.Transport)
+		}
+	}
+}

@@ -26,7 +26,7 @@ func NewOllama(baseURL string) *Ollama {
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:11434"
 	}
-	return &Ollama{baseURL: baseURL, client: &http.Client{Timeout: 180 * time.Second}}
+	return &Ollama{baseURL: baseURL, client: newProviderHTTPClient(10 * time.Minute)}
 }
 
 func (p *Ollama) Name() string { return "ollama" }

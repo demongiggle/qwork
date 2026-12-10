@@ -41,7 +41,7 @@ func NewOpenAI(baseURL, apiKey string) *OpenAICompatible {
 	return &OpenAICompatible{
 		baseURL: baseURL,
 		apiKey:  strings.TrimSpace(apiKey),
-		client:  &http.Client{Timeout: 120 * time.Second},
+		client:  newProviderHTTPClient(10 * time.Minute),
 		kind:    "openai",
 	}
 }

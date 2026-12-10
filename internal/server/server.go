@@ -239,12 +239,19 @@ func (s *Server) lockFor(id string) *sync.Mutex {
 	return m
 }
 
+// sseKeepaliveInterval controls how often SSE streams emit ": keepalive"
+// comments during long silent tool calls or model reasoning steps.
+// Package var so tests can shrink it.
+var sseKeepaliveInterval = 15 * time.Second
+
 // isCancelErr reports a context-cancellation failure (client abort or POST /cancel).
+// Provider timeouts (context.DeadlineExceeded) are NOT user cancellations and
+// should surface as real errors rather than "Cancelled".
 func isCancelErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return true
 	}
 	return strings.Contains(err.Error(), "context canceled")
@@ -676,6 +683,14 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 			} else {
 				s.log.Storef("save session=%s partial-cancel msgs=%d", sess.ID, len(sess.Messages))
 			}
+		} else if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
+			sess.Messages = msgs
+			sessions.Touch(sess)
+			if saveErr := s.store.Save(sess); saveErr != nil {
+				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
+			} else {
+				s.log.Storef("save session=%s partial-error msgs=%d", sess.ID, len(sess.Messages))
+			}
 		}
 		return "", err
 	}
@@ -720,15 +735,52 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	w.WriteHeader(http.StatusOK)
 	fl.Flush()
 
+	var writeMu sync.Mutex
 	send := func(event string, v any) bool {
 		data, err := json.Marshal(v)
 		if err != nil {
 			return false
 		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(data))
 		fl.Flush()
 		return true
 	}
+
+	stopKeepalive := make(chan struct{})
+	keepaliveDone := make(chan struct{})
+	go func() {
+		defer close(keepaliveDone)
+		interval := sseKeepaliveInterval
+		if interval <= 0 {
+			return
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopKeepalive:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				_, _ = io.WriteString(w, ": keepalive\n\n")
+				fl.Flush()
+				writeMu.Unlock()
+			}
+		}
+	}()
+	stopPing := func() {
+		select {
+		case <-stopKeepalive:
+		default:
+			close(stopKeepalive)
+		}
+		<-keepaliveDone
+	}
+	defer stopPing()
 
 	// Build history without duplicating the just-saved user message:
 	// sess.Messages ends with the new user prompt; agent.Run will append
@@ -758,6 +810,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		}
 		send("delta", map[string]string{"delta": delta})
 	})
+	stopPing()
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
 			// Persist what completed before the cancel, then tell the UI
@@ -776,8 +829,17 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 			_ = send("cancelled", sess)
 			return
 		}
-		// Keep the user prompt; report the error as an event (not HTTP 500,
-		// since headers are already sent as 200 SSE).
+		// Keep the user prompt (and any completed tool steps); report the error
+		// as an event (not HTTP 500, since headers are already sent as 200 SSE).
+		if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
+			sess.Messages = msgs
+			sessions.Touch(sess)
+			if saveErr := s.store.Save(sess); saveErr != nil {
+				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
+			} else {
+				s.log.Storef("save session=%s partial-error msgs=%d", sess.ID, len(sess.Messages))
+			}
+		}
 		s.log.Chatf("error session=%s took=%s err=%v", sess.ID, time.Since(chatStart).Round(time.Millisecond), err)
 		_ = send("error", map[string]string{"error": err.Error()})
 		return

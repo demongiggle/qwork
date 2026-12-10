@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,22 @@ var (
 	retryBaseDelay   = 1 * time.Second
 	retryMaxDelay    = 15 * time.Second
 )
+
+// newProviderHTTPClient returns an HTTP client suited for long-running LLM
+// turns and streaming responses: dial, TLS, and response-header timeouts stay
+// bounded, while the streaming body is not cut off by a fixed Client.Timeout
+// (cancellation still comes from ctx).
+func newProviderHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.TLSHandshakeTimeout = 15 * time.Second
+	tr.ResponseHeaderTimeout = responseHeaderTimeout
+	tr.ExpectContinueTimeout = 1 * time.Second
+	return &http.Client{Transport: tr}
+}
 
 // isRetryableHTTPStatus reports whether an HTTP status is worth waiting out.
 func isRetryableHTTPStatus(code int) bool {
