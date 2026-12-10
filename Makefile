@@ -120,15 +120,19 @@ dist-readme:
 	"   啟動殼會把 ./bin 放到 PATH 最前面。" \
 	"   聊天紀錄存在 ./.qwork/sessions/，跟著目錄走。" \
 	"" \
-	"3) 自帶 python（給沒開發環境的機器）" \
-	"   - 把 python / python.exe + 需要的 lib 丟進 bin/，" \
-	"   - 之後 qwork 的 shell tool 跑 python 會優先命中 ./bin/python。" \
-	"   - Linux 注意 glibc/musl 要同系列；Windows 注意 64/32 位元 + python*.dll。" \
+	"3) 自帶 python（給沒開發環境的機器，自動下載）" \
+	"   - 第一次 ./run.sh serve / run.bat serve 會自動下載 standalone python3" \
+	"     到 bin/python-dist/（自帶 pip，裝包只寫進目錄裡，不碰系統 python）。" \
+	"   - 沒網路的機器：先在有網路處跑一次 ./run.sh --version 預載出" \
+	"     bin/python-dist/ 再整包拷走，到新機器直接跑，不用再下載。" \
+	"   - 你自己丟進 bin/python 的也照樣認，有就不覆寫。" \
+	"   - QWORK_NO_PYTHON=1 可關掉自動下載，QWORK_PYTHON_URL 可指內網鏡像。" \
+	"   - Linux glibc/musl 由啟動殼自動選；Windows 按 ARCH 自動選。" \
 	"" \
 	"佈局：" \
 	"  run.sh run.bat       啟動殼" \
 	"  bin/qwork[.exe]      主程式" \
-	"  bin/python[.exe]     你自己加的（可選）" \
+	"  bin/python-dist/     自動下載的 standalone python（含 pip，可選）" \
 	"  qwork.toml           直接改這份" \
 	"  qwork.toml.example   範例留底" \
 	> "$(DIST_DIR)/README-DIST.txt"

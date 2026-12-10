@@ -69,21 +69,27 @@ Windows 同理，用 `run.bat`。
 
 ## 自帶 python
 
-跟 `portable-bin.md` 同一招，只是這次是加進「要發出去的包」：
+跟 `portable-bin.md` 同一招，而且是**自動的**：發出去的包第一次
+`./run.sh serve` / `run.bat serve` 就會自己把 standalone python 下到
+`bin/python-dist/`，免 Go、免 python 也能開跑（只要能連 GitHub）。
 
 ```sh
-# Linux 包想帶 python：
-cp /usr/local/bin/python3 dist/qwork-linux-amd64/bin/python
-# 需要的 .so / lib 一起補（ldd python3 看一下）
-
-# Windows 包想帶 python：
-# 官方 embeddable zip 解開，把 python.exe + python*.dll + Lib/ 丟進
-# dist/qwork-windows-amd64/bin/
+# 沒網路的機器：先在有網路處預載，再整包帶走
+cd dist/qwork-linux-amd64
+./run.sh --version   # 生出 bin/python-dist/（自帶 pip）
+cd ../..
+cp -r dist/qwork-linux-amd64 /usb/my-work
+# 到新機器：直接跑，不下載
+cd /usb/my-work && ./run.sh serve
 ```
 
-之後 `shell` tool 跑 `python script.py` 會先命中 `./bin/python`，
-因為 `run.sh / run.bat` 已經把 `./bin` 插到 `PATH` 最前面。
-驗證：`./run.sh` 起起來後，`python --version` 應該看到你帶的那支。
+之後 `shell` tool 跑 `python script.py` 會先命中可攜版，
+因為 `run.sh / run.bat` 已經把 `./bin` + `python-dist/bin` 插到 `PATH` 最前面。
+`pip install` 只寫進 `bin/python-dist/...`，不碰系統 python。
+驗證：`./run.sh` 起起來後，`./bin/python-dist/bin/python3 --version` 應看到 3.12.16。
+
+舊手動做法（`cp python3 bin/python`）照樣認：啟動殼看到
+`bin/python` 已存在就不下載、不覆寫。
 
 注意：
 
