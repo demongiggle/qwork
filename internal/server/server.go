@@ -124,7 +124,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	s := &Server{
 		cfg: cfg, workRoot: workRoot, version: version,
 		provider: prov, model: model, tools: reg, store: store,
-		log:   log,
+		log:    log,
 		locks:  map[string]*sync.Mutex{},
 		active: map[string]context.CancelFunc{},
 		mux:    http.NewServeMux(),
