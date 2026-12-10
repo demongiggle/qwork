@@ -31,6 +31,7 @@ echo "hi" | ./run.sh
 make dist
 cp -r dist/qwork-linux-amd64 /tmp/demo-work
 cd /tmp/demo-work
+cp qwork.toml.example qwork.toml
 vim qwork.toml
 ./run.sh serve
 ```

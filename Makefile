@@ -1,10 +1,11 @@
 # qwork — portable distribution builder
 #
 # Goal: produce a portable directory you can copy anywhere and use as-is
-# just by editing qwork.toml.
+# just by copying qwork.toml.example to qwork.toml and editing it.
 # Constitution reference: docs/constitution.md Articles 1, 2, 3
 #   - dist/ is only written under the working directory, never system paths
-#   - every package ships with run.sh / run.bat + bin/ + qwork.toml
+#   - every package ships with run.sh / run.bat + bin/ + qwork.toml.example
+#     (qwork.toml itself is NOT created; the user opts in by copying the example)
 #
 # Usage:
 #   make build        build ./bin/qwork locally (handy for development)
@@ -19,8 +20,7 @@
 #   dist/qwork-linux-amd64/
 #     run.sh run.bat          launchers (prepend ./bin to PATH)
 #     bin/qwork               main binary (windows: bin/qwork.exe)
-#     qwork.toml              ready to use as-is (copied from the example)
-#     qwork.toml.example      example kept for reference
+#     qwork.toml.example      example config; copy it to qwork.toml and edit
 #     README-DIST.txt         two-minute readme for whoever receives the package
 
 # Version: prefer git describe; fall back when git is unavailable (e.g. unpacking a tarball).
@@ -76,10 +76,9 @@ $(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find i
 	cp run.sh $(LINUX_DIR)/run.sh
 	cp run.bat $(LINUX_DIR)/run.bat
 	cp qwork.toml.example $(LINUX_DIR)/qwork.toml.example
-	@if [ ! -f $(LINUX_DIR)/qwork.toml ]; then cp qwork.toml.example $(LINUX_DIR)/qwork.toml; fi
 	@$(MAKE) --no-print-directory dist-readme DIST_DIR=$(LINUX_DIR) DIST_OS=linux DIST_ARCH=$(GOARCH)
 	chmod +x $(LINUX_DIR)/run.sh $(LINUX_BIN)
-	@echo "[qwork] linux package: $(LINUX_DIR)/ (edit $(LINUX_DIR)/qwork.toml and go)"
+	@echo "[qwork] linux package: $(LINUX_DIR)/ (cp qwork.toml.example qwork.toml, edit, then go)"
 
 # ---- windows package ----
 $(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null)
@@ -88,10 +87,9 @@ $(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find int
 	cp run.sh $(WIN_DIR)/run.sh
 	cp run.bat $(WIN_DIR)/run.bat
 	cp qwork.toml.example $(WIN_DIR)/qwork.toml.example
-	@if [ ! -f $(WIN_DIR)/qwork.toml ]; then cp qwork.toml.example $(WIN_DIR)/qwork.toml; fi
 	@$(MAKE) --no-print-directory dist-readme DIST_DIR=$(WIN_DIR) DIST_OS=windows DIST_ARCH=$(GOARCH)
 	chmod +x $(WIN_DIR)/run.sh
-	@echo "[qwork] windows package: $(WIN_DIR)/ (edit $(WIN_DIR)\\qwork.toml and go)"
+	@echo "[qwork] windows package: $(WIN_DIR)/ (cp qwork.toml.example qwork.toml, edit, then go)"
 
 # Readme written for whoever receives the package (shared by linux/windows; covers both invocations).
 dist-readme:
@@ -104,7 +102,7 @@ dist-readme:
 	"  working directory = wherever you run it; config is read only from ./qwork.toml." \
 	"" \
 	"1) Configure (do this first, it only takes a minute)" \
-	"   - Edit qwork.toml: [provider] name / model / api_key" \
+	"   - cp qwork.toml.example qwork.toml, then edit it: [provider] name / model / api_key" \
 	"   - openai without api_key reads OPENAI_API_KEY" \
 	"   - opencode-go without api_key reads OPENCODE_API_KEY / QWORK_API_KEY" \
 	"   - ollama needs no key, base_url defaults to http://127.0.0.1:11434" \
@@ -136,8 +134,7 @@ dist-readme:
 	"  run.sh run.bat       launchers" \
 	"  bin/qwork[.exe]      main binary" \
 	"  bin/python-dist/     auto-downloaded standalone python (with pip, optional)" \
-	"  qwork.toml           edit this one" \
-	"  qwork.toml.example   example kept for reference" \
+	"  qwork.toml.example   example config; copy to qwork.toml and edit" \
 	> "$(DIST_DIR)/README-DIST.txt"
 	@echo "[qwork] README: $(DIST_DIR)/README-DIST.txt"
 

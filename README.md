@@ -183,9 +183,10 @@ To carry it to a machine with no environment, use the release package (see `docs
 make dist    # produces dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
 make zip     # pack those into dist/qwork-<version>-<os>-amd64.zip for easy carrying
 
-# copy one package over; edit the config and go:
+# copy one package over; set up the config and go:
 cp -r dist/qwork-linux-amd64 /tmp/demo-work
 cd /tmp/demo-work
+cp qwork.toml.example qwork.toml
 vim qwork.toml      # fill in api_key or switch to ollama
 ./run.sh serve      # web opens at http://127.0.0.1:7788
 ./run.sh "hello qwork"   # one-shot CLI still works
