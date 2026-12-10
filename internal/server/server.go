@@ -20,6 +20,7 @@
 //	DELETE /api/sessions/{id}          delete (idempotent-ish; 404 if missing)
 //	POST /api/sessions/{id}/rename     {title} -> renamed session
 //	POST /api/sessions/{id}/chat       {prompt} -> SSE stream or JSON
+//	POST /api/sessions/{id}/cancel     cancel the running chat (404 if idle)
 //
 // Chat streaming: when the client sends Accept: text/event-stream,
 // the server replies with SSE events:
@@ -28,6 +29,7 @@
 //	event: tool_start {"name":"read","args":{...}}
 //	event: tool_end   {"name":"read","ok":true}
 //	event: done       {"id":..,"title":..,"messages":[...]}
+//	event: cancelled  {"id":..,"title":..,"messages":[...]}  # partial transcript after cancel
 //	event: error      {"error":"..."}
 //
 // Otherwise (Accept: application/json or ?stream=0) it returns the
@@ -38,6 +40,7 @@ import (
 	"context"
 	embed "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -72,8 +75,11 @@ type Server struct {
 	// (stderr when serving; discard in quiet/tests via NewWithLogger(nil)).
 	log *qlog.Logger
 
-	mu    sync.Mutex // guards locks map + provider/model/tools (read-mostly after New)
+	mu    sync.Mutex // guards locks + active maps (read-mostly after New otherwise)
 	locks map[string]*sync.Mutex
+	// active tracks the cancel func of the in-flight chat per session.
+	// Only one run per session at a time; a second POST /chat gets 409.
+	active map[string]context.CancelFunc
 
 	mux *http.ServeMux
 }
@@ -119,8 +125,9 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 		cfg: cfg, workRoot: workRoot, version: version,
 		provider: prov, model: model, tools: reg, store: store,
 		log:   log,
-		locks: map[string]*sync.Mutex{},
-		mux:   http.NewServeMux(),
+		locks:  map[string]*sync.Mutex{},
+		active: map[string]context.CancelFunc{},
+		mux:    http.NewServeMux(),
 	}
 	s.routes()
 	think := cfg.Provider.ThinkingLevel
@@ -224,6 +231,55 @@ func (s *Server) lockFor(id string) *sync.Mutex {
 	m := &sync.Mutex{}
 	s.locks[id] = m
 	return m
+}
+
+// isCancelErr reports a context-cancellation failure (client abort or POST /cancel).
+func isCancelErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return strings.Contains(err.Error(), "context canceled")
+}
+
+// tryStart registers a run; false means a chat is already in flight (caller must 409).
+func (s *Server) tryStart(id string, cancel context.CancelFunc) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.active[id]; ok {
+		return false
+	}
+	s.active[id] = cancel
+	return true
+}
+
+// finishRun clears the in-flight marker (idempotent).
+func (s *Server) finishRun(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, id)
+}
+
+// isActive reports whether a chat is currently running.
+func (s *Server) isActive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.active[id]
+	return ok
+}
+
+// cancelRun asks the in-flight chat to stop; false = nothing to cancel.
+func (s *Server) cancelRun(id string) bool {
+	s.mu.Lock()
+	cancel, ok := s.active[id]
+	s.mu.Unlock()
+	if !ok || cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -346,7 +402,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 // handleSessionSub dispatches /api/sessions/{id}[...].
 func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
-	if rest == "" || strings.Contains(rest, "/") && !strings.HasSuffix(rest, "/chat") && !strings.HasSuffix(rest, "/rename") {
+	if rest == "" || strings.Contains(rest, "/") && !strings.HasSuffix(rest, "/chat") && !strings.HasSuffix(rest, "/rename") && !strings.HasSuffix(rest, "/cancel") {
 		http.NotFound(w, r)
 		return
 	}
@@ -359,6 +415,17 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleChat(w, r, id)
+		return
+	}
+	// /api/sessions/{id}/cancel — only meaningful while a chat is running.
+	if strings.HasSuffix(rest, "/cancel") {
+		id := strings.TrimSuffix(rest, "/cancel")
+		id = strings.TrimSuffix(id, "/")
+		if r.Method != http.MethodPost {
+			writeErr(w, 405, fmt.Errorf("method not allowed"))
+			return
+		}
+		s.handleCancel(w, r, id)
 		return
 	}
 	// /api/sessions/{id}/rename
@@ -441,6 +508,21 @@ func wantsSSE(r *http.Request) bool {
 	return strings.Contains(accept, "text/event-stream")
 }
 
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request, id string) {
+	if err := sessions.ValidateID(id); err != nil {
+		s.log.Chatf("cancel reject session=%s bad-id err=%v", id, err)
+		writeErr(w, 400, err)
+		return
+	}
+	if !s.cancelRun(id) {
+		s.log.Chatf("cancel reject session=%s idle", id)
+		writeErr(w, 404, fmt.Errorf("no active chat for session %q", id))
+		return
+	}
+	s.log.Chatf("cancel session=%s ok", id)
+	writeJSON(w, 200, map[string]any{"cancelled": id})
+}
+
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	if err := sessions.ValidateID(id); err != nil {
 		s.log.Chatf("reject session=%s bad-id err=%v", id, err)
@@ -460,10 +542,25 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	// Only one run per session: a second POST /chat while one is in flight
+	// gets 409 so the UI can force cancel-first instead of queueing silently.
+	if s.isActive(id) {
+		s.log.Chatf("reject session=%s busy", id)
+		writeErr(w, 409, fmt.Errorf("chat already running for session %q; cancel first", id))
+		return
+	}
+
 	// Serialize chats on the same session so history can't interleave.
 	lk := s.lockFor(id)
 	lk.Lock()
 	defer lk.Unlock()
+
+	// Re-check after acquiring the mutex (another tab may have started while waiting).
+	if s.isActive(id) {
+		s.log.Chatf("reject session=%s busy", id)
+		writeErr(w, 409, fmt.Errorf("chat already running for session %q; cancel first", id))
+		return
+	}
 
 	sess, err := s.store.Get(id)
 	if err != nil {
@@ -491,12 +588,41 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	chatStart := time.Now()
 	s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
 		id, qlog.Preview(body.Prompt, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
-	if wantsSSE(r) {
-		s.runChatSSE(w, r, sess, chatStart)
+
+	// Cancellable run: client abort (fetch AbortController) and explicit
+	// POST /cancel both funnel through this context.
+	ctx, cancel := context.WithCancel(r.Context())
+	if !s.tryStart(id, cancel) {
+		cancel()
+		s.log.Chatf("reject session=%s busy", id)
+		writeErr(w, 409, fmt.Errorf("chat already running for session %q; cancel first", id))
 		return
 	}
-	final, runErr := s.runAgent(r.Context(), sess)
+	defer cancel()
+	defer s.finishRun(id)
+
+	if wantsSSE(r) {
+		s.runChatSSE(w, r, sess, chatStart, ctx)
+		return
+	}
+	final, runErr := s.runAgent(ctx, sess)
 	if runErr != nil {
+		// Cancelled runs already persisted a partial transcript in runAgent;
+		// surface 409 so the UI can tell cancel apart from a backend 500.
+		if ctx.Err() != nil || isCancelErr(runErr) {
+			s.log.Chatf("cancelled session=%s took=%s err=%v", id, time.Since(chatStart).Round(time.Millisecond), runErr)
+			updated, err := s.store.Get(sess.ID)
+			if err != nil {
+				writeErr(w, 409, fmt.Errorf("cancelled"))
+				return
+			}
+			// Return the partial transcript with 409 so a non-aborted client
+			// can still render where the run stopped.
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(409)
+			_ = json.NewEncoder(w).Encode(updated)
+			return
+		}
 		// Persist the user prompt even on failure; assistant turn is absent.
 		s.log.Chatf("error session=%s took=%s err=%v", id, time.Since(chatStart).Round(time.Millisecond), runErr)
 		writeErr(w, 500, runErr)
@@ -530,6 +656,18 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	ag.SetHistory(history)
 	final, err := ag.Run(ctx, userPrompt)
 	if err != nil {
+		if ctx.Err() != nil || isCancelErr(err) {
+			// Best-effort: keep tool steps completed before the cancel so
+			// the transcript shows where it stopped (user prompt + steps).
+			msgs := withoutLeadingSystem(ag.Messages())
+			sess.Messages = msgs
+			sessions.Touch(sess)
+			if saveErr := s.store.Save(sess); saveErr != nil {
+				s.log.Storef("save session=%s partial-cancel error err=%v", sess.ID, saveErr)
+			} else {
+				s.log.Storef("save session=%s partial-cancel msgs=%d", sess.ID, len(sess.Messages))
+			}
+		}
 		return "", err
 	}
 	// Persist agent's full transcript (drops the synthetic system message).
@@ -557,7 +695,8 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // then emits a final done-payload with the full transcript.
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
-func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, chatStart time.Time) {
+// ctx is the cancellable run context (client abort or POST /cancel).
+func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, chatStart time.Time, ctx context.Context) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -599,10 +738,31 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		},
 	)
 
-	final, err := ag.RunStreaming(r.Context(), userPrompt, func(delta string) {
+	final, err := ag.RunStreaming(ctx, userPrompt, func(delta string) {
+		// If the client already went away, drop deltas instead of blocking on a dead pipe.
+		if ctx.Err() != nil {
+			return
+		}
 		send("delta", map[string]string{"delta": delta})
 	})
 	if err != nil {
+		if ctx.Err() != nil || isCancelErr(err) {
+			// Persist what completed before the cancel, then tell the UI
+			// to render the partial transcript (not an error box).
+			msgs := withoutLeadingSystem(ag.Messages())
+			sess.Messages = msgs
+			sessions.Touch(sess)
+			if saveErr := s.store.Save(sess); saveErr != nil {
+				s.log.Chatf("error session=%s save-cancel err=%v", sess.ID, saveErr)
+				_ = send("error", map[string]string{"error": saveErr.Error()})
+				return
+			}
+			s.log.Storef("save session=%s partial-cancel msgs=%d", sess.ID, len(sess.Messages))
+			s.log.Chatf("cancelled session=%s answer=%dchars msgs=%d took=%s",
+				sess.ID, len(final), len(sess.Messages), time.Since(chatStart).Round(time.Millisecond))
+			_ = send("cancelled", sess)
+			return
+		}
 		// Keep the user prompt; report the error as an event (not HTTP 500,
 		// since headers are already sent as 200 SSE).
 		s.log.Chatf("error session=%s took=%s err=%v", sess.ID, time.Since(chatStart).Round(time.Millisecond), err)

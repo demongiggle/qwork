@@ -7,6 +7,7 @@
   const inputEl = $("input");
   const titleEl = $("chat-title");
   const sendBtn = $("btn-send");
+  const cancelBtn = $("btn-cancel");
   const newBtn = $("btn-new");
   const searchEl = $("search");
   const renameBtn = $("btn-rename");
@@ -17,6 +18,7 @@
   let currentId = null;
   let sending = false;
   let activeChat = null;
+  let abortCtrl = null;
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -193,17 +195,39 @@
     inputEl.focus();
   }
 
+  function setSending(on) {
+    sending = on;
+    sendBtn.disabled = on;
+    // Cancel is only clickable while a run is in flight.
+    cancelBtn.disabled = !on;
+    if (!on) abortCtrl = null;
+  }
+
+  async function cancelChat() {
+    // Only valid after Send; idle clicks are ignored (button is disabled anyway).
+    if (!sending || !abortCtrl) return;
+    const target = (activeChat && activeChat.id) || currentId;
+    // 1) stop the SSE immediately on the client.
+    try { abortCtrl.abort(); } catch {}
+    // 2) best-effort server stop so the agent loop halts even if the
+    //    SSE disconnect is slow to propagate. Never aborts this POST itself.
+    if (target) {
+      try {
+        await fetch("/api/sessions/" + encodeURIComponent(target) + "/cancel", { method: "POST" });
+      } catch {}
+    }
+  }
+
   async function sendPrompt() {
     const prompt = inputEl.value.trim();
     if (!prompt || sending) return;
-    sending = true;
-    sendBtn.disabled = true;
+    abortCtrl = new AbortController();
+    setSending(true);
     try {
       if (!currentId) await newChat();
       await streamPrompt(currentId, prompt);
     } finally {
-      sending = false;
-      sendBtn.disabled = false;
+      setSending(false);
       inputEl.focus();
     }
   }
@@ -259,6 +283,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
         body: JSON.stringify({ prompt }),
+        signal: abortCtrl ? abortCtrl.signal : undefined,
       });
       if (!resp.ok) {
         let msg = resp.status + " " + resp.statusText;
@@ -276,6 +301,7 @@
       const dec = new TextDecoder();
       let buf = "";
       let donePayload = null;
+      let wasCancelled = false;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -308,20 +334,72 @@
             tool = null;
           } else if (ev === "done") {
             donePayload = payload;
+          } else if (ev === "cancelled") {
+            donePayload = payload;
+            wasCancelled = true;
           } else if (ev === "error") {
-            throw new Error(payload.error || "chat failed");
+            if (payload.error && /cancel/i.test(payload.error)) {
+              wasCancelled = true;
+              try { donePayload = JSON.parse(data); } catch {}
+              if (!donePayload || !donePayload.messages) {
+                // Fall through to Abort-style rendering below.
+              }
+            } else {
+              throw new Error(payload.error || "chat failed");
+            }
           }
         }
       }
-      if (!donePayload?.messages) throw new Error("Response stream ended early");
       finishBubble();
+      if (wasCancelled) {
+        // Server stopped mid-run and saved a partial transcript.
+        // Render what we have, then mark it clearly as cancelled.
+        if (donePayload?.messages && currentId === id) {
+          renderMessages(donePayload.messages);
+          titleEl.textContent = donePayload.title || titleEl.textContent;
+        } else if (currentId === id) {
+          try {
+            const r = await api("/api/sessions/" + encodeURIComponent(id));
+            const full = await r.json();
+            renderMessages(full.messages);
+          } catch {}
+        }
+        const note = document.createElement("div");
+        note.className = "msg assistant cancelled";
+        note.textContent = "\u23F9 Cancelled — partial progress kept, send again to continue.";
+        if (currentId === id) msgsEl.appendChild(note);
+        else view.appendChild(note);
+        if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+        return;
+      }
+      if (!donePayload?.messages) throw new Error("Response stream ended early");
       if (currentId === id) {
         renderMessages(donePayload.messages);
         titleEl.textContent = donePayload.title || titleEl.textContent;
       }
     } catch (e) {
       finishBubble();
-      thinking.remove();
+      try { thinking.remove(); } catch {}
+      if ((e && e.name === "AbortError") || (abortCtrl && abortCtrl.signal && abortCtrl.signal.aborted)) {
+        const note = document.createElement("div");
+        note.className = "msg assistant cancelled";
+        note.textContent = "\u23F9 Cancelled.";
+        view.appendChild(note);
+        if (view.isConnected) {
+          // Reload the saved partial transcript so the view matches disk,
+          // then keep the Cancelled marker at the bottom.
+          try {
+            const r = await api("/api/sessions/" + encodeURIComponent(id));
+            const full = await r.json();
+            if (currentId === id) {
+              renderMessages(full.messages);
+              msgsEl.appendChild(note);
+            }
+          } catch {}
+          msgsEl.scrollTop = msgsEl.scrollHeight;
+        }
+        return;
+      }
       const error = document.createElement("div");
       error.className = "msg assistant error";
       error.textContent = "Error: " + e.message;
@@ -337,6 +415,11 @@
   }
 
   sendBtn.onclick = sendPrompt;
+  cancelBtn.onclick = cancelChat;
+  // Escape also cancels while sending (same rule: only after Send).
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sending) cancelChat();
+  });
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

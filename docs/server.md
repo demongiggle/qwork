@@ -57,13 +57,16 @@ On startup it auto-`mkdir -p ./.qwork/sessions/`; an empty directory still lets 
 | Chat 2 |  assistant: sure, here is the structure … |
 | Chat 3 |  [tool: read go.mod]             |
 | ...    |                                  |
-|        |  > input box .............. [Send] |
+|        |  > input box ..... [Send] [Cancel] |
 +--------+----------------------------------+
 ```
 
 - Left: new chat + search + list (sorted by update time, newest first) + backend info (provider/model).
 - Right: title + rename/delete + message stream + input box.
-- `Enter` sends, `Shift+Enter` inserts a newline.
+- `Enter` sends, `Shift+Enter` inserts a newline, `Escape` cancels while sending.
+- `Send` is disabled while running; `Cancel` is only enabled after Send (idle clicks do nothing).
+  Cancel aborts the fetch (`AbortController`) and best-effort `POST /cancel` so the agent loop halts;
+  the partial transcript stays on disk and the UI shows `⏹ Cancelled`.
 - Streaming: after sending you see `echo`-like deltas grow in live; a tool call inserts
   a `Calling tool: read …` line; after a run completes, the full transcript is redrawn once.
 - Rendering: pure frontend `renderLite` (``` blocks + `inline` + newlines), no CDN, works offline.
@@ -85,7 +88,8 @@ multi-select delete not yet done.
 | GET | `/api/sessions/{id}` | full session (including `messages`) |
 | DELETE | `/api/sessions/{id}` | delete (missing → 404) |
 | POST | `/api/sessions/{id}/rename` | `{title}` → rename |
-| POST | `/api/sessions/{id}/chat` | `{prompt}` → run the agent (see below) |
+| POST | `/api/sessions/{id}/chat` | `{prompt}` → run the agent (see below; 409 if already running) |
+| POST | `/api/sessions/{id}/cancel` | cancel the running chat → `{cancelled: id}` (404 if idle) |
 
 `{id}` allows only `[A-Za-z0-9_-]` (`..`, slashes → 400/404); it maps to a filename.
 
@@ -99,10 +103,15 @@ event: delta      {"delta":"..."}        # provider streaming text
 event: tool_start {"name":"read","id":"...","args":"..."}
 event: tool_end   {"name":"read","id":"...","ok":true}
 event: done       {id,title,messages:[...]}  # full transcript
+event: cancelled  {id,title,messages:[...]}  # partial transcript after cancel
 event: error      {"error":"..."}        # run failed (headers already sent 200, so errors go via event)
 ```
 
-Concurrent chats on the same session are serialized with a mutex to avoid interleaving history.
+One run per session at a time: a second `POST /chat` while one is in flight gets `409`
+(cancel first). Same-session runs are also mutex-serialized so history never interleaves.
+Cancelling (`POST /cancel` or closing the SSE) persists what completed so far
+(user prompt + finished tool steps) and emits `cancelled` instead of `done`/`error`.
+JSON (`Accept: application/json`) cancelled runs return `409` with the partial session JSON.
 
 ## Sessions file format
 
