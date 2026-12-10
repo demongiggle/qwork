@@ -131,6 +131,9 @@ base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自�
 
 ```text
 docs/constitution.md       憲法：整包帶著跑，位階最高，先看這份
+docs/portable-bin.md       可攜 ./bin 說明：啟動殼怎麼補 PATH、怎麼帶 python
+run.sh / run.bat           啟動殼：把 ./bin 放到 PATH 最前面再啟動（Linux / Windows）
+bin/                       可攜工具家：qwork + python 等，不進 git，靠複製目錄帶著跑
 cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案（已接 config + provider）
 internal/agent/          core loop（system/user/tool 迴圈、maxSteps、
                          相同 tool 連打 x3 擋掉、call_<step>_<idx> 補 id）
@@ -147,11 +150,17 @@ internal/tools/          read / write / shell（鎖在 root 下，shell 30s time
 go vet ./...
 go build -o ./bin/qwork ./cmd/qwork
 cp qwork.toml.example qwork.toml   # 沒這個檔就用 echo stub 跑
-./bin/qwork "hello qwork"
-./bin/qwork -maxsteps 10 -root /tmp/ws "read go.mod"
-echo "hi" | ./bin/qwork
-./bin/qwork -config ./qwork.toml -provider ollama -model llama3.1 "hi"
+
+# 可攜啟動：一律走 run.sh（Linux）/ run.bat（Windows），
+# 它們會把 ./bin 放到 PATH 最前面再啟動，詳見 docs/portable-bin.md
+./run.sh "hello qwork"
+./run.sh -maxsteps 10 -root /tmp/ws "read go.mod"
+echo "hi" | ./run.sh
+./run.sh -config ./qwork.toml -provider ollama -model llama3.1 "hi"
 ```
+
+直接打 `./bin/qwork` 也能跑，但不會補 `PATH`，
+要用到 `./bin/python` 這類自帶工具時請走 `run.sh / run.bat`。
 
 provider 說明（`internal/llm` 從 qcode 簡化拷貝）：
 

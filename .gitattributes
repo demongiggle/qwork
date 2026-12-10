@@ -1,0 +1,3 @@
+# qwork portable launchers: keep LF on Unix, CRLF on Windows.
+run.sh text eol=lf
+run.bat text eol=crlf
