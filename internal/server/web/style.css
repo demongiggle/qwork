@@ -71,7 +71,7 @@ body {
 .header-actions button:disabled { opacity: .4; cursor: default; }
 #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .stream-view { display: contents; }
-.msg { max-width: 860px; padding: 10px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); }
+.msg { max-width: 860px; padding: 10px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); flex-shrink: 0; }
 .msg.user { align-self: flex-end; background: var(--user-bg); white-space: pre-wrap; }
 .msg.assistant { align-self: flex-start; }
 .msg.tool {
