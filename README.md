@@ -97,8 +97,8 @@ to get the server → agent → provider path working end to end; the rest come 
 
 ## Config (only what's needed now)
 
-Start with one simple TOML, not the whole qcode machinery — only four things:
-where the server listens, which provider, which model, and where the key comes from.
+Start with one simple TOML, not the whole qcode machinery — server, agent loop,
+provider, and one reasoning hint (thinking_level).
 
 Portability rule: `./qwork.toml` is the only file read by default; there is no home-directory fallback.
 `-config` can point elsewhere explicitly — that's the exception, not the default.
@@ -113,10 +113,11 @@ listen = "127.0.0.1:7788"
 max_steps = 32
 
 [provider]
-name = "openai"      # only openai / ollama supported for now
+name = "openai"      # echo / openai / ollama / opencode-go
 model = "gpt-5-mini"
 api_key = ""         # empty → falls back to OPENAI_API_KEY
 base_url = ""        # empty → default; set to override (for ollama / self-hosted)
+thinking_level = ""  # "" = default; off/minimal/low/medium/high/xhigh (none = off)
 ```
 
 Notes:
@@ -125,7 +126,11 @@ Notes:
 - `agent.max_steps`: how many rounds one prompt may spin the model, maps to the CLI's `-maxsteps`.
 - `provider.name / model`: will map directly onto qcode's provider kind.
 - `api_key / base_url`: empty string = default / env var; set = override.
-  qcode's layered config, profiles, thinking, redaction are all not being ported for now.
+- `provider.thinking_level`: reasoning effort hint ("" = provider default).
+  `openai`/`opencode-go` send `reasoning_effort`, `ollama` sends `think`,
+  `echo` ignores it. Override per run with `-thinking-level <level>`.
+  qcode's layered config, profiles, and redaction are still not ported;
+  thinking_level is the one plain per-provider hint allowed by the constitution.
 
 ## Directory layout
 

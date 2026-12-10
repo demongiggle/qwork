@@ -7,10 +7,13 @@
 //
 //	[server]   listen    e.g. "127.0.0.1:7788"
 //	[agent]    max_steps e.g. 32
-//	[provider] name/model/api_key/base_url
+//	[provider] name/model/api_key/base_url/thinking_level
 //
 // Deliberately NOT ported from qcode/internal/config: no layers, no
-// profiles, no api_key_path, no thinking/redaction. Zero dependencies:
+// profiles, no api_key_path, no redaction. thinking_level is the one
+// exception allowed by the constitution: a plain per-provider request
+// hint (off/minimal/low/medium/high/xhigh), not layered machinery.
+// Zero dependencies:
 // a tiny line-based TOML subset parser (sections + string/int values).
 package config
 
@@ -37,11 +40,15 @@ type Agent struct {
 // Model: e.g. "gpt-5-mini" / "llama3.1".
 // APIKey: empty = use env (OPENAI_API_KEY for openai; ollama needs none).
 // BaseURL: empty = provider default.
+// ThinkingLevel: "" = provider default, or off/minimal/low/medium/high/xhigh
+// (none = off). Echo ignores it; openai/opencode-go send reasoning_effort,
+// ollama sends think.
 type Provider struct {
-	Name    string
-	Model   string
-	APIKey  string
-	BaseURL string
+	Name          string
+	Model         string
+	APIKey        string
+	BaseURL       string
+	ThinkingLevel string
 }
 
 // Config is the whole qwork.toml.
@@ -223,6 +230,16 @@ func applyKey(cfg *Config, section, key, val string, lineno int) error {
 				return err
 			}
 			cfg.Provider.BaseURL = s
+		case "thinking_level":
+			s, err := str()
+			if err != nil {
+				return err
+			}
+			n, err := normalizeThinkingLevel(s)
+			if err != nil {
+				return fmt.Errorf("line %d: %w", lineno, err)
+			}
+			cfg.Provider.ThinkingLevel = n
 		default:
 			return fmt.Errorf("line %d: unknown [provider] key %q", lineno, key)
 		}
@@ -230,6 +247,25 @@ func applyKey(cfg *Config, section, key, val string, lineno int) error {
 		return fmt.Errorf("line %d: unknown section [%s]", lineno, section)
 	}
 	return nil
+}
+
+// normalizeThinkingLevel trims, lower-cases and validates thinking_level.
+// Empty = provider default; "none" = "off".
+// Allowed: "", off, minimal, low, medium, high, xhigh.
+func normalizeThinkingLevel(s string) (string, error) {
+	n := strings.ToLower(strings.TrimSpace(s))
+	if n == "" {
+		return "", nil
+	}
+	if n == "none" {
+		n = "off"
+	}
+	switch n {
+	case "off", "minimal", "low", "medium", "high", "xhigh":
+		return n, nil
+	default:
+		return "", fmt.Errorf("unknown thinking_level %q: want one of \"\"/off/minimal/low/medium/high/xhigh (none = off)", s)
+	}
 }
 
 func parseString(val string, lineno int) (string, error) {

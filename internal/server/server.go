@@ -83,7 +83,7 @@ func New(cfg config.Config, workRoot, version string) (*Server, error) {
 	if strings.TrimSpace(version) == "" {
 		version = "dev"
 	}
-	prov, model, err := llm.NewProvider(cfg.Provider.Name, cfg.Provider.Model, cfg.Provider.APIKey, cfg.Provider.BaseURL)
+	prov, model, err := llm.NewProviderWithThinking(cfg.Provider.Name, cfg.Provider.Model, cfg.Provider.APIKey, cfg.Provider.BaseURL, cfg.Provider.ThinkingLevel)
 	if err != nil {
 		return nil, err
 	}
@@ -203,15 +203,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "version": s.version,
 		"provider": s.provider.Name(), "model": s.model,
-		"time": time.Now().Format(time.RFC3339),
+		"thinking_level": s.cfg.Provider.ThinkingLevel,
+		"time":           time.Now().Format(time.RFC3339),
 	})
 }
 
 func (s *Server) handlePublicConfig(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{
-		"listen": s.cfg.Server.Listen,
+		"listen":    s.cfg.Server.Listen,
 		"max_steps": s.cfg.Agent.MaxSteps,
-		"provider": s.provider.Name(), "model": s.model,
+		"provider":  s.provider.Name(), "model": s.model,
+		"thinking_level": s.cfg.Provider.ThinkingLevel,
 	})
 }
 

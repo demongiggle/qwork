@@ -40,6 +40,9 @@ type Request struct {
 	Model    string
 	Messages []Message
 	Tools    []Tool
+	// ThinkingLevel optionally overrides the provider default for this turn.
+	// Empty = use provider default. Values: off/minimal/low/medium/high/xhigh.
+	ThinkingLevel string
 }
 
 // Usage is optional token accounting returned by providers.
@@ -50,9 +53,9 @@ type Usage struct {
 
 // Response is what the provider returns for one turn.
 type Response struct {
-	Message  Message `json:"message"`
-	Usage    *Usage  `json:"usage,omitempty"`
-	ResponseID string `json:"response_id,omitempty"`
+	Message    Message `json:"message"`
+	Usage      *Usage  `json:"usage,omitempty"`
+	ResponseID string  `json:"response_id,omitempty"`
 }
 
 // ToolResult is one tool execution result fed back to the model.

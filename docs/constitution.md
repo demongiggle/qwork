@@ -46,14 +46,16 @@ Any code that reads `os.UserHomeDir()` to store state is a bug, no exceptions.
 - `-config` may point at a different file — that is the user explicitly saying "this one time is an exception",
   not a fallback search path.
 - The `qwork.toml` example only ever carries the keys that are needed right now;
-  qcode's profiles / layers / thinking / redaction machinery is not ported unless this constitution is amended first.
+  qcode's profiles / layers / redaction machinery is not ported unless this constitution is amended first.
+  A minimal `thinking_level` hint is allowed as an explicit per-provider request
+  parameter (it only tunes reasoning effort, never config layering).
 
 Keys currently allowed (per `qwork.toml.example`):
 
 ```text
 [server] listen
 [agent]  max_steps
-[provider] name / model / api_key / base_url
+[provider] name / model / api_key / base_url / thinking_level
 ```
 
 ## Article 5: Exceptions must be explicit

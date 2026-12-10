@@ -19,6 +19,12 @@ api_key = ""
 #   ollama http://127.0.0.1:11434
 #   opencode-go https://opencode.ai/zen/go/v1
 base_url = ""
+# thinking_level tunes reasoning effort ("" = provider default).
+# Allowed: "" / off / minimal / low / medium / high / xhigh (none = off).
+#   openai/opencode-go -> reasoning_effort (off omits the field)
+#   ollama -> think:false for off, think:<low|medium|high> otherwise
+#   echo ignores it. Empty is the safe default.
+thinking_level = ""
 
 # --- ollama example (uncomment to use local daemon) ---
 # [provider]
@@ -26,6 +32,7 @@ base_url = ""
 # model = "llama3.1"
 # api_key = ""
 # base_url = ""
+# thinking_level = ""
 
 # --- opencode-go example (OpenCode Go compatible gateway) ---
 # [provider]
@@ -33,3 +40,4 @@ base_url = ""
 # model = "kimi-k3"
 # api_key = ""
 # base_url = ""
+# thinking_level = ""

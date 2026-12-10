@@ -94,6 +94,14 @@ func NewOpenCodeGo(baseURL, apiKey string) (*OpenCodeGo, error) {
 func (p *OpenCodeGo) Name() string { return p.inner.Name() }
 func (p *OpenCodeGo) Kind() string { return "opencode-go" }
 
+// SetThinkingLevel sets the provider-default reasoning effort (see thinking.go).
+func (p *OpenCodeGo) SetThinkingLevel(level string) error {
+	return p.inner.SetThinkingLevel(level)
+}
+
+// ThinkingLevel returns the provider-default thinking level ("" = default).
+func (p *OpenCodeGo) ThinkingLevel() string { return p.inner.ThinkingLevel() }
+
 // SessionID is the stable UUIDv4 sent as x-opencode-session.
 func (p *OpenCodeGo) SessionID() string { return p.inner.sessionID }
 

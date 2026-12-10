@@ -20,8 +20,9 @@ import (
 
 // Ollama speaks native /api/chat.
 type Ollama struct {
-	baseURL string
-	client  *http.Client
+	baseURL       string
+	client        *http.Client
+	thinkingLevel string
 }
 
 // NewOllama builds the Ollama backend. Empty baseURL selects
@@ -36,6 +37,21 @@ func NewOllama(baseURL string) *Ollama {
 
 func (p *Ollama) Name() string { return "ollama" }
 func (p *Ollama) Kind() string { return "ollama" }
+
+// SetThinkingLevel sets the provider-default think level.
+// Empty = provider default (omit); off = think:false;
+// low/medium/high (+ minimal->low, xhigh->high) send think:<level>.
+func (p *Ollama) SetThinkingLevel(level string) error {
+	n, err := NormalizeThinkingLevel(level)
+	if err != nil {
+		return err
+	}
+	p.thinkingLevel = n
+	return nil
+}
+
+// ThinkingLevel returns the provider-default thinking level ("" = default).
+func (p *Ollama) ThinkingLevel() string { return p.thinkingLevel }
 
 // Complete implements llm.Provider via POST /api/chat, stream:false.
 func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallback) (Response, error) {
@@ -77,6 +93,12 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 	if len(tools) > 0 {
 		body["tools"] = tools
 	}
+	// Thinking level: per-request overrides provider default.
+	if lvl, err := EffectiveThinkingLevel(req.ThinkingLevel, p.thinkingLevel); err != nil {
+		return Response{}, err
+	} else if thinkVal, ok := OllamaThinkValue(lvl); ok {
+		body["think"] = thinkVal
+	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return Response{}, err
@@ -106,8 +128,8 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 				} `json:"function"`
 			} `json:"tool_calls"`
 		} `json:"message"`
-		PromptEvalCount *int `json:"prompt_eval_count"`
-		EvalCount       *int `json:"eval_count"`
+		PromptEvalCount *int   `json:"prompt_eval_count"`
+		EvalCount       *int   `json:"eval_count"`
 		Error           string `json:"error"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {

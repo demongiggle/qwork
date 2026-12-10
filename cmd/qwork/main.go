@@ -52,6 +52,7 @@ func main() {
 		modelFlag = flag.String("model", "", "model override")
 		serveFlag = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
 		listenFlg = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
+		thinkFlag = flag.String("thinking-level", "", "thinking level override: off/minimal/low/medium/high/xhigh (default from [provider] thinking_level)")
 	)
 	flag.Parse()
 	if *showVer {
@@ -81,10 +82,15 @@ func main() {
 	if strings.TrimSpace(*listenFlg) != "" {
 		listen = strings.TrimSpace(*listenFlg)
 	}
+	thinkingLevel := cfg.Provider.ThinkingLevel
+	if strings.TrimSpace(*thinkFlag) != "" {
+		thinkingLevel = strings.TrimSpace(*thinkFlag)
+	}
 	cfg.Provider.Name = provName
 	cfg.Provider.Model = model
 	cfg.Agent.MaxSteps = steps
 	cfg.Server.Listen = listen
+	cfg.Provider.ThinkingLevel = thinkingLevel
 
 	rest := strings.Join(flag.Args(), " ")
 	serveMode := serveArg || *serveFlag
@@ -122,7 +128,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	provider, model, err := llm.NewProvider(provName, model, cfg.Provider.APIKey, cfg.Provider.BaseURL)
+	provider, model, err := llm.NewProviderWithThinking(provName, model, cfg.Provider.APIKey, cfg.Provider.BaseURL, cfg.Provider.ThinkingLevel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "provider:", err)
 		os.Exit(1)
@@ -151,8 +157,12 @@ func runServe(cfg config.Config, workRoot string) {
 	if strings.TrimSpace(addr) == "" {
 		addr = "127.0.0.1:7788"
 	}
-	fmt.Fprintf(os.Stderr, "qwork %s serving on http://%s  (workdir=%s provider=%s model=%s)\n",
-		version, addr, workRoot, cfg.Provider.Name, cfg.Provider.Model)
+	think := cfg.Provider.ThinkingLevel
+	if think == "" {
+		think = "default"
+	}
+	fmt.Fprintf(os.Stderr, "qwork %s serving on http://%s  (workdir=%s provider=%s model=%s thinking=%s)\n",
+		version, addr, workRoot, cfg.Provider.Name, cfg.Provider.Model, think)
 	fmt.Fprintf(os.Stderr, "open http://%s in your browser (localhost only)\n", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
 		fmt.Fprintln(os.Stderr, "serve:", err)

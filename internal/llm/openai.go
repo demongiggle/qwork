@@ -22,12 +22,13 @@ import (
 
 // OpenAICompatible is a minimal /chat/completions client.
 type OpenAICompatible struct {
-	baseURL   string
-	apiKey    string
-	client    *http.Client
-	kind      string
-	userAgent string
-	sessionID string
+	baseURL       string
+	apiKey        string
+	client        *http.Client
+	kind          string
+	userAgent     string
+	sessionID     string
+	thinkingLevel string
 }
 
 // NewOpenAI builds the OpenAI backend. Empty baseURL selects
@@ -57,6 +58,21 @@ func NewOpenAICompatible(kind, baseURL, apiKey string) *OpenAICompatible {
 
 func (p *OpenAICompatible) Name() string { return p.kind }
 func (p *OpenAICompatible) Kind() string { return p.kind }
+
+// SetThinkingLevel sets the provider-default reasoning effort.
+// Empty = provider default (omit); off/minimal/low/medium/high/xhigh.
+// Invalid values return an error and leave the previous value unchanged.
+func (p *OpenAICompatible) SetThinkingLevel(level string) error {
+	n, err := NormalizeThinkingLevel(level)
+	if err != nil {
+		return err
+	}
+	p.thinkingLevel = n
+	return nil
+}
+
+// ThinkingLevel returns the provider-default thinking level ("" = default).
+func (p *OpenAICompatible) ThinkingLevel() string { return p.thinkingLevel }
 
 type openAIToolWire struct {
 	Type     string `json:"type"`
@@ -118,6 +134,12 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 	if len(tools) > 0 {
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
+	}
+	// Thinking level: per-request overrides provider default.
+	if lvl, err := EffectiveThinkingLevel(req.ThinkingLevel, p.thinkingLevel); err != nil {
+		return Response{}, err
+	} else if effort, ok := OpenAIReasoningEffort(lvl); ok {
+		body["reasoning_effort"] = effort
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
