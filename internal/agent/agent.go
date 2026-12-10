@@ -21,8 +21,10 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/qlog"
 )
 
 // maxIdenticalToolCalls matches qcode's const in agent.go.
@@ -45,7 +47,16 @@ type Agent struct {
 	// Nil = no-op. Set via SetToolObserver.
 	onToolStart func(llm.ToolCall)
 	onToolEnd   func(llm.ToolCall, llm.ToolResult)
+
+	// Debug log (optional, server wires stderr). Nil = silent.
+	// Set via SetLogger. CLI leaves it nil.
+	log *qlog.Logger
 }
+
+// SetLogger wires a debug logger (nil = silent).
+// The server sets this to its stderr logger so the terminal shows the
+// agent loop: run start, per-step model rounds, tool executions, finish.
+func (a *Agent) SetLogger(l *qlog.Logger) { a.log = l }
 
 // SetToolObserver registers start/end callbacks for tool execution.
 // Used by the web server to stream tool activity; CLI leaves it nil.
@@ -128,14 +139,21 @@ func (a *Agent) Reset() {
 func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 	if v, ok := a.provider.(llm.ModelValidator); ok {
 		if err := v.ValidateModel(a.model); err != nil {
+			a.log.Agentf("abort invalid model=%q err=%v", a.model, err)
 			return "", err
 		}
 	}
+	runStart := time.Now()
+	maxSteps := a.MaxSteps()
+	historyLen := len(a.messages)
+	a.log.Agentf("run start model=%s prompt=%q history=%d maxsteps=%d",
+		a.model, qlog.Preview(userText, 120), historyLen, maxSteps)
 	a.messages = append(a.messages, llm.Message{Role: "user", Content: userText})
 
 	identical := map[string]int{}
 	for step := 0; step < a.MaxSteps(); step++ {
 		if err := ctx.Err(); err != nil {
+			a.log.Agentf("abort ctx step=%d/%d err=%v took=%s", step+1, maxSteps, err, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
 		req := llm.Request{
@@ -143,14 +161,26 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 			Messages: append([]llm.Message(nil), a.messages...),
 			Tools:    a.tools.EnabledSchemas(),
 		}
+		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
+		provStart := time.Now()
 		resp, err := a.provider.Complete(ctx, req, func(delta string) {
 			if a.out != nil {
 				fmt.Fprint(a.out, delta)
 			}
 		})
+		provTook := time.Since(provStart).Round(time.Millisecond)
 		if err != nil {
+			a.log.Providerf("error model=%s step=%d/%d took=%s err=%v",
+				a.model, step+1, maxSteps, provTook, err)
+			a.log.Agentf("abort step=%d/%d provider error took=%s", step+1, maxSteps, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
+		usage := ""
+		if resp.Usage != nil {
+			usage = fmt.Sprintf(" usage=in:%d out:%d", resp.Usage.InputTokens, resp.Usage.OutputTokens)
+		}
+		a.log.Providerf("done model=%s step=%d/%d took=%s reply=%dchars toolcalls=%d%s",
+			a.model, step+1, maxSteps, provTook, len(resp.Message.Content), len(resp.Message.ToolCalls), usage)
 		msg := resp.Message
 		for i := range msg.ToolCalls {
 			if msg.ToolCalls[i].ID == "" {
@@ -165,6 +195,8 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 			if a.out != nil && !strings.HasSuffix(final, "\n") && final != "" {
 				fmt.Fprintln(a.out)
 			}
+			a.log.Agentf("done steps=%d answer=%dchars preview=%q took=%s",
+				step+1, len(final), qlog.Preview(final, 120), time.Since(runStart).Round(time.Millisecond))
 			return final, nil
 		}
 
@@ -173,18 +205,29 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 			key := tc.Name + "\x00" + string(canonicalArgs(tc.Arguments))
 			identical[key]++
 			if identical[key] > maxIdenticalToolCalls {
+				a.log.Agentf("abort identical tool=%q repeats=%d took=%s",
+					tc.Name, identical[key]-1, time.Since(runStart).Round(time.Millisecond))
 				return "", fmt.Errorf(
 					"tool %q called %d times with identical arguments; treating last result as authoritative — change approach or give the final answer",
 					tc.Name, identical[key]-1,
 				)
 			}
+			argsPreview := qlog.Preview(string(tc.Arguments), 300)
+			if strings.TrimSpace(string(tc.Arguments)) == "" {
+				argsPreview = "{}"
+			}
+			a.log.Toolf("start name=%s id=%s args=%s", tc.Name, tc.ID, argsPreview)
 			if a.onToolStart != nil {
 				a.onToolStart(tc)
 			}
+			toolStart := time.Now()
 			res, err := a.tools.ExecuteDetailed(ctx, tc)
 			if err != nil {
 				res = llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "error: " + err.Error(), IsError: true}
 			}
+			toolTook := time.Since(toolStart).Round(time.Millisecond)
+			a.log.Toolf("end name=%s id=%s ok=%t took=%s bytes=%d preview=%q",
+				tc.Name, tc.ID, !res.IsError, toolTook, len(res.Content), qlog.Preview(res.Content, 200))
 			if a.onToolEnd != nil {
 				a.onToolEnd(tc, res)
 			}
@@ -196,6 +239,7 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 			})
 		}
 	}
+	a.log.Agentf("abort maxsteps=%d took=%s", a.MaxSteps(), time.Since(runStart).Round(time.Millisecond))
 	return "", fmt.Errorf("reached max %d model steps; say \"continue\" or raise maxsteps", a.MaxSteps())
 }
 

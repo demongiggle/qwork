@@ -49,6 +49,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/agent"
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/sessions"
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
@@ -67,6 +68,10 @@ type Server struct {
 	tools    *tools.Registry
 	store    *sessions.Store
 
+	// Debug log: every request, session op, chat and agent step goes here
+	// (stderr when serving; discard in quiet/tests via NewWithLogger(nil)).
+	log *qlog.Logger
+
 	mu    sync.Mutex // guards locks map + provider/model/tools (read-mostly after New)
 	locks map[string]*sync.Mutex
 
@@ -76,7 +81,17 @@ type Server struct {
 // New builds a server. workRoot "" means "." (cwd).
 // It resolves the provider, tools (rooted at workRoot) and the
 // session store, and mkdir -p's .qwork/sessions up front.
+// Logs to stderr (see NewWithLogger to override).
 func New(cfg config.Config, workRoot, version string) (*Server, error) {
+	return NewWithLogger(cfg, workRoot, version, qlog.Default())
+}
+
+// NewWithLogger is New with an explicit debug logger.
+// Nil log means silent (tests / quiet mode).
+func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger) (*Server, error) {
+	if log == nil {
+		log = qlog.Discard()
+	}
 	if strings.TrimSpace(workRoot) == "" {
 		workRoot = "."
 	}
@@ -103,10 +118,17 @@ func New(cfg config.Config, workRoot, version string) (*Server, error) {
 	s := &Server{
 		cfg: cfg, workRoot: workRoot, version: version,
 		provider: prov, model: model, tools: reg, store: store,
+		log:   log,
 		locks: map[string]*sync.Mutex{},
 		mux:   http.NewServeMux(),
 	}
 	s.routes()
+	think := cfg.Provider.ThinkingLevel
+	if think == "" {
+		think = "default"
+	}
+	s.log.Serverf("init version=%s workdir=%s sessions=%s provider=%s model=%s thinking=%s maxsteps=%d listen=%s",
+		version, workRoot, store.Dir(), prov.Name(), model, think, cfg.Agent.MaxSteps, cfg.Server.Listen)
 	return s, nil
 }
 
@@ -120,7 +142,74 @@ func ensureWorkdirs(store *sessions.Store) error {
 func mkDirAll(dir string) error { return os.MkdirAll(dir, 0o755) }
 
 // Handler returns the HTTP handler (for net/http and tests).
-func (s *Server) Handler() http.Handler { return s.mux }
+// It wraps the mux with request logging so every hit shows on stderr:
+// `[qwork:http] POST /api/sessions -> 200 (2ms)`.
+func (s *Server) Handler() http.Handler { return s.loggingMiddleware(s.mux) }
+
+// SetLogger swaps the debug logger (nil = silent).
+func (s *Server) SetLogger(l *qlog.Logger) { s.log = l }
+
+// statusRecorder captures the status code for request logging.
+// Plain version intentionally does NOT implement http.Flusher so the
+// SSE Flusher check in runChatSSE stays honest (see loggingMiddleware).
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = 200
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+// loggingMiddleware logs one `[qwork:http]` line per request.
+func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		// Preserve http.Flusher (needed for SSE) only when the underlying
+		// writer actually supports it; otherwise a wrapper that always
+		// implements Flush would hide the unsupported case.
+		var rec *statusRecorder
+		var rw http.ResponseWriter = w
+		if _, ok := w.(http.Flusher); ok {
+			fr := &flushRecorder{statusRecorder{ResponseWriter: w}}
+			rec = &fr.statusRecorder
+			rw = fr
+		} else {
+			rec = &statusRecorder{ResponseWriter: w}
+			rw = rec
+		}
+		next.ServeHTTP(rw, r)
+		status := rec.status
+		if status == 0 {
+			status = 200
+		}
+		path := r.URL.Path
+		if r.URL.RawQuery != "" {
+			path += "?" + r.URL.RawQuery
+		}
+		s.log.HTTPf("%s %s -> %d (%s)", r.Method, path, status, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+// flushRecorder is a statusRecorder that also forwards Flush.
+// Only used when the underlying writer supports http.Flusher.
+type flushRecorder struct {
+	statusRecorder
+}
+
+func (r *flushRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
 
 // Version returns the injected build version.
 func (s *Server) Version() string { return s.version }
@@ -220,12 +309,14 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleList(w http.ResponseWriter, _ *http.Request) {
 	list, err := s.store.List()
 	if err != nil {
+		s.log.Sessionf("list error err=%v", err)
 		writeErr(w, 500, err)
 		return
 	}
 	if list == nil {
 		list = []sessions.Summary{}
 	}
+	s.log.Sessionf("list n=%d", len(list))
 	writeJSON(w, 200, list)
 }
 
@@ -244,9 +335,11 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := s.store.Create(body.Title)
 	if err != nil {
+		s.log.Sessionf("create error title=%q err=%v", qlog.Preview(body.Title, 80), err)
 		writeErr(w, 500, err)
 		return
 	}
+	s.log.Sessionf("create id=%s title=%q", sess.ID, qlog.Preview(sess.Title, 80))
 	writeJSON(w, 200, sess)
 }
 
@@ -285,23 +378,29 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		sess, err := s.store.Get(id)
 		if err != nil {
+			s.log.Sessionf("get id=%s error err=%v", id, err)
 			writeErr(w, 404, err)
 			return
 		}
+		s.log.Sessionf("get id=%s title=%q msgs=%d", id, qlog.Preview(sess.Title, 80), len(sess.Messages))
 		writeJSON(w, 200, sess)
 	case http.MethodDelete:
 		if err := sessions.ValidateID(id); err != nil {
+			s.log.Sessionf("delete id=%s reject err=%v", id, err)
 			writeErr(w, 400, err)
 			return
 		}
 		if _, err := s.store.Get(id); err != nil {
+			s.log.Sessionf("delete id=%s missing err=%v", id, err)
 			writeErr(w, 404, err)
 			return
 		}
 		if err := s.store.Delete(id); err != nil {
+			s.log.Sessionf("delete id=%s error err=%v", id, err)
 			writeErr(w, 500, err)
 			return
 		}
+		s.log.Sessionf("delete id=%s ok", id)
 		writeJSON(w, 200, map[string]string{"deleted": id})
 	default:
 		writeErr(w, 405, fmt.Errorf("method not allowed"))
@@ -317,12 +416,15 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, id string)
 	sess, err := s.store.Rename(id, body.Title)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
+			s.log.Sessionf("rename id=%s error not-found", id)
 			writeErr(w, 404, err)
 			return
 		}
+		s.log.Sessionf("rename id=%s error err=%v", id, err)
 		writeErr(w, 400, err)
 		return
 	}
+	s.log.Sessionf("rename id=%s title=%q", id, qlog.Preview(sess.Title, 80))
 	writeJSON(w, 200, sess)
 }
 
@@ -341,16 +443,19 @@ func wantsSSE(r *http.Request) bool {
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	if err := sessions.ValidateID(id); err != nil {
+		s.log.Chatf("reject session=%s bad-id err=%v", id, err)
 		writeErr(w, 400, err)
 		return
 	}
 	data, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	var body chatRequest
 	if err := json.Unmarshal(data, &body); err != nil {
+		s.log.Chatf("reject session=%s bad-json err=%v", id, err)
 		writeErr(w, 400, fmt.Errorf("bad JSON: %w", err))
 		return
 	}
 	if strings.TrimSpace(body.Prompt) == "" {
+		s.log.Chatf("reject session=%s empty-prompt", id)
 		writeErr(w, 400, fmt.Errorf("prompt is required"))
 		return
 	}
@@ -362,6 +467,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 
 	sess, err := s.store.Get(id)
 	if err != nil {
+		s.log.Chatf("reject session=%s missing err=%v", id, err)
 		writeErr(w, 404, err)
 		return
 	}
@@ -373,26 +479,38 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	sess.Messages = append(sess.Messages, llm.Message{Role: "user", Content: body.Prompt})
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
+		s.log.Chatf("error session=%s save-prompt err=%v", id, err)
 		writeErr(w, 500, err)
 		return
 	}
 
+	stream := "json"
 	if wantsSSE(r) {
-		s.runChatSSE(w, r, sess)
+		stream = "sse"
+	}
+	chatStart := time.Now()
+	s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
+		id, qlog.Preview(body.Prompt, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
+	if wantsSSE(r) {
+		s.runChatSSE(w, r, sess, chatStart)
 		return
 	}
 	final, runErr := s.runAgent(r.Context(), sess)
 	if runErr != nil {
 		// Persist the user prompt even on failure; assistant turn is absent.
+		s.log.Chatf("error session=%s took=%s err=%v", id, time.Since(chatStart).Round(time.Millisecond), runErr)
 		writeErr(w, 500, runErr)
 		return
 	}
 	_ = final
 	updated, err := s.store.Get(sess.ID)
 	if err != nil {
+		s.log.Chatf("error session=%s reload err=%v", id, err)
 		writeErr(w, 500, err)
 		return
 	}
+	s.log.Chatf("done session=%s answer=%dchars msgs=%d took=%s",
+		id, len(final), len(updated.Messages), time.Since(chatStart).Round(time.Millisecond))
 	writeJSON(w, 200, updated)
 }
 
@@ -408,6 +526,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	userPrompt := sess.Messages[len(sess.Messages)-1].Content
 	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps)
+	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	final, err := ag.Run(ctx, userPrompt)
 	if err != nil {
@@ -418,8 +537,10 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	sess.Messages = msgs
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
+		s.log.Storef("save session=%s error err=%v", sess.ID, err)
 		return "", err
 	}
+	s.log.Storef("save session=%s msgs=%d", sess.ID, len(sess.Messages))
 	return final, nil
 }
 
@@ -436,7 +557,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // then emits a final done-payload with the full transcript.
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
-func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session) {
+func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, chatStart time.Time) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -478,6 +599,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		}
 	}}
 	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, deltaWriter, s.cfg.Agent.MaxSteps)
+	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
@@ -492,6 +614,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	if err != nil {
 		// Keep the user prompt; report the error as an event (not HTTP 500,
 		// since headers are already sent as 200 SSE).
+		s.log.Chatf("error session=%s took=%s err=%v", sess.ID, time.Since(chatStart).Round(time.Millisecond), err)
 		_ = send("error", map[string]string{"error": err.Error()})
 		return
 	}
@@ -500,9 +623,13 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	_ = final
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
+		s.log.Chatf("error session=%s save err=%v", sess.ID, err)
 		_ = send("error", map[string]string{"error": err.Error()})
 		return
 	}
+	s.log.Storef("save session=%s msgs=%d", sess.ID, len(sess.Messages))
+	s.log.Chatf("done session=%s answer=%dchars msgs=%d took=%s",
+		sess.ID, len(final), len(sess.Messages), time.Since(chatStart).Round(time.Millisecond))
 	_ = send("done", sess)
 }
 

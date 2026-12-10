@@ -22,6 +22,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/agent"
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/server"
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
@@ -104,7 +105,7 @@ func main() {
 	}
 
 	if serveMode {
-		runServe(cfg, *root)
+		runServe(cfg, *root, usedPath)
 		return
 	}
 
@@ -147,8 +148,9 @@ func main() {
 	fmt.Println(final)
 }
 
-func runServe(cfg config.Config, workRoot string) {
-	srv, err := server.New(cfg, workRoot, version)
+func runServe(cfg config.Config, workRoot, usedConfigPath string) {
+	log := qlog.Default()
+	srv, err := server.NewWithLogger(cfg, workRoot, version, log)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "server:", err)
 		os.Exit(1)
@@ -161,10 +163,18 @@ func runServe(cfg config.Config, workRoot string) {
 	if think == "" {
 		think = "default"
 	}
+	cfgSrc := usedConfigPath
+	if cfgSrc == "" {
+		cfgSrc = "(defaults; no qwork.toml)"
+	}
+	log.Serverf("boot version=%s config=%s workdir=%s sessions=%s/.qwork/sessions provider=%s model=%s thinking=%s maxsteps=%d",
+		version, cfgSrc, workRoot, workRoot, cfg.Provider.Name, cfg.Provider.Model, think, cfg.Agent.MaxSteps)
 	fmt.Fprintf(os.Stderr, "qwork %s serving on http://%s  (workdir=%s provider=%s model=%s thinking=%s)\n",
 		version, addr, workRoot, cfg.Provider.Name, cfg.Provider.Model, think)
 	fmt.Fprintf(os.Stderr, "open http://%s in your browser (localhost only)\n", addr)
+	log.Serverf("listening on http://%s (localhost only)", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+		log.Serverf("stopped err=%v", err)
 		fmt.Fprintln(os.Stderr, "serve:", err)
 		os.Exit(1)
 	}

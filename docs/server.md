@@ -140,6 +140,34 @@ Concurrent chats on the same session are serialized with a mutex to avoid interl
 - Listens on `127.0.0.1` by default. Exposing it is your explicit exception (change `listen`), at your own risk.
 - Same-origin, no auth: localhost is trusted by default; adding a token later requires amending the constitution.
 
+## Debug log (stderr)
+
+`qwork serve` prints one well-defined line per event to stderr so you can
+follow what the server is doing. Format:
+
+```text
+2026-12-10T12:00:01Z [qwork:server] init version=v0.3.0 workdir=. sessions=./.qwork/sessions provider=ollama model=llama3.1 thinking=default maxsteps=32 listen=127.0.0.1:7788
+2026-12-10T12:00:01Z [qwork:http] POST /api/sessions -> 200 (2ms)
+2026-12-10T12:00:02Z [qwork:session] create id=20261210-120002-abc123 title="hello web"
+2026-12-10T12:00:03Z [qwork:chat] start session=abc123 prompt="hello…" history=1 stream=sse provider=ollama model=llama3.1
+2026-12-10T12:00:03Z [qwork:agent] run start model=llama3.1 prompt="hello…" history=1 maxsteps=32
+2026-12-10T12:00:03Z [qwork:agent] step 1/32 msgs=2 tools=3
+2026-12-10T12:00:04Z [qwork:provider] done model=llama3.1 step=1/32 took=1.2s reply=345chars toolcalls=1
+2026-12-10T12:00:04Z [qwork:tool] start name=read id=call_1_1 args={"path":"go.mod"}
+2026-12-10T12:00:04Z [qwork:tool] end name=read id=call_1_1 ok=true took=3ms bytes=1234
+2026-12-10T12:00:05Z [qwork:chat] done session=abc123 answer=456chars msgs=4 took=2.1s
+2026-12-10T12:00:05Z [qwork:store] save session=abc123 msgs=4
+```
+
+Categories: `server` (boot/listen), `http` (every request `METHOD path -> status (dur)`),
+`session` (create/list/get/rename/delete), `chat` (one `/chat` start/done/error),
+`agent` (run start, per-step, finish), `provider` (one LLM round, duration + reply size +
+tool count + optional `usage=in:X out:Y`), `tool` (start args / end ok/took/bytes),
+`store` (session persistence).
+
+Rules: never logs `api_key`; prompts/answers/args are truncated single-line
+previews (full text stays in the session file / SSE stream). Owner: `internal/qlog`.
+
 ## Limitations (the honest version)
 
 - The provider streams whatever it gives us to stream: `echo` returns in one shot, `openai/ollama` are both
