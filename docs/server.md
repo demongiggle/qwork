@@ -168,10 +168,9 @@ tool count + optional `usage=in:X out:Y`), `tool` (start args / end ok/took/byte
 Rules: never logs `api_key`; prompts/answers/args are truncated single-line
 previews (full text stays in the session file / SSE stream). Owner: `internal/qlog`.
 
+OpenAI-compatible providers (including OpenCode Go) and Ollama stream assistant text to the web UI and CLI as it arrives. The local echo provider replies in one chunk.
+
 ## Limitations (the honest version)
 
-- The provider streams whatever it gives us to stream: `echo` returns in one shot, `openai/ollama` are both
-  non-streaming (`stream:false`) → the progressive display you see is "one big chunk at once",
-  not token-level. Real streaming needs provider-side `stream:true`.
 - Concurrent chats on one session queue up (mutex) and never 500, but the second waits for the first to finish.
 - The filename is the id: do not rename files by hand; break `List()` and it will silently skip them.

@@ -587,18 +587,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	userPrompt := sess.Messages[len(sess.Messages)-1].Content
 
-	// Stream provider text deltas straight to the client.
-	// The agent forwards provider onText to its out Writer, so we give
-	// it a writer that emits SSE delta events. Tool boundaries come
-	// from the observer below.
-	deltaWriter := &sseDeltaWriter{send: func(d string) {
-		_ = send("delta", map[string]string{"delta": d})
-		select {
-		case <-r.Context().Done():
-		default:
-		}
-	}}
-	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, deltaWriter, s.cfg.Agent.MaxSteps)
+	ag := agent.NewWithDefaultSystem(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	ag.SetToolObserver(
@@ -610,7 +599,9 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		},
 	)
 
-	final, err := ag.Run(r.Context(), userPrompt)
+	final, err := ag.RunStreaming(r.Context(), userPrompt, func(delta string) {
+		send("delta", map[string]string{"delta": delta})
+	})
 	if err != nil {
 		// Keep the user prompt; report the error as an event (not HTTP 500,
 		// since headers are already sent as 200 SSE).
@@ -631,17 +622,4 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	s.log.Chatf("done session=%s answer=%dchars msgs=%d took=%s",
 		sess.ID, len(final), len(sess.Messages), time.Since(chatStart).Round(time.Millisecond))
 	_ = send("done", sess)
-}
-
-// sseDeltaWriter adapts provider onText deltas (via agent's io.Writer)
-// into SSE delta events.
-type sseDeltaWriter struct {
-	send func(string)
-}
-
-func (w *sseDeltaWriter) Write(p []byte) (int, error) {
-	if w.send != nil && len(p) > 0 {
-		w.send(string(p))
-	}
-	return len(p), nil
 }

@@ -19,6 +19,8 @@
 - Tools' `read / write / shell` are confined to the working directory by default.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
+The chat display shows assistant text as the provider generates it. Completed turns are saved in the session transcript.
+
 ## Article 3: Config and output may only live inside the working directory
 
 Everything `qwork` reads or writes may, in principle, appear in exactly two places:

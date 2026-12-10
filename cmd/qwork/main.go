@@ -139,13 +139,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, "(no qwork.toml: using echo provider; copy qwork.toml.example to get started)")
 	}
 
-	ag := agent.NewWithDefaultSystem(provider, model, reg, nil, steps)
+	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
 	final, err := ag.Run(context.Background(), prompt)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "run:", err)
 		os.Exit(1)
 	}
-	fmt.Println(final)
+	if final == "" {
+		fmt.Println()
+	}
 }
 
 func runServe(cfg config.Config, workRoot, usedConfigPath string) {

@@ -2,7 +2,7 @@
 // qcode/internal/llm/openai.go (chat-completions route only).
 //
 // qcode speaks Responses for "openai" proper; qwork starts simpler:
-// POST {baseURL}/chat/completions with stream:false. This same wire
+// POST {baseURL}/chat/completions with optional SSE streaming. This same wire
 // works for OpenAI plus any OpenAI-compatible gateway (vLLM, Ollama
 // /v1, self-hosted). Native Ollama /api/chat lives in ollama.go.
 //
@@ -96,7 +96,7 @@ type openAIMessageWire struct {
 	ToolCalls  []openAIToolCallWire `json:"tool_calls,omitempty"`
 }
 
-// Complete implements llm.Provider: one non-streamed chat turn.
+// Complete implements llm.Provider: one chat turn.
 //
 // Transient overload (HTTP 429/502/503/504) is retried with exponential
 // backoff (see retry.go); permanent errors (400/401/404, 500) fail fast.
@@ -133,7 +133,10 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 	body := map[string]any{
 		"model":    req.Model,
 		"messages": messages,
-		"stream":   false,
+		"stream":   onText != nil,
+	}
+	if onText != nil {
+		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
 	if len(tools) > 0 {
 		body["tools"] = tools
@@ -179,7 +182,11 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 			}
 			return Response{}, lastErr
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			defer resp.Body.Close()
+			return readOpenAIStream(resp.Body, onText)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 		status, code := resp.Status, resp.StatusCode
 		resp.Body.Close()
@@ -196,13 +203,12 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 			}
 			return Response{}, lastErr
 		}
+		if readErr != nil {
+			return Response{}, readErr
+		}
 		var wire struct {
 			Choices []struct {
-				Message struct {
-					Role      string               `json:"role"`
-					Content   string               `json:"content"`
-					ToolCalls []openAIToolCallWire `json:"tool_calls"`
-				} `json:"message"`
+				Message openAIMessageWire `json:"message"`
 			} `json:"choices"`
 			Usage *Usage `json:"usage"`
 		}
@@ -219,18 +225,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		}
 		out.Content = choice.Content
 		for _, tc := range choice.ToolCalls {
-			args := json.RawMessage(tc.Function.Arguments)
-			if len(bytes.TrimSpace(args)) == 0 {
-				args = json.RawMessage(`{}`)
-			}
-			// Validate it is JSON; fall back to {} on garbage.
-			var v any
-			if err := json.Unmarshal(args, &v); err != nil {
-				args = json.RawMessage(`{}`)
-			}
-			out.ToolCalls = append(out.ToolCalls, ToolCall{
-				ID: tc.ID, Name: tc.Function.Name, Arguments: args,
-			})
+			out.ToolCalls = append(out.ToolCalls, tc.toolCall())
 		}
 		if onText != nil && out.Content != "" {
 			onText(out.Content)
@@ -238,4 +233,12 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		return Response{Message: out, Usage: wire.Usage}, nil
 	}
 	return Response{}, lastErr
+}
+
+func (tc openAIToolCallWire) toolCall() ToolCall {
+	args := json.RawMessage(tc.Function.Arguments)
+	if !json.Valid(args) {
+		args = json.RawMessage(`{}`)
+	}
+	return ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: args}
 }

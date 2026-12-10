@@ -205,7 +205,7 @@ provider notes (`internal/llm`, simplified copy from qcode):
 ```text
 echo    no key needed, local fake replies, the default when no config exists
 openai  POST {base}/chat/completions, reads OPENAI_API_KEY when api_key is unset
-ollama  POST {base}/api/chat stream:false, default http://127.0.0.1:11434, no key needed
+ollama  POST {base}/api/chat, default http://127.0.0.1:11434, no key needed
 ```
 
 server mode usage (implemented):

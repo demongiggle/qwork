@@ -1,10 +1,4 @@
-// Package llm — native Ollama provider ported from
-// qcode/internal/llm/ollama.go (completeOllama, stream:false variant).
-//
-// qcode streams NDJSON from /api/chat; qwork asks for a single JSON
-// object (stream:false) to keep the loop small. Tool shape mirrors
-// qcode: {"type":"function","function":tool} and assistant tool_calls
-// as {"function":{"name":...,"arguments":{...}}}.
+// Package llm — native Ollama /api/chat provider.
 package llm
 
 import (
@@ -53,7 +47,7 @@ func (p *Ollama) SetThinkingLevel(level string) error {
 // ThinkingLevel returns the provider-default thinking level ("" = default).
 func (p *Ollama) ThinkingLevel() string { return p.thinkingLevel }
 
-// Complete implements llm.Provider via POST /api/chat, stream:false.
+// Complete implements llm.Provider via POST /api/chat.
 //
 // Transient overload (HTTP 429/502/503/504, e.g. ollama's 503 "server busy,
 // maximum pending requests exceeded") is retried with exponential backoff
@@ -94,7 +88,7 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			},
 		})
 	}
-	body := map[string]any{"model": req.Model, "messages": messages, "stream": false}
+	body := map[string]any{"model": req.Model, "messages": messages, "stream": onText != nil}
 	if len(tools) > 0 {
 		body["tools"] = tools
 	}
@@ -129,11 +123,11 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			}
 			return Response{}, lastErr
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 		status, code := resp.Status, resp.StatusCode
-		resp.Body.Close()
 		if code < 200 || code >= 300 {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
 			lastErr = fmt.Errorf("ollama: provider returned %s: %s", status, strings.TrimSpace(string(data)))
 			if isRetryableHTTPStatus(code) && attempt < retryMaxAttempts {
 				if sleepCtx(ctx, retryDelay(attempt, retryAfter)) != nil {
@@ -146,7 +140,36 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			}
 			return Response{}, lastErr
 		}
+		// Some gateways return a single application/json reply even when asked to stream.
+		allowSingle := onText == nil || strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")
+		result, busy, err := readOllamaResponse(resp.Body, onText, allowSingle)
+		resp.Body.Close()
+		if busy != "" {
+			lastErr = fmt.Errorf("ollama: %s", busy)
+			if attempt < retryMaxAttempts {
+				if sleepCtx(ctx, retryDelay(attempt, 0)) != nil {
+					return Response{}, ctx.Err()
+				}
+				continue
+			}
+			if attempt > 1 {
+				return Response{}, fmt.Errorf("%w (after %d attempts)", lastErr, attempt)
+			}
+			return Response{}, lastErr
+		}
+		return result, err
+	}
+	return Response{}, lastErr
+}
+
+// A busy error before any output is safe for Complete to retry.
+func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool) (Response, string, error) {
+	decoder := json.NewDecoder(r)
+	var text strings.Builder
+	out := Message{Role: "assistant"}
+	for {
 		var wire struct {
+			Done    *bool `json:"done"`
 			Message struct {
 				Role      string `json:"role"`
 				Content   string `json:"content"`
@@ -161,27 +184,27 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			EvalCount       *int   `json:"eval_count"`
 			Error           string `json:"error"`
 		}
-		if err := json.Unmarshal(data, &wire); err != nil {
-			return Response{}, fmt.Errorf("decode ollama response: %w", err)
+		if err := decoder.Decode(&wire); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return Response{}, "", fmt.Errorf("decode ollama response: %w", err)
 		}
 		if wire.Error != "" {
-			lastErr = fmt.Errorf("ollama: %s", wire.Error)
-			if isRetryableWireError(wire.Error) && attempt < retryMaxAttempts {
-				if sleepCtx(ctx, retryDelay(attempt, 0)) != nil {
-					return Response{}, ctx.Err()
-				}
-				continue
+			if text.Len() == 0 && isRetryableWireError(wire.Error) {
+				return Response{}, wire.Error, nil
 			}
-			if attempt > 1 {
-				return Response{}, fmt.Errorf("%w (after %d attempts)", lastErr, attempt)
-			}
-			return Response{}, lastErr
+			return Response{}, "", fmt.Errorf("ollama: %s", wire.Error)
 		}
-		out := Message{Role: "assistant"}
 		if wire.Message.Role != "" {
 			out.Role = wire.Message.Role
 		}
-		out.Content = wire.Message.Content
+		if delta := wire.Message.Content; delta != "" {
+			text.WriteString(delta)
+			if onText != nil {
+				onText(delta)
+			}
+		}
 		for _, tc := range wire.Message.ToolCalls {
 			args := tc.Function.Arguments
 			if len(bytes.TrimSpace(args)) == 0 {
@@ -204,6 +227,14 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			}
 			out.ToolCalls = append(out.ToolCalls, ToolCall{Name: tc.Function.Name, Arguments: args})
 		}
+		done := allowSingle
+		if wire.Done != nil {
+			done = *wire.Done
+		}
+		if !done {
+			continue
+		}
+		out.Content = text.String()
 		var usage *Usage
 		if wire.PromptEvalCount != nil || wire.EvalCount != nil {
 			usage = &Usage{}
@@ -214,10 +245,6 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 				usage.OutputTokens = *wire.EvalCount
 			}
 		}
-		if onText != nil && out.Content != "" {
-			onText(out.Content)
-		}
-		return Response{Message: out, Usage: usage}, nil
+		return Response{Message: out, Usage: usage}, "", nil
 	}
-	return Response{}, lastErr
 }

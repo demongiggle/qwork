@@ -16,6 +16,7 @@
   let sessions = [];
   let currentId = null;
   let sending = false;
+  let activeChat = null;
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -169,8 +170,14 @@
     currentId = id;
     renderList();
     updateHeader();
+    if (activeChat?.id === id) {
+      msgsEl.replaceChildren(activeChat.view);
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      return;
+    }
     const r = await api("/api/sessions/" + encodeURIComponent(id));
     const full = await r.json();
+    if (currentId !== id || activeChat?.id === id) return;
     titleEl.textContent = full.title || "(untitled)";
     renderMessages(full.messages);
   }
@@ -186,53 +193,69 @@
     inputEl.focus();
   }
 
-  function appendThinking() {
-    const div = document.createElement("div");
-    div.className = "msg assistant thinking";
-    div.id = "thinking";
-    div.textContent = "Thinking… (local agent running loop + tools)";
-    msgsEl.appendChild(div);
-    msgsEl.scrollTop = msgsEl.scrollHeight;
-    return div;
-  }
-
-  // Streaming chat: POST returns SSE (text/event-stream).
-  // The user bubble is appended optimistically FIRST and is never removed:
-  // the server persists the prompt before running the agent, so even when
-  // the run fails (provider down, 500, SSE error) the message stays in the
-  // window and in storage. Success paths replace it via full renderMessages.
   async function sendPrompt() {
     const prompt = inputEl.value.trim();
     if (!prompt || sending) return;
-    if (!currentId) await newChat();
     sending = true;
     sendBtn.disabled = true;
-    inputEl.value = "";
-
-    // Optimistic user bubble: visible immediately, kept on failure.
-    const u = document.createElement("div");
-    u.className = "msg user";
-    u.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
-    msgsEl.appendChild(u);
-    msgsEl.scrollTop = msgsEl.scrollHeight;
-    appendThinking();
-
-    // Live assistant bubble for deltas.
-    let live = null;
-    let liveBody = null;
-    function ensureLive() {
-      if (live) return;
-      const t = document.getElementById("thinking");
-      if (t) t.remove();
-      live = document.createElement("div");
-      live.className = "msg assistant";
-      live.innerHTML = `<div class="role">assistant · streaming</div><div class="body"></div>`;
-      liveBody = live.querySelector(".body");
-      msgsEl.appendChild(live);
-    }
-
     try {
-      const resp = await fetch("/api/sessions/" + encodeURIComponent(currentId) + "/chat", {
+      if (!currentId) await newChat();
+      await streamPrompt(currentId, prompt);
+    } finally {
+      sending = false;
+      sendBtn.disabled = false;
+      inputEl.focus();
+    }
+  }
+
+  async function streamPrompt(id, prompt) {
+    inputEl.value = "";
+    // Keep the in-flight view with its session when the user switches chats.
+    const view = document.createElement("div");
+    view.className = "stream-view";
+    view.append(...msgsEl.childNodes);
+    msgsEl.appendChild(view);
+    activeChat = { id, view };
+
+    const user = document.createElement("div");
+    user.className = "msg user";
+    user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
+    const thinking = document.createElement("div");
+    thinking.className = "msg assistant thinking";
+    thinking.textContent = "Thinking…";
+    view.append(user, thinking);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+
+    let live = null;
+    let text = "";
+    let frame = 0;
+    let tool = null;
+    function paint() {
+      frame = 0;
+      if (live) live.querySelector(".body").innerHTML = renderLite(text);
+      if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+    }
+    function finishBubble() {
+      if (!live) return;
+      cancelAnimationFrame(frame);
+      paint();
+      live.querySelector(".role").textContent = "assistant";
+      live = null;
+      text = "";
+    }
+    function appendDelta(delta) {
+      if (!live) {
+        thinking.remove();
+        live = document.createElement("div");
+        live.className = "msg assistant";
+        live.innerHTML = '<div class="role">assistant · streaming</div><div class="body"></div>';
+        view.appendChild(live);
+      }
+      text += delta;
+      if (!frame) frame = requestAnimationFrame(paint);
+    }
+    try {
+      const resp = await fetch("/api/sessions/" + encodeURIComponent(id) + "/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
         body: JSON.stringify({ prompt }),
@@ -246,12 +269,7 @@
       if (!ct.includes("text/event-stream")) {
         // Fallback: plain JSON (stream disabled server-side).
         const j = await resp.json();
-        const t = document.getElementById("thinking");
-        if (t) t.remove();
-        if (live) live.remove();
-        titleEl.textContent = j.title || titleEl.textContent;
-        renderMessages(j.messages);
-        await loadSessions(false);
+        if (currentId === id) renderMessages(j.messages);
         return;
       }
       const reader = resp.body.getReader();
@@ -276,17 +294,18 @@
           let payload = {};
           try { payload = JSON.parse(data); } catch {}
           if (ev === "delta") {
-            ensureLive();
-            // deltas are HTML-escaped progressively: keep raw then re-render lite.
-            liveBody.dataset.raw = (liveBody.dataset.raw || "") + (payload.delta || "");
-            liveBody.innerHTML = renderLite(liveBody.dataset.raw);
-            msgsEl.scrollTop = msgsEl.scrollHeight;
+            appendDelta(payload.delta);
           } else if (ev === "tool_start") {
-            ensureLive();
-            const d = document.createElement("div");
-            d.className = "thinking";
-            d.textContent = `Calling tool: ${payload.name || "tool"} …`;
-            msgsEl.appendChild(d);
+            finishBubble();
+            thinking.remove();
+            tool = document.createElement("div");
+            tool.className = "msg tool";
+            tool.textContent = `Calling tool: ${payload.name} …`;
+            view.appendChild(tool);
+            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+          } else if (ev === "tool_end" && tool) {
+            tool.textContent = `${payload.name} · ${payload.ok ? "completed" : "failed"}`;
+            tool = null;
           } else if (ev === "done") {
             donePayload = payload;
           } else if (ev === "error") {
@@ -294,41 +313,26 @@
           }
         }
       }
-      const t = document.getElementById("thinking");
-      if (t) t.remove();
-      if (donePayload && donePayload.messages) {
-        if (live) live.remove();
-        // Remove intermediate tool_start hints, then full render.
+      if (!donePayload?.messages) throw new Error("Response stream ended early");
+      finishBubble();
+      if (currentId === id) {
         renderMessages(donePayload.messages);
-        if (donePayload.title) titleEl.textContent = donePayload.title;
+        titleEl.textContent = donePayload.title || titleEl.textContent;
       }
-      await loadSessions(false);
     } catch (e) {
-      // Keep the optimistic user bubble above: the server already persisted
-      // the prompt before running the agent, so the message is not lost.
-      // Turn the thinking row into a permanent error record (drop its id so
-      // the next send gets a fresh #thinking) and keep any partial stream.
-      const t = document.getElementById("thinking");
-      if (t) {
-        t.removeAttribute("id");
-        t.classList.remove("thinking");
-        t.classList.add("msg", "assistant", "error");
-        t.textContent = "Error: " + e.message + " — your message above is kept, fix the backend and retry.";
-      } else {
-        const d = document.createElement("div");
-        d.className = "msg assistant error";
-        d.textContent = "Error: " + e.message + " — your message above is kept, fix the backend and retry.";
-        msgsEl.appendChild(d);
+      finishBubble();
+      thinking.remove();
+      const error = document.createElement("div");
+      error.className = "msg assistant error";
+      error.textContent = "Error: " + e.message;
+      view.appendChild(error);
+      if (view.isConnected) {
+        msgsEl.replaceChildren(...view.childNodes);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
       }
-      if (live && liveBody && live.isConnected) {
-        liveBody.innerHTML += `<br><span class="thinking">(interrupted: ${esc(e.message)})</span>`;
-      }
-      msgsEl.scrollTop = msgsEl.scrollHeight;
-      try { await loadSessions(false); } catch {}
     } finally {
-      sending = false;
-      sendBtn.disabled = false;
-      inputEl.focus();
+      activeChat = null;
+      try { await loadSessions(false); } catch {}
     }
   }
 

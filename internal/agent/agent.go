@@ -9,7 +9,7 @@
 //   - empty tool ID backfill (call_<step>_<idx>)
 //
 // Deliberately dropped for v0.1 (see README): compaction, steering,
-// planning questions, learning, trust/injection gates, streaming UI,
+// planning questions, learning, trust/injection gates,
 // persistence, sub-agents. Those live in qcode and get ported later.
 package agent
 
@@ -137,6 +137,16 @@ func (a *Agent) Reset() {
 // Run sends one user prompt through the loop until the model answers
 // without tool calls or maxSteps is hit.
 func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
+	return a.RunStreaming(ctx, userText, nil)
+}
+
+// RunStreaming emits the provider's text deltas to onText. With a nil
+// callback the agent uses its configured output writer, one line per turn.
+func (a *Agent) RunStreaming(ctx context.Context, userText string, onText llm.StreamCallback) (string, error) {
+	writeTurn := onText == nil && a.out != nil
+	if writeTurn {
+		onText = func(delta string) { io.WriteString(a.out, delta) }
+	}
 	if v, ok := a.provider.(llm.ModelValidator); ok {
 		if err := v.ValidateModel(a.model); err != nil {
 			a.log.Agentf("abort invalid model=%q err=%v", a.model, err)
@@ -163,11 +173,7 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 		}
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()
-		resp, err := a.provider.Complete(ctx, req, func(delta string) {
-			if a.out != nil {
-				fmt.Fprint(a.out, delta)
-			}
-		})
+		resp, err := a.provider.Complete(ctx, req, onText)
 		provTook := time.Since(provStart).Round(time.Millisecond)
 		if err != nil {
 			a.log.Providerf("error model=%s step=%d/%d took=%s err=%v",
@@ -182,6 +188,9 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 		a.log.Providerf("done model=%s step=%d/%d took=%s reply=%dchars toolcalls=%d%s",
 			a.model, step+1, maxSteps, provTook, len(resp.Message.Content), len(resp.Message.ToolCalls), usage)
 		msg := resp.Message
+		if writeTurn && msg.Content != "" && !strings.HasSuffix(msg.Content, "\n") {
+			fmt.Fprintln(a.out)
+		}
 		for i := range msg.ToolCalls {
 			if msg.ToolCalls[i].ID == "" {
 				msg.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step+1, i+1)
@@ -192,9 +201,6 @@ func (a *Agent) Run(ctx context.Context, userText string) (string, error) {
 		if len(msg.ToolCalls) == 0 {
 			final := msg.Content
 			a.setLastResponse(final)
-			if a.out != nil && !strings.HasSuffix(final, "\n") && final != "" {
-				fmt.Fprintln(a.out)
-			}
 			a.log.Agentf("done steps=%d answer=%dchars preview=%q took=%s",
 				step+1, len(final), qlog.Preview(final, 120), time.Since(runStart).Round(time.Millisecond))
 			return final, nil

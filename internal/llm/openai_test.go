@@ -39,8 +39,8 @@ func TestOpenAICompleteText(t *testing.T) {
 		if body["model"] != "gpt-5-mini" {
 			t.Errorf("model = %v", body["model"])
 		}
-		if body["stream"] != false {
-			t.Errorf("stream should be false")
+		if body["stream"] != true {
+			t.Errorf("stream should be true with a text callback")
 		}
 	}, `{"choices":[{"message":{"role":"assistant","content":"hi there"}}]}`, 0)
 	defer srv.Close()

@@ -33,8 +33,8 @@ func ollamaServer(t *testing.T, respBody string, status int, check func(t *testi
 func TestOllamaTextAndUsage(t *testing.T) {
 	srv := ollamaServer(t, `{"message":{"role":"assistant","content":"yo"},"prompt_eval_count":3,"eval_count":5}`, 0,
 		func(t *testing.T, r *http.Request, body map[string]any) {
-			if body["stream"] != false {
-				t.Errorf("stream should be false")
+			if body["stream"] != true {
+				t.Errorf("stream should be true with a text callback")
 			}
 			if body["model"] != "llama3.1" {
 				t.Errorf("model = %v", body["model"])
