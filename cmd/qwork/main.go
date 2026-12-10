@@ -28,7 +28,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
-const version = "v0.3.0-qcode-a0ec122"
+var version = "v0.3.0-qcode-a0ec122"
 
 func main() {
 	var (

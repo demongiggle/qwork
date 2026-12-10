@@ -89,9 +89,10 @@ Windows 同理，把 `python.exe` 丟進 `bin\`，`run.bat` 會讓它優先被�
 
 ## 跟 git 的關係
 
-- `run.sh / run.bat / docs/` 要進 git（啟動邏輯是程式的一部分）。
+- `run.sh / run.bat / docs/ / Makefile` 要進 git（啟動邏輯 + 發行邏輯是程式的一部分）。
 - `/bin/` 不進 git（裡面是 build 產物 + 可攜 runtime，太大且跟平台綁定）。
-- 分發可攜包 = `git archive` + 手動補 `bin/`，或直接 zip 整個工作目錄。
+- `/dist/` 不進 git（發行包，`make dist / make zip` 生出來，靠複製目錄或 `.zip` 帶走）。
+- 分發可攜包 = `make dist && make zip`，不要 `git archive` 手工湊。詳見 `docs/dist.md`。
 
 ## 常見問題
 

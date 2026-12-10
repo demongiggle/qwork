@@ -132,6 +132,8 @@ base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自�
 ```text
 docs/constitution.md       憲法：整包帶著跑，位階最高，先看這份
 docs/portable-bin.md       可攜 ./bin 說明：啟動殼怎麼補 PATH、怎麼帶 python
+docs/dist.md               發行可攜包：make dist / zip 產出佈局、拷貝即用流程
+Makefile                   發行線：build / dist-linux / dist-windows / zip / clean
 run.sh / run.bat           啟動殼：把 ./bin 放到 PATH 最前面再啟動（Linux / Windows）
 bin/                       可攜工具家：qwork + python 等，不進 git，靠複製目錄帶著跑
 cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案（已接 config + provider）
@@ -146,9 +148,12 @@ internal/tools/          read / write / shell（鎖在 root 下，shell 30s time
 
 ## Build & run（目前還是 CLI，server 還沒接）
 
+開發時走 `make`（版本自動跟 `git describe`）：
+
 ```sh
-go vet ./...
-go build -o ./bin/qwork ./cmd/qwork
+make build   # = CGO_ENABLED=0 go build -o ./bin/qwork ./cmd/qwork
+make vet
+make test
 cp qwork.toml.example qwork.toml   # 沒這個檔就用 echo stub 跑
 
 # 可攜啟動：一律走 run.sh（Linux）/ run.bat（Windows），
@@ -157,6 +162,19 @@ cp qwork.toml.example qwork.toml   # 沒這個檔就用 echo stub 跑
 ./run.sh -maxsteps 10 -root /tmp/ws "read go.mod"
 echo "hi" | ./run.sh
 ./run.sh -config ./qwork.toml -provider ollama -model llama3.1 "hi"
+```
+
+要帶到沒環境的機器，用發行包（詳見 `docs/dist.md`）：
+
+```sh
+make dist    # 產 dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
+make zip     # 再壓成 dist/qwork-<版本>-<os>-amd64.zip，方便帶走
+
+# 拷其中一包走，改設定就能用：
+cp -r dist/qwork-linux-amd64 /tmp/demo-work
+cd /tmp/demo-work
+vim qwork.toml      # 填 api_key 或切 ollama
+./run.sh "hello qwork"
 ```
 
 直接打 `./bin/qwork` 也能跑，但不會補 `PATH`，
