@@ -86,7 +86,7 @@ func (a *Agent) SetHistory(msgs []llm.Message) {
 	a.messages = cp
 }
 
-const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Both directories are shared across chats. When a user message lists uploaded files, they are already saved in your current directory (workspace/) at the exact paths given; open or reference them directly with read or shell without searching for them and without prepending workspace/."
+const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Use ../tools/ for reusable scripts shared across chats. Before solving a task from scratch, check the saved reusable tools list in your runtime context; if one fits or closely matches the request, reuse it via shell (read it first if you need to check its options), and if it needs a fix or new option, update it with save_tool. When you solve a repeatable or non-trivial task—especially after trial and error to find a working data source, API, or parsing method—generalize and parameterize the working script (accept CLI arguments, no hardcoded query values or secrets), verify it runs cleanly, and save it with save_tool so future similar requests can reuse it. Do not save one-off or untested scripts. When a user message lists uploaded files, they are already saved in your current directory (workspace/) at the exact paths given; open or reference them directly with read or shell without searching for them and without prepending workspace/."
 
 // New builds an agent with an explicit system prompt.
 func New(provider llm.Provider, model string, tools Toolset, out io.Writer, maxSteps int, system string) *Agent {
@@ -285,16 +285,49 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 func (a *Agent) buildRequest() llm.Request {
 	msgs := append([]llm.Message(nil), a.messages...)
 	ws, hasWS := a.tools.(WorkspaceInfo)
-	if hasWS && ws.WorkspaceDir() != "" && len(msgs) > 0 && msgs[0].Role == "system" {
-		var sb strings.Builder
-		sb.WriteString(msgs[0].Content)
-		sb.WriteString("\n\nRuntime directories:\n- Workspace (current working directory for read, write, and shell): ")
-		sb.WriteString(ws.WorkspaceDir())
-		if tmpDir := ws.TmpDir(); tmpDir != "" {
-			sb.WriteString("\n- Scratch (../tmp/): ")
-			sb.WriteString(tmpDir)
+	st, hasSavedTools := a.tools.(SavedToolsInfo)
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		wsDir := ""
+		tmpDir := ""
+		if hasWS {
+			wsDir = ws.WorkspaceDir()
+			tmpDir = ws.TmpDir()
 		}
-		msgs[0].Content = sb.String()
+		toolsDir := ""
+		if hasSavedTools {
+			toolsDir = st.ToolsDir()
+		}
+		if wsDir != "" || tmpDir != "" || toolsDir != "" {
+			var sb strings.Builder
+			sb.WriteString(msgs[0].Content)
+			sb.WriteString("\n\nRuntime directories:")
+			if wsDir != "" {
+				sb.WriteString("\n- Workspace (current working directory for read, write, and shell): ")
+				sb.WriteString(wsDir)
+			}
+			if tmpDir != "" {
+				sb.WriteString("\n- Scratch (../tmp/): ")
+				sb.WriteString(tmpDir)
+			}
+			if toolsDir != "" {
+				sb.WriteString("\n- Reusable tools (../tools/): ")
+				sb.WriteString(toolsDir)
+			}
+			if hasSavedTools {
+				sb.WriteString("\n\nSaved reusable tools in ../tools/:")
+				if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
+					sb.WriteByte('\n')
+					sb.WriteString(summary)
+				} else {
+					sb.WriteString(" (none yet)")
+				}
+			}
+			msgs[0].Content = sb.String()
+		} else if hasSavedTools {
+			if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
+				msgs[0].Content += "\n\nSaved reusable tools in ../tools/:\n" + summary
+			}
+		}
 	}
 	for i, msg := range msgs {
 		if len(msg.Attachments) == 0 {

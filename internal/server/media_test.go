@@ -15,7 +15,7 @@ func TestWorkspaceMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workspace/movie clip.mp4", "workspace/private.html", "tmp/scratch.png", "config.png"} {
+	for _, name := range []string{"workspace/movie clip.mp4", "workspace/private.html", "tmp/scratch.png", "tools/tool.png", "config.png"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("0123456789"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +34,7 @@ func TestWorkspaceMedia(t *testing.T) {
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
 		t.Fatal("missing media document sandbox")
 	}
-	for _, url := range []string{"/api/media/private.html", "/api/media/..%2ftmp%2fscratch.png", "/api/media/%2e%2e%2fconfig.png", "/api/media/missing.svg"} {
+	for _, url := range []string{"/api/media/private.html", "/api/media/..%2ftmp%2fscratch.png", "/api/media/..%2ftools%2ftool.png", "/api/media/%2e%2e%2fconfig.png", "/api/media/missing.svg"} {
 		if w := get(url); w.Code != 404 {
 			t.Errorf("%s: got %d, want 404", url, w.Code)
 		}

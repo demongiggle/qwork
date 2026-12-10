@@ -69,7 +69,7 @@ vim qwork.toml        # fill in [provider] api_key, or switch to ollama
 ./run.sh --version
 ```
 
-Same on Windows, using `run.bat`. At runtime, place inputs in `workspace/` and find generated files there. Agent scratch files go in the sibling `tmp/`. Both directories are created under the launch directory or the explicit `-root`.
+Same on Windows, using `run.bat`. At runtime, place inputs in `workspace/` and find generated files there. Agent scratch files go in the sibling `tmp/`, and reusable LLM-authored scripts are stored in `tools/`. All three directories are created under the launch directory or the explicit `-root`.
 
 ## Bundled python
 

@@ -25,6 +25,7 @@ at startup.
   qwork.toml              config, travels with the directory
   workspace/              inputs, generated scripts, and results
   tmp/                    temporary agent files
+  tools/                  reusable LLM-authored scripts
   .qwork/                 runtime state
 ```
 

@@ -29,7 +29,7 @@ func call(name string, args map[string]any) llm.ToolCall {
 
 func TestNewPreservesWorkAndScratchFiles(t *testing.T) {
 	r, root := newTestRegistry(t)
-	for _, name := range []string{"result.txt", "../tmp/preview.txt"} {
+	for _, name := range []string{"result.txt", "../tmp/preview.txt", "../tools/helper.py"} {
 		if _, err := r.write(name, name); err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +38,7 @@ func TestNewPreservesWorkAndScratchFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workspace/result.txt", "tmp/preview.txt"} {
+	for _, name := range []string{"workspace/result.txt", "tmp/preview.txt", "tools/helper.py"} {
 		got, err := reopened.read(filepath.Join(root, name), 1, 1)
 		if err != nil || !strings.HasSuffix(got, filepath.Base(name)) {
 			t.Fatalf("%s: got %q, error %v", name, got, err)
@@ -47,7 +47,7 @@ func TestNewPreservesWorkAndScratchFiles(t *testing.T) {
 }
 
 func TestNewReportsConflictingFile(t *testing.T) {
-	for _, name := range []string{"workspace", "tmp"} {
+	for _, name := range []string{"workspace", "tmp", "tools"} {
 		root := t.TempDir()
 		path := filepath.Join(root, name)
 		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
@@ -62,7 +62,7 @@ func TestNewReportsConflictingFile(t *testing.T) {
 func TestSchemasStable(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	names := r.ToolNames()
-	want := []string{"read", "write", "shell", "web_fetch", "web_search", "view_image"}
+	want := []string{"read", "write", "shell", "web_fetch", "web_search", "view_image", "save_tool", "delete_tool"}
 	if len(names) != len(want) {
 		t.Fatalf("ToolNames = %v", names)
 	}
@@ -313,9 +313,9 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	script, contents := "portable-tool", "#!/bin/sh\nprintf scratch > \"$TMPDIR/test.txt\"\nprintf '%s\\n' \"$TMP\" \"$TEMP\" > dirs.txt\n"
+	script, contents := "portable-tool", "#!/bin/sh\nprintf scratch > \"$TMPDIR/test.txt\"\nprintf '%s\\n' \"$TMP\" \"$TEMP\" \"$QWORK_TOOLS_DIR\" > dirs.txt\n"
 	if runtime.GOOS == "windows" {
-		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n"
+		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n(echo %QWORK_TOOLS_DIR%) >> dirs.txt\r\n"
 	}
 	if err := os.WriteFile(filepath.Join(bin, script), []byte(contents), 0o755); err != nil {
 		t.Fatal(err)
@@ -330,8 +330,8 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 	}
 	got, err = os.ReadFile(filepath.Join(root, "workspace", "dirs.txt"))
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(got), "\r\n", "\n")), "\n")
-	if err != nil || len(lines) != 2 || lines[0] != r.tmp.path || lines[1] != r.tmp.path {
-		t.Fatalf("temp variables = %q, error %v", got, err)
+	if err != nil || len(lines) != 3 || lines[0] != r.tmp.path || lines[1] != r.tmp.path || lines[2] != r.tools.path {
+		t.Fatalf("env variables = %q, error %v", got, err)
 	}
 }
 
@@ -342,6 +342,9 @@ func TestWorkspaceInfoAndPrefixHint(t *testing.T) {
 	}
 	if r.TmpDir() != filepath.Join(root, "tmp") {
 		t.Fatalf("TmpDir = %q", r.TmpDir())
+	}
+	if r.ToolsDir() != filepath.Join(root, "tools") {
+		t.Fatalf("ToolsDir = %q", r.ToolsDir())
 	}
 	if _, err := r.write("uploads/b1/1/data.csv", "a,b\n1,2\n"); err != nil {
 		t.Fatal(err)
@@ -357,6 +360,9 @@ func TestWorkspaceInfoAndPrefixHint(t *testing.T) {
 	}
 	if _, ok := r.StatWorkspaceFile("../tmp/scratch.txt"); ok {
 		t.Fatal("path outside workspace accepted")
+	}
+	if _, ok := r.StatWorkspaceFile("../tools/stock.py"); ok {
+		t.Fatal("tools path accepted as workspace file")
 	}
 
 	// Mistakenly prepending workspace/ still fails but hints the exact path.

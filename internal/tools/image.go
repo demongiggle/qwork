@@ -10,7 +10,7 @@ import (
 
 const maxImageSize = 20 * 1024 * 1024
 
-// viewImage loads a supported image from workspace/ or tmp/ and returns the
+// viewImage loads a supported image from workspace/, tmp/, or tools/ and returns the
 // binary for the next provider turn. The model sees the image through a
 // follow-up user message added by the agent loop.
 func (r *Registry) viewImage(p string) (string, []llm.Image, error) {

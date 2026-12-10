@@ -34,6 +34,13 @@ type WorkspaceInfo interface {
 	StatWorkspaceFile(rel string) (size int64, ok bool)
 }
 
+// SavedToolsInfo is optionally implemented by toolsets that manage a
+// reusable tools/ directory alongside workspace/ and tmp/.
+type SavedToolsInfo interface {
+	ToolsDir() string
+	SavedToolsSummary() string
+}
+
 func toolNames(t Toolset) []string {
 	if c, ok := t.(ToggleableToolset); ok {
 		return c.ToolNames()

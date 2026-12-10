@@ -134,6 +134,7 @@ dist-readme:
 	"  run.sh run.bat       launchers" \
 	"  workspace/           inputs, generated code and results (created at runtime)" \
 	"  tmp/                 temporary agent files (created at runtime)" \
+	"  tools/               reusable LLM-authored scripts (created at runtime)" \
 	"  bin/qwork[.exe]      main binary" \
 	"  bin/python-dist/     auto-downloaded standalone python (with pip, optional)" \
 	"  qwork.toml.example   example config; copy to qwork.toml and edit" \

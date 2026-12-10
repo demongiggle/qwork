@@ -12,6 +12,7 @@ Ported from `qcode @ a0ec122` agent core. Rule: whole directory is portable — 
   .qwork/sessions/  # one <id>.json per chat, auto-created
   workspace/        # inputs, generated code, and results shared across chats
   tmp/              # scratch files, retained until cleaned up
+  tools/            # reusable LLM-authored scripts + manifest, shared across chats
   bin/qwork         # built binary (qwork.exe on Windows)
   bin/python-dist/  # optional portable Python beside the launcher
 ```
@@ -69,13 +70,15 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 - `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=workspace/, 30s timeout, 64K truncation, inherits launcher `PATH`
 - `web_fetch(url)` — fetch a public HTTP(S) page, extract readable text, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
-- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from `workspace/` or `tmp/` and send it to a vision-capable model
+- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from `workspace/`, `tmp/`, or `tools/` and send it to a vision-capable model
+- `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
+- `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
-Place inputs in `workspace/`. The file tools resolve `report.csv` inside that folder and `../tmp/preview.csv` inside its sibling scratch directory. Both folders are created at startup. Built-in file access is limited to these directories. File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the absolute scratch directory.
+Place inputs in `workspace/`. The file tools resolve `report.csv` inside that folder, `../tmp/preview.csv` inside its sibling scratch directory, and `../tools/stock_quote.py` inside its sibling reusable-tools directory. All three folders are created at startup. Built-in file access is limited to these directories. File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to `tmp/` plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
 Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` uses the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
-`-root DIR` selects the parent of `workspace/`, `tmp/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
+`-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 
 ## Server
 

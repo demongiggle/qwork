@@ -226,6 +226,14 @@
       const f = fileBase(args.path);
       return { cat: "write", title: f ? `Writing ${f}` : "Writing file", doneTitle: f ? `Wrote ${f}` : "Wrote file" };
     }
+    if (nm === "save_tool") {
+      const f = fileBase(args.name);
+      return { cat: "write", title: f ? `Saving tool ${f}` : "Saving tool", doneTitle: f ? `Saved tool ${f}` : "Saved tool" };
+    }
+    if (nm === "delete_tool") {
+      const f = fileBase(args.name);
+      return { cat: "tool", title: f ? `Deleting tool ${f}` : "Deleting tool", doneTitle: f ? `Deleted tool ${f}` : "Deleted tool" };
+    }
     if (nm === "shell") {
       const cmd = String(args.command || "").trim();
       const cmdStart = /(?:^|[;&|(]\s*)(?:sudo\s+)?/;

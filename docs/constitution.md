@@ -17,8 +17,8 @@
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
-- Built-in file tools can read and write inside `workspace/` and `tmp/` under that root. Relative file paths start in `workspace/`.
-- Shell commands start in `workspace/` with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the root’s `tmp/` folder.
+- Built-in file tools can read and write inside `workspace/`, `tmp/`, and `tools/` under that root. Relative file paths start in `workspace/`.
+- Shell commands start in `workspace/` with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the root’s `tmp/` folder, and `QWORK_TOOLS_DIR` at the root’s `tools/` folder.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
 The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display workspace media, Mermaid diagrams, and self-contained interactive widgets. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths.
@@ -33,12 +33,13 @@ When launched from the portable package directory, qwork uses this layout.
   bin/                qwork executable and portable tools, located beside the launcher
   workspace/          shared inputs, generated code, and results
   tmp/                shared scratch files for LLM work
+  tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
     sessions/         chat history (multiple conversations)
     logs/             reserved for log files (current logs go to stderr)
 ```
 
-CLI and web chat create `workspace/` and `tmp/` during tool setup and preserve their contents between runs. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
+CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
 
 Writing qwork-managed state to any of the following is forbidden (unless Article 5 grants an exception):
 

@@ -2,14 +2,16 @@
 // qcode/internal/tools (commit a0ec122).
 //
 // Shipped tools:
-//   - read:       read a file (path, offset, limit)
-//   - write:      create/overwrite a file (path, content)
-//   - shell:      run a shell command, capture combined output (command)
-//   - web_fetch:  fetch a public HTTP(S) URL and extract readable text (url)
-//   - web_search: search DuckDuckGo (query, max_results)
-//   - view_image: load an image for the model to inspect (path)
+//   - read:        read a file (path, offset, limit)
+//   - write:       create/overwrite a file (path, content)
+//   - shell:       run a shell command, capture combined output (command)
+//   - web_fetch:   fetch a public HTTP(S) URL and extract readable text (url)
+//   - web_search:  search DuckDuckGo (query, max_results)
+//   - view_image:  load an image for the model to inspect (path)
+//   - save_tool:   save/update a reusable script in tools/ with metadata
+//   - delete_tool: remove a saved script from tools/ and manifest.json
 //
-// File tools operate through directory handles scoped to workspace/ or tmp/.
+// File tools operate through directory handles scoped to workspace/, tmp/, or tools/.
 package tools
 
 import (
@@ -35,8 +37,10 @@ const (
 type Registry struct {
 	workspace toolDirectory
 	tmp       toolDirectory
+	tools     toolDirectory
 	web       *webTools
 	mu        sync.RWMutex
+	savedMu   sync.Mutex
 	disabled  map[string]bool
 }
 
@@ -81,12 +85,16 @@ func New(root string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Registry{workspace: workspace, tmp: tmp, web: newWebTools(), disabled: map[string]bool{}}, nil
+	toolsDir, err := prepareDirectory(parent, "tools")
+	if err != nil {
+		return nil, err
+	}
+	return &Registry{workspace: workspace, tmp: tmp, tools: toolsDir, web: newWebTools(), disabled: map[string]bool{}}, nil
 }
 
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	return []string{"read", "write", "shell", "web_fetch", "web_search", "view_image"}
+	return []string{"read", "write", "shell", "web_fetch", "web_search", "view_image", "save_tool", "delete_tool"}
 }
 
 func (r *Registry) ToggleTool(name string, enabled bool) {
@@ -108,26 +116,34 @@ func intParam(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
+func strArrayParam(desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": desc,
+		"items":       map[string]any{"type": "string"},
+	}
+}
+
 func (r *Registry) Schemas() []llm.Tool {
 	return []llm.Tool{
-		{Name: "read", Description: "Read a file in workspace/ or tmp/.", Parameters: map[string]any{
+		{Name: "read", Description: "Read a file in workspace/, tmp/, or tools/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch), or absolute inside either directory."),
+				"path":   strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "write", Description: "Create or overwrite a file in workspace/ or tmp/.", Parameters: map[string]any{
+		{Name: "write", Description: "Create or overwrite a file in workspace/, tmp/, or tools/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch), or absolute inside either directory."),
+				"path":    strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
 		}},
-		{Name: "shell", Description: "Run a command in workspace/ with temporary files directed to ../tmp/. Returns combined output (truncated).", Parameters: map[string]any{
+		{Name: "shell", Description: "Run a command in workspace/ with temporary files directed to ../tmp/ and QWORK_TOOLS_DIR pointing to ../tools/. Returns combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -149,12 +165,30 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"query"},
 		}},
-		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from workspace/ or tmp/ so you can inspect it.", Parameters: map[string]any{
+		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from workspace/, tmp/, or tools/ so you can inspect it.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch), or absolute inside either directory."),
+				"path": strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
 			},
 			"required": []string{"path"},
+		}},
+		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in ../tools/ and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name":        strParam("Script filename inside tools/ (e.g. stock_quote.py, parse_csv.sh). Letters, digits, '.', '_', '-' only."),
+				"description": strParam("Concise summary of what the script does and when to reuse it."),
+				"usage":       strParam("Exact shell invocation from workspace/, e.g. python3 ../tools/stock_quote.py <TICKER>."),
+				"tags":        strArrayParam("Optional keywords for matching similar future requests (e.g. [\"finance\", \"stocks\"])."),
+				"content":     strParam("Complete, verified, parameterized script source code (no hardcoded query inputs or secrets)."),
+			},
+			"required": []string{"name", "description", "usage", "content"},
+		}},
+		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from ../tools/ and prune its entry from manifest.json.", Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": strParam("Filename (or unique stem) of the saved tool in tools/ to delete."),
+			},
+			"required": []string{"name"},
 		}},
 	}
 }
@@ -202,6 +236,17 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		}
 		return n
 	}
+	strSlice := func(k string) []string {
+		raw, ok := args[k]
+		if !ok {
+			return nil
+		}
+		var out []string
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil
+		}
+		return out
+	}
 	var content string
 	var images []llm.Image
 	var err error
@@ -218,6 +263,10 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.webSearch(ctx, str("query"), num("max_results", 0))
 	case "view_image":
 		content, images, err = r.viewImage(str("path"))
+	case "save_tool":
+		content, err = r.saveTool(str("name"), str("description"), str("usage"), strSlice("tags"), str("content"))
+	case "delete_tool":
+		content, err = r.deleteTool(str("name"))
 	default:
 		err = fmt.Errorf("unknown tool %q", call.Name)
 	}
@@ -238,7 +287,7 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(r.workspace.path, p)
 	}
-	for _, dir := range []toolDirectory{r.workspace, r.tmp} {
+	for _, dir := range []toolDirectory{r.workspace, r.tmp, r.tools} {
 		rel, err := filepath.Rel(dir.path, p)
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
@@ -254,7 +303,7 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 		}
 		return root, rel, nil
 	}
-	return nil, "", fmt.Errorf("path must be inside workspace/ or tmp/")
+	return nil, "", fmt.Errorf("path must be inside workspace/, tmp/, or tools/")
 }
 
 // WorkspaceDir returns the resolved absolute path of workspace/.
@@ -262,6 +311,9 @@ func (r *Registry) WorkspaceDir() string { return r.workspace.path }
 
 // TmpDir returns the resolved absolute path of tmp/.
 func (r *Registry) TmpDir() string { return r.tmp.path }
+
+// ToolsDir returns the resolved absolute path of tools/.
+func (r *Registry) ToolsDir() string { return r.tools.path }
 
 // OpenWorkspace returns a confined handle for storing uploaded files.
 func (r *Registry) OpenWorkspace() (*os.Root, error) {
@@ -390,7 +442,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 		return "", err
 	}
 	cmd.Dir = r.workspace.path
-	cmd.Env = append(cmd.Environ(), "TMPDIR="+r.tmp.path, "TMP="+r.tmp.path, "TEMP="+r.tmp.path)
+	cmd.Env = append(cmd.Environ(), "TMPDIR="+r.tmp.path, "TMP="+r.tmp.path, "TEMP="+r.tmp.path, "QWORK_TOOLS_DIR="+r.tools.path)
 	out, err := cmd.CombinedOutput()
 	s := string(out)
 	if len(s) > maxOutput {
