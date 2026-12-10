@@ -6,6 +6,9 @@
 從 [qcode](https://github.com/DemonGiggle/qcode) `@ a0ec122` 萃取出來的
 核心 loop + 基本 tool call，目前先求可以 compile，之後再長成 server + web。
 
+> 憲法先行：本產品最高原則見 [`docs/constitution.md`](./docs/constitution.md) ——
+> 整包目錄帶著跑，設定和產出只長在工作目錄裡，不散到系統各地。
+
 ## 產品概念
 
 ```text
@@ -23,8 +26,9 @@
   呼叫全部在 `qwork` 這個 binary 裡面跑，不依賴外部服務。
 - **瀏覽器只是殼**：用 `localhost` 連線，沒有後端雲，關掉 `qwork`
   就什麼都沒有了。
-- **工作目錄**：在哪個目錄下執行 `qwork`，那個目錄就是工作目錄。
-  tools 的 read / write / shell 全部鎖在這個目錄底下。
+- **工作目錄 = 整包帶著跑**：在哪個目錄下執行 `qwork`，那個目錄就是工作目錄。
+  設定只讀 `./qwork.toml`，產出只寫 `./.qwork/`，不碰 `~/.config` 這類系統路徑。
+  tools 的 read / write / shell 全部鎖在這個目錄底下。詳見憲法。
 - **多個聊天紀錄**：web 介面像 ChatGPT，左邊一排歷史對話，
   右邊是當前對話，可以開新話題、切換、繼續聊。
 
@@ -95,6 +99,9 @@ server → agent → provider 這條路打通，其他再慢慢加。
 先用一個簡單 TOML，不學 qcode 那整套，只留四樣：
 server 要聽哪裡、provider 用哪家、model 用哪顆、key 去哪找。
 
+可攜式規則：預設只讀 `./qwork.toml`，沒有家目錄 fallback。
+`-config` 可明確指到別處，那是例外不是預設。
+
 ```toml
 # qwork.toml（放在執行目錄下）
 
@@ -123,6 +130,7 @@ base_url = ""        # 沒填就用預設，有填就蓋掉（給 ollama / 自�
 ## 目前目錄
 
 ```text
+docs/constitution.md       憲法：整包帶著跑，位階最高，先看這份
 cmd/qwork/main.go        CLI：prompt -> agent.Run -> 印答案（已接 config + provider）
 internal/agent/          core loop（system/user/tool 迴圈、maxSteps、
                          相同 tool 連打 x3 擋掉、call_<step>_<idx> 補 id）
@@ -130,6 +138,7 @@ internal/config/         qwork.toml 讀取（server/agent/provider 三段，零�
 internal/llm/            Provider 介面 + echo（免 key 可跑）+ openai（chat-completions）
                          + ollama（原生 /api/chat）+ NewProvider 工廠
 internal/tools/          read / write / shell（鎖在 root 下，shell 30s timeout）
+.qwork/                  未來執行期產出（sessions / logs / tmp，不進 git，現在還沒接）
 ```
 
 ## Build & run（目前還是 CLI，server 還沒接）

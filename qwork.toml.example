@@ -1,4 +1,5 @@
 # qwork.toml — copy to ./qwork.toml and edit.
+# Portable per docs/constitution.md: only ./qwork.toml is read, no home-dir fallback.
 # Only these keys are read today; unknown keys/sections are rejected.
 
 [server]

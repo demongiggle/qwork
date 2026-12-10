@@ -1,5 +1,8 @@
 // Package config — minimal qwork.toml loader.
 //
+// Portable per docs/constitution.md: default reads ./qwork.toml only.
+// No home-dir, no system-global, no layering.
+//
 // Only what qwork needs right now (see README):
 //
 //	[server]   listen    e.g. "127.0.0.1:7788"
@@ -14,7 +17,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -58,17 +60,14 @@ func Defaults() Config {
 	}
 }
 
-// DefaultPaths in priority order.
+// DefaultPaths is portable: only ./qwork.toml.
+// See docs/constitution.md — no home-dir, no global fallback.
 func DefaultPaths() []string {
-	paths := []string{"qwork.toml"}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		paths = append(paths, filepath.Join(home, ".config", "qwork", "qwork.toml"))
-	}
-	return paths
+	return []string{"qwork.toml"}
 }
 
-// Load reads path if given, else the first existing DefaultPaths,
-// else Defaults. Missing file is not an error.
+// Load reads path if given (-config), else ./qwork.toml, else Defaults.
+// Missing file is not an error.
 func Load(path string) (Config, string, error) {
 	cfg := Defaults()
 	if path != "" {
