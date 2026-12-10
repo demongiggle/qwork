@@ -328,3 +328,37 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 		t.Fatalf("temp variables = %q, error %v", got, err)
 	}
 }
+
+func TestWorkspaceInfoAndPrefixHint(t *testing.T) {
+	r, root := newTestRegistry(t)
+	if r.WorkspaceDir() != filepath.Join(root, "workspace") {
+		t.Fatalf("WorkspaceDir = %q", r.WorkspaceDir())
+	}
+	if r.TmpDir() != filepath.Join(root, "tmp") {
+		t.Fatalf("TmpDir = %q", r.TmpDir())
+	}
+	if _, err := r.write("uploads/b1/1/data.csv", "a,b\n1,2\n"); err != nil {
+		t.Fatal(err)
+	}
+	if size, ok := r.StatWorkspaceFile("uploads/b1/1/data.csv"); !ok || size != 8 {
+		t.Fatalf("StatWorkspaceFile = (%d, %v), want (8, true)", size, ok)
+	}
+	if _, ok := r.StatWorkspaceFile("uploads/b1/1/missing.csv"); ok {
+		t.Fatal("missing file reported as existing")
+	}
+	if _, ok := r.StatWorkspaceFile("uploads/b1"); ok {
+		t.Fatal("directory reported as regular file")
+	}
+	if _, ok := r.StatWorkspaceFile("../tmp/scratch.txt"); ok {
+		t.Fatal("path outside workspace accepted")
+	}
+
+	// Mistakenly prepending workspace/ still fails but hints the exact path.
+	res, err := r.ExecuteDetailed(context.Background(), call("read", map[string]any{"path": "workspace/uploads/b1/1/data.csv"}))
+	if err != nil || !res.IsError {
+		t.Fatalf("expected error result, got %+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Content, "uploads/b1/1/data.csv") || !strings.Contains(res.Content, "already workspace/") {
+		t.Fatalf("expected workspace prefix hint, got %q", res.Content)
+	}
+}

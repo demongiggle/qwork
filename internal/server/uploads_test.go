@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
 func TestChatAttachments(t *testing.T) {
@@ -71,5 +74,100 @@ func TestChatAttachments(t *testing.T) {
 	batches, err := os.ReadDir(filepath.Join(root, "workspace", "uploads"))
 	if err != nil || len(batches) != 1 {
 		t.Fatalf("incomplete upload left files: %v, %v", batches, err)
+	}
+}
+
+type captureProvider struct {
+	reqs []llm.Request
+}
+
+func (c *captureProvider) Name() string { return "capture" }
+func (c *captureProvider) Complete(_ context.Context, req llm.Request, onText llm.StreamCallback) (llm.Response, error) {
+	c.reqs = append(c.reqs, req)
+	if onText != nil {
+		onText("ok")
+	}
+	return llm.Response{Message: llm.Message{Role: "assistant", Content: "ok"}}, nil
+}
+
+func TestChatAttachmentsInformModelFirstTurnSSEAndJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		url    string
+		accept string
+	}{
+		{name: "json", url: "/chat?stream=0", accept: "application/json"},
+		{name: "sse", url: "/chat", accept: "text/event-stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			s, err := New(testConfig(), root, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			capProv := &captureProvider{}
+			s.provider = capProv
+			session, err := s.store.Create("")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			if err := writer.WriteField("prompt", "Summarize report.csv"); err != nil {
+				t.Fatal(err)
+			}
+			part, err := writer.CreateFormFile("files", "report.csv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := []byte("col1,col2\n1,2\n")
+			if _, err := part.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			r := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+tc.url, &body)
+			r.Header.Set("Content-Type", writer.FormDataContentType())
+			r.Header.Set("Accept", tc.accept)
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != 200 {
+				t.Fatalf("%s status=%d body=%s", tc.name, w.Code, w.Body.String())
+			}
+
+			if len(capProv.reqs) != 1 {
+				t.Fatalf("expected 1 LLM request, got %d", len(capProv.reqs))
+			}
+			saved, err := s.store.Get(session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel := saved.Messages[0].Attachments[0]
+			abs := filepath.Join(root, "workspace", filepath.FromSlash(rel))
+			wsDir := filepath.Join(root, "workspace")
+
+			req := capProv.reqs[0]
+			if !strings.Contains(req.Messages[0].Content, wsDir) {
+				t.Fatalf("system prompt missing workspace dir %q: %q", wsDir, req.Messages[0].Content)
+			}
+			userText := req.Messages[1].Content
+			for _, want := range []string{"Summarize report.csv", "report.csv", rel, abs, "14 bytes"} {
+				if !strings.Contains(userText, want) {
+					t.Fatalf("first-turn LLM user message missing %q:\n%s", want, userText)
+				}
+			}
+
+			// Persisted transcript remains portable (no absolute path stored).
+			rawSession, err := os.ReadFile(filepath.Join(root, ".qwork", "sessions", session.ID+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(rawSession), abs) {
+				t.Fatalf("session file leaked absolute path %q", abs)
+			}
+		})
 	}
 }

@@ -28,7 +28,7 @@
   let draft = { text: "", files: [] };
   let submitting = null;
 
-  function chip(name, url, remove) {
+  function chip(name, url, remove, title = name) {
     const el = document.createElement("div");
     el.className = "file-chip";
     if (url) {
@@ -39,7 +39,7 @@
     }
     const label = document.createElement("span");
     label.textContent = name;
-    label.title = name;
+    label.title = title;
     el.append(label);
     if (remove) {
       const btn = document.createElement("button");
@@ -83,7 +83,7 @@
     for (const path of paths) {
       const url = /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path) && path.startsWith("uploads/") ?
         "/api/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
-      list.append(chip(path.split("/").pop(), url));
+      list.append(chip(path.split("/").pop(), url, null, path));
     }
     el.append(list);
   }

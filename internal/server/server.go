@@ -590,8 +590,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		stream = "sse"
 	}
 	chatStart := time.Now()
-	s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
-		id, qlog.Preview(message.Content, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
+	if len(message.Attachments) > 0 {
+		s.log.Chatf("start session=%s prompt=%q attachments=%d paths=%q history=%d stream=%s provider=%s model=%s",
+			id, qlog.Preview(message.Content, 120), len(message.Attachments), strings.Join(message.Attachments, ", "), len(sess.Messages), stream, s.provider.Name(), s.model)
+	} else {
+		s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
+			id, qlog.Preview(message.Content, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
+	}
 
 	// Cancellable run: client abort (fetch AbortController) and explicit
 	// POST /cancel both funnel through this context.

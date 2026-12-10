@@ -25,6 +25,15 @@ type ToggleableToolset interface {
 	ToolEnabled(name string) bool
 }
 
+// WorkspaceInfo is optionally implemented by toolsets backed by local
+// workspace/ and tmp/ directories so the agent can inform the model of exact
+// runtime paths without persisting absolute paths in transcripts.
+type WorkspaceInfo interface {
+	WorkspaceDir() string
+	TmpDir() string
+	StatWorkspaceFile(rel string) (size int64, ok bool)
+}
+
 func toolNames(t Toolset) []string {
 	if c, ok := t.(ToggleableToolset); ok {
 		return c.ToolNames()

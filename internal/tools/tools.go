@@ -107,7 +107,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "read", Description: "Read a file in workspace/ or tmp/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Path relative to workspace/ (use ../tmp/ for scratch), or absolute inside either directory."),
+				"path":   strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch), or absolute inside either directory."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
@@ -116,7 +116,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "write", Description: "Create or overwrite a file in workspace/ or tmp/.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Path relative to workspace/ (use ../tmp/ for scratch), or absolute inside either directory."),
+				"path":    strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch), or absolute inside either directory."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
@@ -222,10 +222,38 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	return nil, "", fmt.Errorf("path must be inside workspace/ or tmp/")
 }
 
+// WorkspaceDir returns the resolved absolute path of workspace/.
+func (r *Registry) WorkspaceDir() string { return r.workspace.path }
+
+// TmpDir returns the resolved absolute path of tmp/.
+func (r *Registry) TmpDir() string { return r.tmp.path }
+
 // OpenWorkspace returns a confined handle for storing uploaded files.
 func (r *Registry) OpenWorkspace() (*os.Root, error) {
 	root, _, err := r.openPath(".")
 	return root, err
+}
+
+// StatWorkspaceFile reports the size of a workspace-relative regular file using
+// the same directory identity and symlink checks as the built-in file tools.
+func (r *Registry) StatWorkspaceFile(path string) (int64, bool) {
+	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, `\:`) {
+		return 0, false
+	}
+	name, err := filepath.Localize(path)
+	if err != nil {
+		return 0, false
+	}
+	root, name, err := r.openPath(name)
+	if err != nil {
+		return 0, false
+	}
+	defer root.Close()
+	info, err := root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	return info.Size(), true
 }
 
 // OpenWorkspaceFile opens a regular media file for the web UI using the same
@@ -253,6 +281,16 @@ func (r *Registry) OpenWorkspaceFile(path string) (*os.File, error) {
 	return root.Open(name)
 }
 
+func trimWorkspacePrefix(p string) (string, bool) {
+	s := filepath.ToSlash(p)
+	s = strings.TrimPrefix(s, "./")
+	trimmed, ok := strings.CutPrefix(s, "workspace/")
+	if !ok || trimmed == "" {
+		return "", false
+	}
+	return trimmed, true
+}
+
 func (r *Registry) read(p string, offset, limit int) (string, error) {
 	root, name, err := r.openPath(p)
 	if err != nil {
@@ -261,6 +299,13 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 	defer root.Close()
 	data, err := root.ReadFile(name)
 	if err != nil {
+		if os.IsNotExist(err) && !filepath.IsAbs(p) {
+			if trimmed, ok := trimWorkspacePrefix(p); ok {
+				if _, exists := r.StatWorkspaceFile(trimmed); exists {
+					return "", fmt.Errorf("%w (current directory is already workspace/; use %q instead)", err, trimmed)
+				}
+			}
+		}
 		return "", err
 	}
 	if offset < 1 {

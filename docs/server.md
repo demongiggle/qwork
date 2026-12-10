@@ -79,7 +79,7 @@ multi-select delete not yet done.
 
 Choose **+** in the composer to select one or more files. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
 
-On Send, the server saves each original file under `workspace/uploads/`. The transcript records workspace-relative paths, and the model receives those paths with the prompt for use with local tools. Image previews appear in the composer and in saved chats.
+On Send, the server saves each original file under `workspace/uploads/`. The transcript records workspace-relative paths so sessions remain portable. When running the agent, the harness informs the model of the live workspace directory and each uploaded file's exact workspace-relative path, resolved full path, and size so the model can access uploads directly with local tools without searching. Image previews appear in the composer and in saved chats.
 
 ## Rich replies
 

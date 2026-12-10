@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -84,7 +86,7 @@ func (a *Agent) SetHistory(msgs []llm.Message) {
 	a.messages = cp
 }
 
-const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Both directories are shared across chats."
+const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Both directories are shared across chats. When a user message lists uploaded files, they are already saved in your current directory (workspace/) at the exact paths given; open or reference them directly with read or shell without searching for them and without prepending workspace/."
 
 // New builds an agent with an explicit system prompt.
 func New(provider llm.Provider, model string, tools Toolset, out io.Writer, maxSteps int, system string) *Agent {
@@ -163,8 +165,13 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	runStart := time.Now()
 	maxSteps := a.MaxSteps()
 	historyLen := len(a.messages)
-	a.log.Agentf("run start model=%s prompt=%q history=%d maxsteps=%d",
-		a.model, qlog.Preview(message.Content, 120), historyLen, maxSteps)
+	if len(message.Attachments) > 0 {
+		a.log.Agentf("run start model=%s prompt=%q attachments=%d paths=%q history=%d maxsteps=%d",
+			a.model, qlog.Preview(message.Content, 120), len(message.Attachments), strings.Join(message.Attachments, ", "), historyLen, maxSteps)
+	} else {
+		a.log.Agentf("run start model=%s prompt=%q history=%d maxsteps=%d",
+			a.model, qlog.Preview(message.Content, 120), historyLen, maxSteps)
+	}
 	a.messages = append(a.messages, message)
 
 	identical := map[string]int{}
@@ -173,16 +180,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			a.log.Agentf("abort ctx step=%d/%d err=%v took=%s", step+1, maxSteps, err, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
-		req := llm.Request{
-			Model:    a.model,
-			Messages: append([]llm.Message(nil), a.messages...),
-			Tools:    a.tools.EnabledSchemas(),
-		}
-		for i, msg := range req.Messages {
-			if len(msg.Attachments) > 0 {
-				req.Messages[i].Content += "\n\nAttached files in the workspace:\n" + strings.Join(msg.Attachments, "\n")
-			}
-		}
+		req := a.buildRequest()
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()
 		resp, err := a.provider.Complete(ctx, req, onText)
@@ -259,6 +257,61 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	}
 	a.log.Agentf("abort maxsteps=%d took=%s", a.MaxSteps(), time.Since(runStart).Round(time.Millisecond))
 	return "", fmt.Errorf("reached max %d model steps; say \"continue\" or raise maxsteps", a.MaxSteps())
+}
+
+func (a *Agent) buildRequest() llm.Request {
+	msgs := append([]llm.Message(nil), a.messages...)
+	ws, hasWS := a.tools.(WorkspaceInfo)
+	if hasWS && ws.WorkspaceDir() != "" && len(msgs) > 0 && msgs[0].Role == "system" {
+		var sb strings.Builder
+		sb.WriteString(msgs[0].Content)
+		sb.WriteString("\n\nRuntime directories:\n- Workspace (current working directory for read, write, and shell): ")
+		sb.WriteString(ws.WorkspaceDir())
+		if tmpDir := ws.TmpDir(); tmpDir != "" {
+			sb.WriteString("\n- Scratch (../tmp/): ")
+			sb.WriteString(tmpDir)
+		}
+		msgs[0].Content = sb.String()
+	}
+	for i, msg := range msgs {
+		if len(msg.Attachments) == 0 {
+			continue
+		}
+		block := formatAttachments(msg.Attachments, ws, hasWS)
+		if strings.TrimSpace(msg.Content) == "" {
+			msgs[i].Content = block
+		} else {
+			msgs[i].Content = msg.Content + "\n\n" + block
+		}
+	}
+	return llm.Request{
+		Model:    a.model,
+		Messages: msgs,
+		Tools:    a.tools.EnabledSchemas(),
+	}
+}
+
+func formatAttachments(attachments []string, ws WorkspaceInfo, hasWS bool) string {
+	var sb strings.Builder
+	sb.WriteString("[Uploaded files — already saved in your current working directory (workspace/). Use these exact paths directly with read or shell without searching or prepending \"workspace/\":]")
+	wsDir := ""
+	if hasWS {
+		wsDir = ws.WorkspaceDir()
+	}
+	for _, rel := range attachments {
+		name := path.Base(rel)
+		if wsDir != "" {
+			abs := filepath.Join(wsDir, filepath.FromSlash(rel))
+			if size, ok := ws.StatWorkspaceFile(rel); ok {
+				fmt.Fprintf(&sb, "\n- `%s` (%d bytes): `%s` (full path: `%s`)", name, size, rel, abs)
+			} else {
+				fmt.Fprintf(&sb, "\n- `%s` (missing on disk): `%s` (full path: `%s`)", name, rel, abs)
+			}
+		} else {
+			fmt.Fprintf(&sb, "\n- `%s`: `%s`", name, rel)
+		}
+	}
+	return sb.String()
 }
 
 func canonicalArgs(raw json.RawMessage) json.RawMessage {

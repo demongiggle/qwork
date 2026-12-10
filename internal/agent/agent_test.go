@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -290,5 +291,84 @@ func TestRunToolErrorBecomesToolMessage(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("tool error not fed back: %+v", msgs)
+	}
+}
+
+type workspaceStubToolset struct {
+	stubToolset
+	wsDir  string
+	tmpDir string
+	sizes  map[string]int64
+}
+
+func (w *workspaceStubToolset) WorkspaceDir() string { return w.wsDir }
+func (w *workspaceStubToolset) TmpDir() string       { return w.tmpDir }
+func (w *workspaceStubToolset) StatWorkspaceFile(rel string) (int64, bool) {
+	n, ok := w.sizes[rel]
+	return n, ok
+}
+
+func TestRunMessageInformsModelOfUploadPaths(t *testing.T) {
+	p := &scriptProvider{resps: []llm.Response{
+		{Message: llm.Message{Role: "assistant", Content: "analyzed"}},
+		{Message: llm.Message{Role: "assistant", Content: "followup"}},
+	}}
+	wsDir := filepath.Join(t.TempDir(), "workspace")
+	tmpDir := filepath.Join(t.TempDir(), "tmp")
+	rel := "uploads/batch1/1/sales.csv"
+	ts := &workspaceStubToolset{
+		wsDir:  wsDir,
+		tmpDir: tmpDir,
+		sizes:  map[string]int64{rel: 42},
+	}
+	a := New(p, "m", ts, io.Discard, 5, "")
+	_, err := a.RunMessage(context.Background(), llm.Message{
+		Role:        "user",
+		Content:     "Analyze this",
+		Attachments: []string{rel},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Runtime request includes workspace/tmp directories in system message
+	// and exact relative + absolute paths + size in the user message.
+	sysMsg := p.last.Messages[0].Content
+	if !strings.Contains(sysMsg, wsDir) || !strings.Contains(sysMsg, tmpDir) {
+		t.Fatalf("system message missing runtime dirs: %q", sysMsg)
+	}
+	userMsg := p.last.Messages[1].Content
+	wantAbs := filepath.Join(wsDir, filepath.FromSlash(rel))
+	for _, want := range []string{"Analyze this", "sales.csv", "42 bytes", rel, wantAbs, `without searching`} {
+		if !strings.Contains(userMsg, want) {
+			t.Fatalf("user request missing %q:\n%s", want, userMsg)
+		}
+	}
+
+	// Stored transcript stays portable: no absolute paths or injected metadata.
+	stored := a.Messages()
+	if strings.Contains(stored[0].Content, wsDir) {
+		t.Fatalf("stored system message leaked absolute path: %q", stored[0].Content)
+	}
+	if stored[1].Content != "Analyze this" || len(stored[1].Attachments) != 1 || stored[1].Attachments[0] != rel {
+		t.Fatalf("stored user message mutated: %+v", stored[1])
+	}
+
+	// Empty-prompt attachment turn should not have leading blank lines, and
+	// missing files are flagged cleanly.
+	delete(ts.sizes, rel)
+	_, err = a.RunMessage(context.Background(), llm.Message{
+		Role:        "user",
+		Attachments: []string{"uploads/batch2/1/gone.txt"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyTurn := p.last.Messages[len(p.last.Messages)-1].Content
+	if strings.HasPrefix(emptyTurn, "\n") {
+		t.Fatalf("attachment-only message has leading newline: %q", emptyTurn)
+	}
+	if !strings.Contains(emptyTurn, "missing on disk") || !strings.Contains(emptyTurn, "uploads/batch2/1/gone.txt") {
+		t.Fatalf("attachment-only message unexpected: %q", emptyTurn)
 	}
 }
