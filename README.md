@@ -73,6 +73,7 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
+- `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
 - `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
 - `web_fetch(url)` — fetch a public HTTP(S) page, extract readable text, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation

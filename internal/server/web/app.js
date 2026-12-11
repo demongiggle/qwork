@@ -246,6 +246,10 @@
       const f = fileBase(args.path);
       return { cat: "write", title: f ? `Writing ${f}` : "Writing file", doneTitle: f ? `Wrote ${f}` : "Wrote file" };
     }
+    if (nm === "edit") {
+      const f = fileBase(args.path);
+      return { cat: "write", title: f ? `Editing ${f}` : "Editing file", doneTitle: f ? `Edited ${f}` : "Edited file" };
+    }
     if (nm === "save_tool") {
       const f = fileBase(args.name);
       return { cat: "write", title: f ? `Saving tool ${f}` : "Saving tool", doneTitle: f ? `Saved tool ${f}` : "Saved tool" };

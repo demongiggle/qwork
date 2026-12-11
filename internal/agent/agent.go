@@ -306,7 +306,7 @@ func (a *Agent) buildRequest() llm.Request {
 			sb.WriteString(msgs[0].Content)
 			sb.WriteString("\n\nRuntime directories:")
 			if wsDir != "" {
-				sb.WriteString("\n- Workspace (current working directory for read, write, and shell): ")
+				sb.WriteString("\n- Workspace (current working directory for read, write, edit, and shell): ")
 				sb.WriteString(wsDir)
 			}
 			if tmpDir != "" {

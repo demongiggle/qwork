@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -128,16 +129,31 @@ func loadManifest(root *os.Root) (savedToolManifest, bool) {
 	return m, true
 }
 
-func writeFileAtomic(root *os.Root, name string, data []byte, perm os.FileMode) error {
-	tmpName := fmt.Sprintf(".%s.%d.%d.tmp", name, os.Getpid(), time.Now().UnixNano())
-	if err := root.WriteFile(tmpName, data, perm); err != nil {
+func writeFileAtomic(root *os.Root, name string, data []byte, perm os.FileMode, preserveMode bool) error {
+	tmpName := filepath.Join(filepath.Dir(name), ".qwork-"+rand.Text()+".tmp")
+	createMode := perm
+	if preserveMode {
+		createMode = 0o600
+	}
+	f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, createMode)
+	if err != nil {
 		return err
 	}
-	if err := root.Rename(tmpName, name); err != nil {
-		_ = root.Remove(tmpName)
+	defer root.Remove(tmpName)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
 		return err
 	}
-	return nil
+	if preserveMode {
+		if err := f.Chmod(perm); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Rename(tmpName, name)
 }
 
 func writeManifest(root *os.Root, m savedToolManifest) error {
@@ -150,7 +166,7 @@ func writeManifest(root *os.Root, m savedToolManifest) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeFileAtomic(root, savedToolsManifest, data, 0o644)
+	return writeFileAtomic(root, savedToolsManifest, data, 0o644, false)
 }
 
 func isRegularInRoot(root *os.Root, name string) bool {
@@ -178,8 +194,8 @@ func (r *Registry) saveTool(name, description, usage string, tags []string, cont
 		return "", fmt.Errorf("tool content exceeds %d byte limit", maxSavedToolBytes)
 	}
 
-	r.savedMu.Lock()
-	defer r.savedMu.Unlock()
+	r.fileMu.Lock()
+	defer r.fileMu.Unlock()
 
 	root, err := r.openToolsRoot()
 	if err != nil {
@@ -201,7 +217,7 @@ func (r *Registry) saveTool(name, description, usage string, tags []string, cont
 	if strings.HasPrefix(content, "#!") {
 		perm = 0o755
 	}
-	if err := writeFileAtomic(root, file, []byte(content), perm); err != nil {
+	if err := writeFileAtomic(root, file, []byte(content), perm, false); err != nil {
 		return "", err
 	}
 
@@ -247,8 +263,8 @@ func (r *Registry) deleteTool(name string) (string, error) {
 		return "", fmt.Errorf("invalid tool name %q", name)
 	}
 
-	r.savedMu.Lock()
-	defer r.savedMu.Unlock()
+	r.fileMu.Lock()
+	defer r.fileMu.Unlock()
 
 	root, err := r.openToolsRoot()
 	if err != nil {
@@ -343,8 +359,8 @@ func shouldSkipToolEntry(name string) bool {
 // ListSavedTools returns a sorted catalog of reusable scripts present in tools/,
 // reconciling manifest.json against regular files on disk.
 func (r *Registry) ListSavedTools() ([]SavedTool, error) {
-	r.savedMu.Lock()
-	defer r.savedMu.Unlock()
+	r.fileMu.Lock()
+	defer r.fileMu.Unlock()
 
 	root, err := r.openToolsRoot()
 	if err != nil {

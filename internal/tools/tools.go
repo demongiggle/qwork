@@ -4,6 +4,7 @@
 // Shipped tools:
 //   - read:        read a file (path, offset, limit)
 //   - write:       create/overwrite a file (path, content)
+//   - edit:        replace matching text in an existing file
 //   - shell:       run a shell command, capture combined output (command)
 //   - web_fetch:   fetch a public HTTP(S) URL and extract readable text (url)
 //   - web_search:  search DuckDuckGo (query, max_results)
@@ -43,7 +44,7 @@ type Registry struct {
 	tools     toolDirectory
 	web       *webTools
 	mu        sync.RWMutex
-	savedMu   *sync.Mutex
+	fileMu    *sync.Mutex
 	disabled  map[string]bool
 }
 
@@ -119,7 +120,7 @@ func New(root string) (*Registry, error) {
 		tmp:       tmp,
 		tools:     toolsDir,
 		web:       newWebTools(),
-		savedMu:   &sync.Mutex{},
+		fileMu:    &sync.Mutex{},
 		disabled:  map[string]bool{},
 	}, nil
 }
@@ -163,7 +164,7 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 		tmp:       tmp,
 		tools:     r.tools,
 		web:       r.web,
-		savedMu:   r.savedMu,
+		fileMu:    r.fileMu,
 		disabled:  disabled,
 	}, nil
 }
@@ -240,7 +241,7 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	return []string{"read", "write", "shell", "web_fetch", "web_search", "view_image", "save_tool", "delete_tool"}
+	return []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "save_tool", "delete_tool"}
 }
 
 func (r *Registry) ToggleTool(name string, enabled bool) {
@@ -288,6 +289,16 @@ func (r *Registry) Schemas() []llm.Tool {
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
+		}},
+		{Name: "edit", Description: "Make a targeted change to an existing UTF-8 text file. Use read with offset and limit to inspect the relevant lines, then supply their exact text. Preserves Windows line endings.", Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":        strParam("File path in the active workspace, scratch, or shared tools directory."),
+				"old_text":    strParam("Nonempty text to replace. Include surrounding text to select a unique match."),
+				"new_text":    strParam("Replacement text. An empty string deletes the match."),
+				"replace_all": map[string]any{"type": "boolean", "description": "Replace every match. Defaults to false, requiring exactly one match."},
+			},
+			"required": []string{"path", "old_text", "new_text"},
 		}},
 		{Name: "shell", Description: "Run a command in the active workspace with temporary files directed to TMPDIR and QWORK_TOOLS_DIR pointing to the shared reusable tools directory. Returns combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
@@ -401,6 +412,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.read(str("path"), num("offset", 1), num("limit", 200))
 	case "write":
 		content, err = r.write(str("path"), str("content"))
+	case "edit":
+		content, err = r.edit(ctx, call.Arguments)
 	case "shell":
 		content, err = r.shell(ctx, str("command"))
 	case "web_fetch":
@@ -563,6 +576,8 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 }
 
 func (r *Registry) write(p, content string) (string, error) {
+	r.fileMu.Lock()
+	defer r.fileMu.Unlock()
 	root, name, err := r.openPath(p)
 	if err != nil {
 		return "", err
