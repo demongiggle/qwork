@@ -214,6 +214,13 @@ func parseInto(cfg *Config, data string) error {
 	if cfg.Server.Listen == "" {
 		cfg.Server.Listen = "127.0.0.1:7788"
 	}
+	// No [provider] section: the implicit echo default only applies when no
+	// [providers.*] entry exists. Otherwise the first [providers.*] entry
+	// becomes the default and echo stays hidden.
+	if !sawDefault && len(cfg.Providers) > 0 {
+		cfg.Provider = cfg.Providers[0]
+		cfg.Providers = append([]Provider(nil), cfg.Providers[1:]...)
+	}
 	return nil
 }
 
