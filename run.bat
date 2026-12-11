@@ -20,6 +20,9 @@ rem Usage:
 rem   run.bat "hello qwork"
 rem   run.bat -provider ollama -model llama3.1 "hi"
 rem   run.bat --version
+rem   run.bat serve            Serve the web UI (auto-opens the browser;
+rem                             QWORK_NO_BROWSER=1 disables the pop-up).
+rem   run.bat                   No prompt on a terminal = serve (same as above).
 rem
 rem Layout:
 rem   <workdir>\
@@ -33,6 +36,7 @@ rem     .qwork\             <- runtime output
 rem
 rem Env:
 rem   QWORK_NO_PYTHON=1          disable auto-download (CI / use system python)
+rem   QWORK_NO_BROWSER=1         serve without auto-opening the browser
 rem   QWORK_PYTHON_VERSION=3.12.16   which cpython (default 3.12.16)
 rem   QWORK_PYTHON_RELEASE=20261208 release tag of python-build-standalone
 rem   QWORK_PYTHON_URL=https://...  full tarball URL override (intranet mirror)

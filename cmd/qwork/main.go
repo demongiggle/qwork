@@ -175,6 +175,13 @@ func runServe(cfg config.Config, workRoot, usedConfigPath string) {
 		version, addr, workRoot, activeProvider, activeModel, think)
 	fmt.Fprintf(os.Stderr, "open http://%s in your browser (localhost only)\n", addr)
 	log.Serverf("listening on http://%s (localhost only)", addr)
+	if server.AutoOpenBrowser() {
+		// Pop the web UI (covers run.bat / run.sh serve and bare
+		// terminal launch). Best effort: never blocks or stops serve.
+		// QWORK_NO_BROWSER=1 disables it (headless / CI / remote).
+		go server.OpenBrowserWhenReady(addr, 0)
+		fmt.Fprintln(os.Stderr, "(opened browser; QWORK_NO_BROWSER=1 to disable)")
+	}
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
 		log.Serverf("stopped err=%v", err)
 		fmt.Fprintln(os.Stderr, "serve:", err)

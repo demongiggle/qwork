@@ -20,6 +20,8 @@
 #   ./run.sh "hello qwork"
 #   ./run.sh -provider ollama -model llama3.1 "hi"
 #   ./run.sh --version
+#   ./run.sh serve             Serve the web UI (auto-opens the browser;
+#                               QWORK_NO_BROWSER=1 disables the pop-up).
 #
 # Layout assumption:
 #   <workdir>/
@@ -33,6 +35,7 @@
 #
 # Environment variables:
 #   QWORK_NO_PYTHON=1        disable auto-download (use system python / for CI)
+#   QWORK_NO_BROWSER=1       serve without auto-opening the browser
 #   QWORK_PYTHON_VERSION=3.12.16   which cpython (default 3.12.16)
 #   QWORK_PYTHON_RELEASE=20261208  python-build-standalone release tag
 #   QWORK_PYTHON_URL=https://...   full tarball URL overriding the default (internal mirror)

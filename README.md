@@ -24,7 +24,7 @@ No `~/.config`, no system paths. `qwork.toml` holds secrets, never committed.
 ```sh
 make build                  # requires Go 1.25 or later
 cp qwork.toml.example qwork.toml
-./run.sh serve              # http://127.0.0.1:7788
+./run.sh serve              # http://127.0.0.1:7788 (auto-opens browser; QWORK_NO_BROWSER=1 to disable)
 ./run.sh -provider ollama -model llama3.1 serve
 ./run.sh -provider openai "hello"   # one-shot CLI
 echo "hi" | ./run.sh
