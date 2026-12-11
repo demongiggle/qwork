@@ -1,0 +1,272 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/config"
+)
+
+func configRequest(s *Server, method, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(method, "/api/config", strings.NewReader(body)))
+	return w
+}
+
+func TestWebSelectionPersistence(t *testing.T) {
+	cfg := testConfig()
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != "GET" || r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer test-secret" {
+			t.Errorf("unexpected model list request %s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"data":[{"id":"two"},{"id":"three"},{"id":"two"},{"id":"unselected"}]}`)
+	}))
+	defer upstream.Close()
+	cfg.Providers = []config.Provider{{Name: "openai", Model: "one", APIKey: "test-secret", BaseURL: upstream.URL}}
+	root := t.TempDir()
+	start := func() *Server {
+		s, err := NewWithLogger(cfg, root, "test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	for _, model := range []string{"two", "one", "three", "two"} {
+		body := fmt.Sprintf(`{"provider":"openai","model":%q,"thinking_level":"high"}`, model)
+		w := configRequest(s, "PUT", body)
+		if w.Code != 200 {
+			t.Fatalf("save %s: %s", model, w.Body)
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("discovery fetched %d times", requests.Load())
+	}
+	want := s.settings.snapshot()
+	if want.Model != "two" || !reflect.DeepEqual(want.Recents, []modelChoice{{"openai", "two"}, {"openai", "three"}}) {
+		t.Fatalf("saved %+v", want)
+	}
+	for _, body := range []string{
+		`{"provider":"unknown","model":"one"}`,
+		`{"provider":"openai","model":"other"}`,
+		`{"provider":"openai","model":"one","thinking_level":"off"}`,
+	} {
+		if w := configRequest(s, "PUT", body); w.Code != 400 {
+			t.Fatalf("invalid selection accepted: %s", w.Body)
+		}
+	}
+	s = start()
+	if got := s.settings.snapshot(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after restart %+v, want %+v", got, want)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".qwork", "selection.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []string{string(data), configRequest(s, "GET", "").Body.String()} {
+		if strings.Contains(output, "test-secret") || strings.Contains(output, upstream.URL) {
+			t.Fatal("connection details exposed")
+		}
+	}
+	// A failed disk save must not activate an unsaved choice.
+	s.settings.path = filepath.Join(root, "missing", "selection.json")
+	if w := configRequest(s, "PUT", `{"provider":"echo","model":"echo"}`); w.Code != 500 || !reflect.DeepEqual(s.settings.snapshot(), want) {
+		t.Fatalf("failed save: %d, state %+v", w.Code, s.settings.snapshot())
+	}
+	if strings.Contains(string(data), "unselected") {
+		t.Fatal("catalog persisted to disk")
+	}
+	if requests.Load() != 1 {
+		t.Fatal("restart or config read fetched models eagerly")
+	}
+	fresh := httptest.NewRecorder()
+	s.Handler().ServeHTTP(fresh, httptest.NewRequest("GET", "/api/providers/openai/models", nil))
+	if fresh.Code != 200 || requests.Load() != 2 {
+		t.Fatalf("cold cache after restart: %d, calls %d", fresh.Code, requests.Load())
+	}
+	cfg.Providers = nil
+	s = start()
+	if got := s.settings.snapshot(); got.Provider != "echo" || len(got.Recents) != 0 {
+		t.Fatalf("removed provider fallback: %+v", got)
+	}
+}
+
+func TestWebSelectionDuringToolRun(t *testing.T) {
+	var s *Server
+	openAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/chat/completions" || req["model"] != "other" || req["reasoning_effort"] != nil || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("second provider request path=%s model=%v effort=%v", r.URL.Path, req["model"], req["reasoning_effort"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"second model answered"}}]}`)
+	}))
+	defer openAI.Close()
+	var calls int
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/tags" {
+			fmt.Fprint(w, `{"models":[{"name":"local-b"}]}`)
+			return
+		}
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/api/chat" || req["model"] != "local-b" || req["think"] != false || r.Header.Get("Authorization") != "" {
+			t.Errorf("first provider request path=%s model=%v effort=%v", r.URL.Path, req["model"], req["think"])
+		}
+		calls++
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		if calls == 1 {
+			// Simulate another client picking a different provider before the
+			// first model has returned its tool call.
+			if changed := configRequest(s, "PUT", `{"provider":"openai","model":"other","thinking_level":""}`); changed.Code != 200 {
+				t.Error(changed.Body)
+			}
+			fmt.Fprintln(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read","arguments":{"path":"missing.txt"}}}]},"done":true}`)
+			return
+		}
+		fmt.Fprintln(w, `{"message":{"role":"assistant","content":"first model finished"},"done":true}`)
+	}))
+	defer ollama.Close()
+	cfg := testConfig()
+	cfg.Providers = []config.Provider{
+		{Name: "ollama", Model: "local-a", BaseURL: ollama.URL},
+		{Name: "openai", Model: "other", APIKey: "test-key", BaseURL: openAI.URL, ThinkingLevel: "high"},
+	}
+	var err error
+	s, err = NewWithLogger(cfg, t.TempDir(), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := configRequest(s, "PUT", `{"provider":"ollama","model":"local-b","thinking_level":"off"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	session, err := s.store.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/sessions/" + session.ID + "/chat"
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("files", "note.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fmt.Fprint(file, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", path, &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: done") || !strings.Contains(w.Body.String(), "first model finished") || calls != 2 {
+		t.Fatalf("first run %d calls=%d: %s", w.Code, calls, w.Body)
+	}
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"prompt":"again"}`)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "second model answered") {
+		t.Fatalf("next send %d: %s", w.Code, w.Body)
+	}
+}
+
+func TestLazyModelDiscovery(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/v1/models" || r.Header.Get("x-opencode-session") == "" || r.UserAgent() != "qwork" || r.Header.Get("Authorization") != "Bearer gateway-key" {
+			t.Errorf("wrong OpenCode Go discovery request: %s %s", r.Method, r.URL.Path)
+		}
+		switch calls.Add(1) {
+		case 1:
+			http.Error(w, "private upstream error", 503)
+		case 2:
+			fmt.Fprint(w, `{"missing":[]}`)
+		default:
+			fmt.Fprint(w, `{"data":[{"id":" z "},{"id":"z"},{"id":"default"},{"id":""}]}`)
+		}
+	}))
+	defer upstream.Close()
+	cfg := testConfig()
+	cfg.Providers = []config.Provider{{Name: "opencode-go", Model: "default", BaseURL: upstream.URL + "/v1", APIKey: "gateway-key"}}
+	s, err := NewWithLogger(cfg, t.TempDir(), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(provider string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/providers/"+provider+"/models", nil))
+		return w
+	}
+	if list("echo").Code != 200 || list("unknown").Code != 404 || configRequest(s, "GET", "").Code != 200 || calls.Load() != 0 {
+		t.Fatal("unexpected eager lookup")
+	}
+	for i := 0; i < 2; i++ {
+		w := list("opencode-go")
+		if w.Code != 502 || strings.Contains(w.Body.String(), "private upstream error") {
+			t.Fatalf("failed lookup %d: %s", w.Code, w.Body)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := list("opencode-go")
+			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `["default","z"]` {
+				t.Errorf("models %d: %s", w.Code, w.Body)
+			}
+		}()
+	}
+	wg.Wait()
+	if calls.Load() != 3 {
+		t.Fatalf("concurrent discovery upstream calls = %d", calls.Load())
+	}
+}
+
+func TestEmptyModelCatalogIsCached(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer local-key" {
+			t.Error("missing configured Ollama credential")
+		}
+		calls.Add(1)
+		fmt.Fprint(w, `{"models":[]}`)
+	}))
+	defer upstream.Close()
+	cfg := testConfig()
+	cfg.Provider = config.Provider{Name: "ollama", Model: "fallback", BaseURL: upstream.URL, APIKey: "local-key"}
+	settings, err := newWebSettings(cfg, filepath.Join(t.TempDir(), "selection.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		ids, err := settings.models(context.Background(), settings.entry("ollama"))
+		if err != nil || !reflect.DeepEqual(ids, []string{"fallback"}) {
+			t.Fatalf("empty model catalog: %v, %v", ids, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d", calls.Load())
+	}
+}

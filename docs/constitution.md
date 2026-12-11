@@ -35,6 +35,7 @@ When launched from the portable package directory, qwork uses this layout.
   tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
+    selection.json    latest web selection and two recent models for this workspace
     sessions/         chat history (multiple conversations)
     logs/             reserved for log files (current logs go to stderr)
 ```
@@ -66,7 +67,10 @@ Keys currently allowed (per `qwork.toml.example`):
 [server] listen
 [agent]  max_steps
 [provider] name / model / api_key / base_url / thinking_level
+[providers.<name>] model / api_key / base_url / thinking_level
 ```
+
+The web composer discovers the configured provider’s models on first use and caches the list in memory until qwork exits. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
 
 ## Article 5: Exceptions must be explicit
 

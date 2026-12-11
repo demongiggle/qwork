@@ -75,6 +75,14 @@ On startup the server creates `workspace/`, `tmp/`, `tools/`, and `.qwork/sessio
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
 multi-select delete not yet done.
 
+## Composer selections
+
+Click the provider/model pill or press **Ctrl/Cmd+P** while composing. Choose a provider to use its configured default model and thinking level. Type in the model search and use the arrow keys and Enter to select a model. The two most recently selected models appear first when they match the provider and search. Click the thinking pill to open the picker directly at the current effort. Done, Escape, and a click outside dismiss the picker.
+
+List each connection once in `qwork.toml`, using `[provider]` for the startup default and `[providers.<name>]` for additional connections. The optional `model` sets a single default. The first time you open the picker for a provider, qwork fetches its model list. All chats and tabs share that result until the server exits. After restarting qwork, opening the picker fetches the list again. If the provider is unavailable, the default and current model remain usable and **Retry** tries discovery again. Echo is available offline.
+
+The server saves each choice immediately in `.qwork/selection.json` under the workspace root. Other tabs refresh when focused. A saved choice takes precedence over the startup default while its provider is configured. Every send captures its settings for all model and tool rounds. **Default** lets the model choose its own reasoning effort. Ollama also offers **Off**. Echo has no thinking control. Available effort hints describe what the adapter sends, and individual model support depends on the endpoint.
+
 ## File attachments
 
 Choose **+** in the composer to select one or more files. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
@@ -116,7 +124,9 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 | GET | `/` | web UI (embed) |
 | GET | `/app.js` `/style.css` | static assets (embed, `no-store`) |
 | GET | `/api/health` | `{ok, version, provider, model, time}` |
-| GET | `/api/config` | `{listen, max_steps, provider, model}` (no `api_key`) |
+| GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
+| GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
+| PUT | `/api/config` | Save `{"provider":"ollama","model":"llama3.1","thinking_level":""}` and return the updated public config. Invalid choices return 400. |
 | GET | `/api/sessions` | list (newest-first summaries) |
 | POST | `/api/sessions` | `{title?}` → create a new chat |
 | GET | `/api/sessions/{id}` | full session (including `messages`) |

@@ -67,10 +67,10 @@ func main() {
 		os.Exit(1)
 	}
 	// Flags override config.
-	provName := cfg.Provider.Name
 	if strings.TrimSpace(*provFlag) != "" {
-		provName = *provFlag
+		cfg.SelectProvider(*provFlag)
 	}
+	provName := cfg.Provider.Name
 	model := cfg.Provider.Model
 	if strings.TrimSpace(*modelFlag) != "" {
 		model = *modelFlag
@@ -161,7 +161,7 @@ func runServe(cfg config.Config, workRoot, usedConfigPath string) {
 	if strings.TrimSpace(addr) == "" {
 		addr = "127.0.0.1:7788"
 	}
-	think := cfg.Provider.ThinkingLevel
+	activeProvider, activeModel, think := srv.ActiveSelection()
 	if think == "" {
 		think = "default"
 	}
@@ -170,9 +170,9 @@ func runServe(cfg config.Config, workRoot, usedConfigPath string) {
 		cfgSrc = "(defaults; no qwork.toml)"
 	}
 	log.Serverf("boot version=%s config=%s workdir=%s sessions=%s/.qwork/sessions provider=%s model=%s thinking=%s maxsteps=%d",
-		version, cfgSrc, workRoot, workRoot, cfg.Provider.Name, cfg.Provider.Model, think, cfg.Agent.MaxSteps)
+		version, cfgSrc, workRoot, workRoot, activeProvider, activeModel, think, cfg.Agent.MaxSteps)
 	fmt.Fprintf(os.Stderr, "qwork %s serving on http://%s  (workdir=%s provider=%s model=%s thinking=%s)\n",
-		version, addr, workRoot, cfg.Provider.Name, cfg.Provider.Model, think)
+		version, addr, workRoot, activeProvider, activeModel, think)
 	fmt.Fprintf(os.Stderr, "open http://%s in your browser (localhost only)\n", addr)
 	log.Serverf("listening on http://%s (localhost only)", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {

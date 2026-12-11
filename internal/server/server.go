@@ -48,6 +48,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -72,8 +73,7 @@ type Server struct {
 	workRoot string
 	version  string
 
-	provider llm.Provider
-	model    string
+	settings *webSettings
 	tools    *tools.Registry
 	store    *sessions.Store
 
@@ -110,10 +110,6 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if strings.TrimSpace(version) == "" {
 		version = "dev"
 	}
-	prov, model, err := llm.NewProviderWithThinking(cfg.Provider.Name, cfg.Provider.Model, cfg.Provider.APIKey, cfg.Provider.BaseURL, cfg.Provider.ThinkingLevel)
-	if err != nil {
-		return nil, err
-	}
 	reg, err := tools.New(workRoot)
 	if err != nil {
 		return nil, err
@@ -127,21 +123,26 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if err := ensureWorkdirs(store); err != nil {
 		return nil, err
 	}
+	settings, err := newWebSettings(cfg, filepath.Join(filepath.Dir(store.Dir()), "selection.json"))
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		cfg: cfg, workRoot: workRoot, version: version,
-		provider: prov, model: model, tools: reg, store: store,
+		settings: settings, tools: reg, store: store,
 		log:    log,
 		locks:  map[string]*sync.Mutex{},
 		active: map[string]context.CancelFunc{},
 		mux:    http.NewServeMux(),
 	}
 	s.routes()
-	think := cfg.Provider.ThinkingLevel
+	current := settings.snapshot()
+	think := current.ThinkingLevel
 	if think == "" {
 		think = "default"
 	}
 	s.log.Serverf("init version=%s workdir=%s sessions=%s provider=%s model=%s thinking=%s maxsteps=%d listen=%s",
-		version, workRoot, store.Dir(), prov.Name(), model, think, cfg.Agent.MaxSteps, cfg.Server.Listen)
+		version, workRoot, store.Dir(), current.Provider, current.Model, think, cfg.Agent.MaxSteps, cfg.Server.Listen)
 	return s, nil
 }
 
@@ -313,11 +314,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
+	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	// Prefix route for /api/sessions/{id}[...].
 	s.mux.HandleFunc("/api/sessions/", s.handleSessionSub)
@@ -364,20 +367,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	choice := s.settings.snapshot()
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "version": s.version,
-		"provider": s.provider.Name(), "model": s.model,
-		"thinking_level": s.cfg.Provider.ThinkingLevel,
+		"provider": choice.Provider, "model": choice.Model,
+		"thinking_level": choice.ThinkingLevel,
 		"time":           time.Now().Format(time.RFC3339),
-	})
-}
-
-func (s *Server) handlePublicConfig(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, 200, map[string]any{
-		"listen":    s.cfg.Server.Listen,
-		"max_steps": s.cfg.Agent.MaxSteps,
-		"provider":  s.provider.Name(), "model": s.model,
-		"thinking_level": s.cfg.Provider.ThinkingLevel,
 	})
 }
 
@@ -588,6 +583,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	choice := s.settings.snapshot().selection
 	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -622,11 +618,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	chatStart := time.Now()
 	if len(message.Attachments) > 0 {
-		s.log.Chatf("start session=%s prompt=%q attachments=%d paths=%q history=%d stream=%s provider=%s model=%s",
-			id, qlog.Preview(message.Content, 120), len(message.Attachments), strings.Join(message.Attachments, ", "), len(sess.Messages), stream, s.provider.Name(), s.model)
+		s.log.Chatf("start session=%s prompt=%q attachments=%d paths=%q history=%d stream=%s provider=%s model=%s thinking=%q",
+			id, qlog.Preview(message.Content, 120), len(message.Attachments), strings.Join(message.Attachments, ", "), len(sess.Messages), stream, choice.Provider, choice.Model, choice.ThinkingLevel)
 	} else {
-		s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s",
-			id, qlog.Preview(message.Content, 120), len(sess.Messages), stream, s.provider.Name(), s.model)
+		s.log.Chatf("start session=%s prompt=%q history=%d stream=%s provider=%s model=%s thinking=%q",
+			id, qlog.Preview(message.Content, 120), len(sess.Messages), stream, choice.Provider, choice.Model, choice.ThinkingLevel)
 	}
 
 	// Cancellable run: client abort (fetch AbortController) and explicit
@@ -641,11 +637,17 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	defer cancel()
 	defer s.finishRun(id)
 
+	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag.SetLogger(s.log)
+	ag.SetThinkingLevel(choice.ThinkingLevel)
+	ag.SetHistory(sess.Messages[:len(sess.Messages)-1])
+	ag.SetCacheSessionID(sess.CacheSessionID)
+
 	if wantsSSE(r) {
-		s.runChatSSE(w, r, sess, sessionTools, chatStart, ctx)
+		s.runChatSSE(w, sess, ag, chatStart, ctx)
 		return
 	}
-	final, runErr := s.runAgent(ctx, sess, sessionTools)
+	final, runErr := s.runAgent(ctx, sess, ag)
 	if runErr != nil {
 		// Cancelled runs already persisted a partial transcript in runAgent;
 		// surface 409 so the UI can tell cancel apart from a backend 500.
@@ -684,18 +686,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 // sess.Messages must end with the new user prompt (already saved).
 // The agent re-appends the prompt itself, so we hand it history *before*
 // that last message to avoid duplication.
-func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, sessionTools *tools.Registry) (string, error) {
-	if len(sess.Messages) == 0 {
-		return "", fmt.Errorf("empty session")
-	}
-	history := make([]llm.Message, 0, len(sess.Messages))
-	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
+func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent.Agent) (string, error) {
 	userMessage := sess.Messages[len(sess.Messages)-1]
-	s.ensureSessionCacheID(sess)
-	ag := agent.New(s.provider, s.model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
-	ag.SetLogger(s.log)
-	ag.SetHistory(history)
-	ag.SetCacheSessionID(sess.CacheSessionID)
 	final, err := ag.RunMessage(ctx, userMessage, nil)
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
@@ -761,7 +753,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, sessionTools *tools.Registry, chatStart time.Time, ctx context.Context) {
+func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -823,20 +815,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	defer stopPing()
 
-	// Build history without duplicating the just-saved user message:
-	// sess.Messages ends with the new user prompt; agent.Run will append
-	// it again, so hand the agent everything *before* it.
-	history := make([]llm.Message, 0, len(sess.Messages))
-	if len(sess.Messages) > 0 {
-		history = append(history, sess.Messages[:len(sess.Messages)-1]...)
-	}
 	userMessage := sess.Messages[len(sess.Messages)-1]
-	s.ensureSessionCacheID(sess)
-
-	ag := agent.New(s.provider, s.model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
-	ag.SetLogger(s.log)
-	ag.SetHistory(history)
-	ag.SetCacheSessionID(sess.CacheSessionID)
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments)})

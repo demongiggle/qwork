@@ -1,0 +1,299 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/DemonGiggle/qwork/internal/config"
+	"github.com/DemonGiggle/qwork/internal/llm"
+)
+
+type modelChoice struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+type selection struct {
+	modelChoice
+	ThinkingLevel string `json:"thinking_level"`
+}
+
+type selectionState struct {
+	selection
+	Recents []modelChoice `json:"recents"`
+}
+
+type providerEntry struct {
+	Name            string   `json:"name"`
+	DefaultModel    string   `json:"default_model"`
+	DefaultThinking string   `json:"default_thinking"`
+	Levels          []string `json:"thinking_levels"`
+	client          llm.Provider
+}
+
+// A lookup is shared by all callers until it completes. Successful entries
+// remain in this server instance, including an empty remote list.
+type modelLookup struct {
+	done   chan struct{}
+	models []string
+	err    error
+}
+
+// Provider entries are immutable after startup.
+type webSettings struct {
+	providers []providerEntry
+	path      string
+	mu        sync.RWMutex
+	state     selectionState
+	catalogs  map[string]*modelLookup
+}
+
+func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
+	settings := &webSettings{path: path, catalogs: make(map[string]*modelLookup)}
+	for _, p := range append([]config.Provider{cfg.Provider}, cfg.Providers...) {
+		level, err := llm.NormalizeThinkingLevel(p.ThinkingLevel)
+		if err != nil {
+			return nil, err
+		}
+		// Apply effort on each agent request. An empty selection must really
+		// omit effort, even if the initial configured choice was nonempty.
+		client, model, err := llm.NewProvider(p.Name, p.Model, p.APIKey, p.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		name := client.Name()
+		if settings.entry(name) != nil {
+			return nil, fmt.Errorf("duplicate configured provider %q", name)
+		}
+		levels := []string{""}
+		switch name {
+		case "ollama":
+			levels = append(levels, "off", "low", "medium", "high")
+			if level == "minimal" {
+				level = "low"
+			}
+			if level == "xhigh" {
+				level = "high"
+			}
+		case "echo":
+			level = ""
+		default:
+			levels = append(levels, "minimal", "low", "medium", "high", "xhigh")
+			if level == "off" {
+				level = ""
+			}
+		}
+		settings.providers = append(settings.providers, providerEntry{name, model, level, levels, client})
+	}
+	first := settings.providers[0]
+	settings.state = selectionState{selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, []modelChoice{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return settings, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var saved selectionState
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return nil, fmt.Errorf("read web selection %s: %w", path, err)
+	}
+	if settings.validateSettings(saved.selection) == nil {
+		settings.state.selection = saved.selection
+	}
+	for _, item := range saved.Recents {
+		entry := settings.entry(item.Provider)
+		if entry != nil && strings.TrimSpace(item.Model) != "" && (entry.Name != "echo" || item.Model == entry.DefaultModel) && !slices.Contains(settings.state.Recents, item) {
+			settings.state.Recents = append(settings.state.Recents, item)
+			if len(settings.state.Recents) == 2 {
+				break
+			}
+		}
+	}
+	return settings, nil
+}
+
+func (w *webSettings) entry(name string) *providerEntry {
+	for i := range w.providers {
+		if w.providers[i].Name == name {
+			return &w.providers[i]
+		}
+	}
+	return nil
+}
+
+func (w *webSettings) validateSettings(s selection) error {
+	p := w.entry(s.Provider)
+	if p == nil {
+		return fmt.Errorf("unknown configured provider %q", s.Provider)
+	}
+	if strings.TrimSpace(s.Model) == "" || (p.Name == "echo" && s.Model != p.DefaultModel) {
+		return fmt.Errorf("invalid model for %s", p.Name)
+	}
+	if !slices.Contains(p.Levels, s.ThinkingLevel) {
+		return fmt.Errorf("unsupported thinking level %q for %s", s.ThinkingLevel, p.Name)
+	}
+	return nil
+}
+
+func (w *webSettings) models(ctx context.Context, p *providerEntry) ([]string, error) {
+	lister, remote := p.client.(llm.ModelLister)
+	if !remote {
+		return []string{p.DefaultModel}, nil
+	}
+	w.mu.Lock()
+	lookup := w.catalogs[p.Name]
+	if lookup == nil {
+		lookup = &modelLookup{done: make(chan struct{})}
+		w.catalogs[p.Name] = lookup
+		// A tab closing must not cancel a lookup shared with another tab.
+		go w.fetchModels(p, lister, lookup)
+	}
+	w.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-lookup.done:
+		return lookup.models, lookup.err
+	}
+}
+
+func (w *webSettings) fetchModels(p *providerEntry, lister llm.ModelLister, lookup *modelLookup) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	ids, err := lister.ListModels(ctx)
+	if err == nil {
+		seen := map[string]bool{p.DefaultModel: true}
+		lookup.models = []string{p.DefaultModel}
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				lookup.models = append(lookup.models, id)
+			}
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	lookup.err = err
+	if err != nil {
+		delete(w.catalogs, p.Name)
+	}
+	close(lookup.done)
+}
+
+func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	p := s.settings.entry(r.PathValue("provider"))
+	if p == nil {
+		writeErr(w, 404, fmt.Errorf("unknown configured provider"))
+		return
+	}
+	models, err := s.settings.models(r.Context(), p)
+	if err != nil {
+		writeErr(w, 502, fmt.Errorf("could not load models from %s", p.Name))
+		return
+	}
+	writeJSON(w, 200, models)
+}
+
+func (w *webSettings) snapshot() selectionState {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.state // recents are replaced, never modified in place
+}
+
+// Call after validating the provider, model, and effort.
+func (w *webSettings) save(s selection) (selectionState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	next := selectionState{s, []modelChoice{s.modelChoice}}
+	for _, old := range w.state.Recents {
+		if old != s.modelChoice {
+			next.Recents = append(next.Recents, old)
+			break
+		}
+	}
+	f, err := os.CreateTemp(filepath.Dir(w.path), "selection-*.tmp")
+	if err != nil {
+		return selectionState{}, err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(next)
+	closeErr := f.Close()
+	if err != nil {
+		return selectionState{}, err
+	}
+	if closeErr != nil {
+		return selectionState{}, closeErr
+	}
+	if err := os.Rename(f.Name(), w.path); err != nil {
+		return selectionState{}, err
+	}
+	w.state = next
+	return next, nil
+}
+
+// ActiveSelection reports the effective web settings, including a restored choice.
+func (s *Server) ActiveSelection() (provider, model, thinking string) {
+	choice := s.settings.snapshot()
+	return choice.Provider, choice.Model, choice.ThinkingLevel
+}
+
+func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var state selectionState
+	switch r.Method {
+	case http.MethodGet:
+		state = s.settings.snapshot()
+	case http.MethodPut:
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		var choice selection
+		if err != nil || json.Unmarshal(data, &choice) != nil {
+			writeErr(w, 400, fmt.Errorf("expected a JSON selection"))
+			return
+		}
+		if err := s.settings.validateSettings(choice); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		p := s.settings.entry(choice.Provider)
+		if choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice {
+			ids, err := s.settings.models(r.Context(), p)
+			if err != nil {
+				writeErr(w, 502, fmt.Errorf("could not load models from %s", p.Name))
+				return
+			}
+			if !slices.Contains(ids, choice.Model) {
+				writeErr(w, 400, fmt.Errorf("unknown model %q for %s", choice.Model, p.Name))
+				return
+			}
+		}
+		state, err = s.settings.save(choice)
+		if err != nil {
+			s.log.Storef("save web selection: %v", err)
+			writeErr(w, 500, fmt.Errorf("could not save the web selection"))
+			return
+		}
+	default:
+		w.Header().Set("Allow", "GET, PUT")
+		writeErr(w, 405, fmt.Errorf("method not allowed"))
+		return
+	}
+	writeJSON(w, 200, struct {
+		selectionState
+		Listen    string          `json:"listen"`
+		MaxSteps  int             `json:"max_steps"`
+		Providers []providerEntry `json:"providers"`
+	}{state, s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
+}

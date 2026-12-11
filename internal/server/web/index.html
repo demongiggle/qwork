@@ -35,7 +35,12 @@
         <button type="button" id="btn-attach" aria-label="Attach files" title="Attach files">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <span id="composer-status" role="status"></span>
+        <div id="selection-pills" hidden>
+          <button type="button" class="selector-pill" id="model-pill" aria-haspopup="dialog" aria-controls="selection-picker" aria-expanded="false" title="Choose provider and model (Ctrl/Cmd+P)">
+            <span class="provider-dot" aria-hidden="true"></span><strong id="pill-provider"></strong><span id="pill-model"></span>
+          </button>
+          <button type="button" class="selector-pill" id="effort-pill" aria-haspopup="dialog" aria-controls="selection-picker" aria-expanded="false"></button>
+        </div>
         <button type="button" id="btn-cancel" aria-label="Cancel" title="Cancel (Esc)" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
         </button>
@@ -43,12 +48,34 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
         </button>
       </div>
+      <span id="composer-status" role="status"></span>
+      <dialog id="selection-picker" aria-label="Chat settings">
+        <section aria-labelledby="provider-heading">
+          <h2 id="provider-heading">Provider</h2>
+          <div id="provider-options" class="picker-choices"></div>
+        </section>
+        <section aria-labelledby="model-heading">
+          <h2 id="model-heading"><label for="model-search">Model</label></h2>
+          <input id="model-search" type="search" role="combobox" aria-controls="model-options" aria-expanded="true" aria-autocomplete="list" autocomplete="off" placeholder="Search models…">
+          <ul id="model-options" role="listbox" aria-labelledby="model-heading"></ul>
+          <div id="model-discovery"><span id="model-load-status" role="status"></span><button type="button" id="retry-models" hidden>Retry</button></div>
+          <p id="no-models" hidden>No matching models</p>
+        </section>
+        <section id="effort-section" aria-labelledby="effort-heading">
+          <h2 id="effort-heading">Thinking level</h2>
+          <div id="effort-options" class="picker-choices"></div>
+          <p id="effort-hint"></p>
+        </section>
+        <p id="selection-error" role="alert"></p>
+        <div class="picker-footer"><button type="button" id="picker-done">Done</button></div>
+      </dialog>
     </footer>
     <div id="hint">Put inputs in workspace/ and find results there. Scratch files go in tmp/. Reusable scripts live in tools/.</div>
   </main>
 </div>
 <script src="/markdown-it-15.0.3.min.js"></script>
 <script src="/rich.js"></script>
+<script src="/picker.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

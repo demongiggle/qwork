@@ -3,23 +3,14 @@
 // Portable per docs/constitution.md: default reads ./qwork.toml only.
 // No home-dir, no system-global, no layering.
 //
-// Only what qwork needs right now (see README):
-//
-//	[server]   listen    e.g. "127.0.0.1:7788"
-//	[agent]    max_steps e.g. 32
-//	[provider] name/model/api_key/base_url/thinking_level
-//
-// Deliberately NOT ported from qcode/internal/config: no layers, no
-// profiles, no api_key_path, no redaction. thinking_level is the one
-// exception allowed by the constitution: a plain per-provider request
-// hint (off/minimal/low/medium/high/xhigh), not layered machinery.
-// Zero dependencies:
-// a tiny line-based TOML subset parser (sections + string/int values).
+// The default provider and optional [providers.<name>] entries form the web
+// catalog. Providers supply their own model lists at runtime.
 package config
 
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -53,9 +44,10 @@ type Provider struct {
 
 // Config is the whole qwork.toml.
 type Config struct {
-	Server   Server
-	Agent    Agent
-	Provider Provider
+	Server    Server
+	Agent     Agent
+	Provider  Provider
+	Providers []Provider
 }
 
 // Defaults used when no file is found (keeps `qwork` runnable with no key).
@@ -108,32 +100,70 @@ func Load(path string) (Config, string, error) {
 
 // applyEnvFallback fills APIKey from the environment when unset.
 func applyEnvFallback(cfg *Config) {
-	if cfg.Provider.APIKey != "" {
+	fillProviderKey(&cfg.Provider)
+	for i := range cfg.Providers {
+		fillProviderKey(&cfg.Providers[i])
+	}
+}
+
+func fillProviderKey(p *Provider) {
+	if p.APIKey != "" {
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.Provider.Name)) {
+	switch strings.ToLower(strings.TrimSpace(p.Name)) {
 	case "openai":
 		if k := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); k != "" {
-			cfg.Provider.APIKey = k
+			p.APIKey = k
 		}
 	case "ollama":
 		// Local daemon usually needs no key; allow override anyway.
 		if k := strings.TrimSpace(os.Getenv("OLLAMA_API_KEY")); k != "" {
-			cfg.Provider.APIKey = k
+			p.APIKey = k
 		}
 	case "opencode-go", "opencode_go", "opencode":
 		// OPENCODE_API_KEY matches opencode tooling; QWORK_API_KEY is generic fallback.
 		if k := strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")); k != "" {
-			cfg.Provider.APIKey = k
+			p.APIKey = k
 		} else if k := strings.TrimSpace(os.Getenv("QWORK_API_KEY")); k != "" {
-			cfg.Provider.APIKey = k
+			p.APIKey = k
 		}
 	}
+}
+
+func providerName(name string) string {
+	switch name = strings.ToLower(strings.TrimSpace(name)); name {
+	case "opencode_go", "opencode":
+		return "opencode-go"
+	case "":
+		return "echo"
+	default:
+		return name
+	}
+}
+
+// SelectProvider applies -provider using the selected connection's own credentials.
+func (cfg *Config) SelectProvider(name string) {
+	name = providerName(name)
+	if name == providerName(cfg.Provider.Name) {
+		return
+	}
+	for i, p := range cfg.Providers {
+		if providerName(p.Name) == name {
+			cfg.Provider, cfg.Providers[i] = p, cfg.Provider
+			return
+		}
+	}
+	// A flag selecting an unlisted connection replaces the default for
+	// this invocation (including legacy single-provider configurations).
+	cfg.Provider = Provider{Name: name}
+	fillProviderKey(&cfg.Provider)
 }
 
 // parseInto parses the tiny TOML subset into cfg.
 func parseInto(cfg *Config, data string) error {
 	section := ""
+	current := &cfg.Provider
+	sawDefault := false
 	for lineno, raw := range strings.Split(data, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
@@ -147,13 +177,34 @@ func parseInto(cfg *Config, data string) error {
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			switch {
+			case section == "provider":
+				current = &cfg.Provider
+				if !sawDefault {
+					current.Model = ""
+					sawDefault = true
+				}
+			case strings.HasPrefix(section, "providers."):
+				name := strings.TrimPrefix(section, "providers.")
+				if !slices.Contains([]string{"openai", "opencode-go", "ollama", "echo"}, name) {
+					return fmt.Errorf("line %d: unknown provider %q", lineno+1, name)
+				}
+				cfg.Providers = append(cfg.Providers, Provider{Name: name})
+				current = &cfg.Providers[len(cfg.Providers)-1]
+			}
 			continue
 		}
 		key, val, ok := splitKeyVal(line)
 		if !ok {
 			return fmt.Errorf("line %d: want key = value, got %q", lineno+1, raw)
 		}
-		if err := applyKey(cfg, section, key, val, lineno+1); err != nil {
+		var err error
+		if section == "provider" || strings.HasPrefix(section, "providers.") {
+			err = applyProviderKey(current, section, key, val, lineno+1)
+		} else {
+			err = applyKey(cfg, section, key, val, lineno+1)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -204,47 +255,37 @@ func applyKey(cfg *Config, section, key, val string, lineno int) error {
 		default:
 			return fmt.Errorf("line %d: unknown [agent] key %q", lineno, key)
 		}
-	case "provider":
-		switch key {
-		case "name":
-			s, err := str()
-			if err != nil {
-				return err
-			}
-			cfg.Provider.Name = s
-		case "model":
-			s, err := str()
-			if err != nil {
-				return err
-			}
-			cfg.Provider.Model = s
-		case "api_key":
-			s, err := str()
-			if err != nil {
-				return err
-			}
-			cfg.Provider.APIKey = s
-		case "base_url":
-			s, err := str()
-			if err != nil {
-				return err
-			}
-			cfg.Provider.BaseURL = s
-		case "thinking_level":
-			s, err := str()
-			if err != nil {
-				return err
-			}
-			n, err := normalizeThinkingLevel(s)
-			if err != nil {
-				return fmt.Errorf("line %d: %w", lineno, err)
-			}
-			cfg.Provider.ThinkingLevel = n
-		default:
-			return fmt.Errorf("line %d: unknown [provider] key %q", lineno, key)
-		}
+
 	default:
 		return fmt.Errorf("line %d: unknown section [%s]", lineno, section)
+	}
+	return nil
+}
+
+func applyProviderKey(p *Provider, section, key, val string, line int) error {
+	value, err := parseString(val, line)
+	if err != nil {
+		return err
+	}
+	switch key {
+	case "name":
+		if section != "provider" {
+			return fmt.Errorf("line %d: [%s] already specifies its provider name", line, section)
+		}
+		p.Name = value
+	case "model":
+		p.Model = value
+	case "base_url":
+		p.BaseURL = value
+	case "api_key":
+		p.APIKey = value
+	case "thinking_level":
+		p.ThinkingLevel, err = normalizeThinkingLevel(value)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", line, err)
+		}
+	default:
+		return fmt.Errorf("line %d: unknown [%s] key %q", line, section, key)
 	}
 	return nil
 }

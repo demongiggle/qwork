@@ -60,6 +60,18 @@ func NewOpenAICompatible(kind, baseURL, apiKey string) *OpenAICompatible {
 func (p *OpenAICompatible) Name() string { return p.kind }
 func (p *OpenAICompatible) Kind() string { return p.kind }
 
+func (p *OpenAICompatible) setProviderHeaders(h http.Header) {
+	if p.apiKey != "" {
+		h.Set("Authorization", "Bearer "+p.apiKey)
+	}
+	if p.userAgent != "" {
+		h.Set("User-Agent", p.userAgent)
+	}
+	if p.sessionID != "" {
+		h.Set("x-opencode-session", p.sessionID)
+	}
+}
+
 // SetThinkingLevel sets the provider-default reasoning effort.
 // Empty = provider default (omit); off/minimal/low/medium/high/xhigh.
 // Invalid values return an error and leave the previous value unchanged.
@@ -176,15 +188,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 			return Response{}, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
-		if p.apiKey != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-		}
-		if p.userAgent != "" {
-			httpReq.Header.Set("User-Agent", p.userAgent)
-		}
-		if p.sessionID != "" {
-			httpReq.Header.Set("x-opencode-session", p.sessionID)
-		}
+		p.setProviderHeaders(httpReq.Header)
 		resp, err := p.client.Do(httpReq)
 		if err != nil {
 			lastErr = err

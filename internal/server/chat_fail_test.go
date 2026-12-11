@@ -34,7 +34,7 @@ func newFailServer(t *testing.T) (*Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.provider = failProvider{}
+	srv.settings.providers[0].client = failProvider{}
 	h := srv.Handler()
 
 	r := httptest.NewRequest("POST", "/api/sessions", strings.NewReader(`{}`))

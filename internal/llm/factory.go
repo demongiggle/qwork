@@ -53,6 +53,7 @@ func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string)
 			model = DefaultOllamaModel
 		}
 		p := NewOllama(baseURL)
+		p.apiKey = strings.TrimSpace(apiKey)
 		_ = p.SetThinkingLevel(thinkingLevel)
 		return p, model, nil
 	case "opencode-go", "opencode_go", "opencode":

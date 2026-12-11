@@ -11,6 +11,7 @@ max_steps = 32
 [provider]
 # echo = offline stub (default when no file), openai / ollama / opencode-go = real backends.
 name = "openai"
+# The picker fetches available models on first use. This is the default.
 model = "gpt-5-mini"
 # Empty api_key falls back to env (openai: OPENAI_API_KEY, opencode-go: OPENCODE_API_KEY/QWORK_API_KEY, ollama needs none).
 api_key = ""
@@ -26,17 +27,15 @@ base_url = ""
 #   echo ignores it. Empty is the safe default.
 thinking_level = ""
 
-# --- ollama example (uncomment to use local daemon) ---
-# [provider]
-# name = "ollama"
+# Uncomment to offer a local daemon alongside the default provider.
+# [providers.ollama]
 # model = "llama3.1"
 # api_key = ""
 # base_url = ""
 # thinking_level = ""
 
-# --- opencode-go example (OpenCode Go compatible gateway) ---
-# [provider]
-# name = "opencode-go"
+# Uncomment to offer the OpenCode Go gateway.
+# [providers.opencode-go]
 # model = "kimi-k3"
 # api_key = ""
 # base_url = ""

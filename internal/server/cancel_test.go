@@ -73,7 +73,7 @@ func TestChatBusy409AndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	bp := &blockProvider{started: make(chan struct{})}
-	srv.provider = bp
+	srv.settings.providers[0].client = bp
 	h := srv.Handler()
 	id := createSessionForCancel(t, srv)
 
@@ -167,7 +167,7 @@ func TestChatSSEFlushesHeadersBeforeModelReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	bp := &blockProvider{started: make(chan struct{})}
-	srv.provider = bp
+	srv.settings.providers[0].client = bp
 	id := createSessionForCancel(t, srv)
 
 	ts := httptest.NewServer(srv.Handler())
@@ -220,7 +220,7 @@ func TestProviderTimeoutIsErrorNotCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.provider = timeoutProvider{}
+	srv.settings.providers[0].client = timeoutProvider{}
 	h := srv.Handler()
 	id := createSessionForCancel(t, srv)
 
@@ -275,7 +275,7 @@ func TestChatSSEEmitsKeepaliveDuringLongRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.provider = slowProvider{delay: 90 * time.Millisecond}
+	srv.settings.providers[0].client = slowProvider{delay: 90 * time.Millisecond}
 	id := createSessionForCancel(t, srv)
 
 	r := httptest.NewRequest(http.MethodPost, "/api/sessions/"+id+"/chat", strings.NewReader(`{"prompt":"wait"}`))

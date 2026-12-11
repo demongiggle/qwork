@@ -16,6 +16,7 @@ import (
 // Ollama speaks native /api/chat.
 type Ollama struct {
 	baseURL       string
+	apiKey        string
 	client        *http.Client
 	thinkingLevel string
 }
@@ -28,6 +29,12 @@ func NewOllama(baseURL string) *Ollama {
 		baseURL = "http://127.0.0.1:11434"
 	}
 	return &Ollama{baseURL: baseURL, client: newProviderHTTPClient(10 * time.Minute)}
+}
+
+func (p *Ollama) setProviderHeaders(h http.Header) {
+	if p.apiKey != "" {
+		h.Set("Authorization", "Bearer "+p.apiKey)
+	}
 }
 
 func (p *Ollama) Name() string { return "ollama" }
@@ -122,6 +129,7 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			return Response{}, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
+		p.setProviderHeaders(httpReq.Header)
 		resp, err := p.client.Do(httpReq)
 		if err != nil {
 			lastErr = fmt.Errorf("ollama: %w (is ollama running at %s?)", err, p.baseURL)

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -71,7 +72,7 @@ func TestLoadMissingReturnsDefaults(t *testing.T) {
 		t.Fatalf("used = %q, want empty for missing file", used)
 	}
 	def := Defaults()
-	if cfg != def {
+	if !reflect.DeepEqual(cfg, def) {
 		t.Fatalf("missing file cfg = %+v, want defaults %+v", cfg, def)
 	}
 }
@@ -278,5 +279,38 @@ func TestLoadDiscoversDotQworkTomlOnly(t *testing.T) {
 	}
 	if cfg.Server.Listen != "127.0.0.1:1111" {
 		t.Fatalf("listen = %q", cfg.Server.Listen)
+	}
+}
+
+func TestCatalogConnections(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "gateway-key")
+	cfg, _, err := Load(writeTemp(t, `
+[provider]
+name = "openai"
+api_key = "default-key"
+model = "first"
+[providers.opencode-go]
+model = "gateway-model"
+base_url = "https://gateway.invalid"
+[providers.ollama]
+model = "local:latest"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.Model != "first" || len(cfg.Providers) != 2 {
+		t.Fatalf("unexpected catalog: %+v", cfg)
+	}
+	cfg.SelectProvider("opencode")
+	if p := cfg.Provider; p.Name != "opencode-go" || p.APIKey != "gateway-key" || p.Model != "gateway-model" || p.BaseURL != "https://gateway.invalid" {
+		t.Fatalf("unexpected connection: %+v", p)
+	}
+	cfg.SelectProvider("ollama")
+	if p := cfg.Provider; p.Model != "local:latest" || p.APIKey == "default-key" || p.BaseURL != "" {
+		t.Fatalf("wrong local connection: %+v", p)
+	}
+	if _, _, err := Load(writeTemp(t, `[provider]
+models = ["manual"]`)); err == nil {
+		t.Fatal("accepted a manual model list")
 	}
 }

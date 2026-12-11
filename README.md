@@ -50,6 +50,10 @@ thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
 
 Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
 
+The web composer uses the `[provider]` entry as its initial choice. Add a section such as `[providers.ollama]` to offer another connection. The picker fetches each provider’s model list on first use and shares it across chats until qwork exits. The `model` setting chooses the default. See [qwork.toml.example](qwork.toml.example).
+
+Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
+
 ## Providers
 
 | name | wire | default base/model | key |
@@ -90,7 +94,8 @@ Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 
 ```text
 GET  /, /app.js, /style.css      embedded UI (vanilla JS, no CDN)
-GET  /api/health, /api/config    config omits api_key
+GET  /api/health, /api/config    active web selection and public config
+PUT  /api/config                 select provider, model and thinking_level for web chats
 GET  POST /api/sessions           list newest-first / create
 GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]; DELETE also removes workspace/{id}/ & tmp/{id}/
 POST /api/sessions/{id}/rename

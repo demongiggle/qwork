@@ -161,13 +161,19 @@
     return r;
   }
 
+  let version = "";
+  const selectionPicker = createComposerPicker(api, (config) => {
+    backendInfo.textContent = [config.provider + "/" + config.model, version].filter(Boolean).join(" · ");
+  });
+
   async function refreshBackend() {
     try {
       const h = await (await api("/api/health")).json();
-      const c = await (await api("/api/config")).json();
-      backendInfo.textContent = `${c.provider}/${c.model} · ${h.version}`;
+      version = h.version;
+      await selectionPicker.refresh();
     } catch (e) {
       backendInfo.textContent = "offline";
+      status.textContent = e.message;
     }
   }
 
@@ -470,6 +476,8 @@
   }
 
   async function sendPrompt() {
+    const sendingDraft = draft;
+    if (!(await selectionPicker.readyToSend()) || sendingDraft !== draft) return;
     const prompt = inputEl.value.trim();
     if ((!prompt && !draft.files.length) || sending) return;
     const outgoing = draft;
@@ -789,7 +797,7 @@
   cancelBtn.onclick = cancelChat;
   // Escape also cancels while sending (same rule: only after Send).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sending) cancelChat();
+    if (e.key === "Escape" && sending && !$("selection-picker").open) cancelChat();
   });
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
@@ -834,6 +842,9 @@
   };
 
   refreshBackend();
+  window.addEventListener("focus", () => {
+    selectionPicker.refresh().catch(e => { status.textContent = e.message; });
+  });
   loadSessions(true).then(() => {
     if (currentId) selectSession(currentId);
     else renderMessages([]);

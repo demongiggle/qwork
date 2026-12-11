@@ -106,7 +106,7 @@ func TestChatAttachmentsInformModelFirstTurnSSEAndJSON(t *testing.T) {
 				t.Fatal(err)
 			}
 			capProv := &captureProvider{}
-			s.provider = capProv
+			s.settings.providers[0].client = capProv
 			session, err := s.store.Create("")
 			if err != nil {
 				t.Fatal(err)

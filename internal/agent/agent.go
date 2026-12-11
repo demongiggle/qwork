@@ -34,10 +34,11 @@ const maxIdenticalToolCalls = 3
 
 // Agent owns the conversation and the turn loop.
 type Agent struct {
-	provider llm.Provider
-	model    string
-	tools    Toolset
-	out      io.Writer
+	provider      llm.Provider
+	model         string
+	thinkingLevel string
+	tools         Toolset
+	out           io.Writer
 
 	system   string
 	messages []llm.Message
@@ -61,6 +62,9 @@ type Agent struct {
 // The server sets this to its stderr logger so the terminal shows the
 // agent loop: run start, per-step model rounds, tool executions, finish.
 func (a *Agent) SetLogger(l *qlog.Logger) { a.log = l }
+
+// SetThinkingLevel sets the request hint for every model call made by this agent.
+func (a *Agent) SetThinkingLevel(level string) { a.thinkingLevel = level }
 
 // SetToolObserver registers start/end callbacks for tool execution.
 // Used by the web server to stream tool activity; CLI leaves it nil.
@@ -342,6 +346,7 @@ func (a *Agent) buildRequest() llm.Request {
 	}
 	return llm.Request{
 		Model:          a.model,
+		ThinkingLevel:  a.thinkingLevel,
 		PromptCacheKey: a.chatCacheKey(a.provider.Name(), a.model),
 		Messages:       msgs,
 		Tools:          a.tools.EnabledSchemas(),
