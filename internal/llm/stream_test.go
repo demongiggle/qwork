@@ -74,7 +74,10 @@ func TestIncrementalCompletion(t *testing.T) {
 			if len(calls) != 1 || calls[0].Name != "read" || string(calls[0].Arguments) != `{"path":"a"}` {
 				t.Fatalf("tool calls %+v", calls)
 			}
-			if res.Usage == nil || *res.Usage != (Usage{InputTokens: 4, OutputTokens: 2}) {
+			if in, ok := res.Usage.KnownInput(); !ok || in != 4 {
+				t.Fatalf("usage input %+v", res.Usage)
+			}
+			if out, ok := res.Usage.KnownOutput(); !ok || out != 2 {
 				t.Fatalf("usage %+v", res.Usage)
 			}
 		})

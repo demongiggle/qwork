@@ -137,13 +137,20 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 			Name: t.Name, Description: t.Description, Parameters: params,
 		}})
 	}
+	// Cache policy (ported from qcode frozen policy): this Chat Completions
+	// route never sends prompt_cache_key, prompt_cache_options, cache_control,
+	// or breakpoint/retention fields, even when Request carries PromptCacheKey.
+	// Implicit prefix caching only; the key is carried for a future Responses
+	// route and for omission tests.
+	//
+	// Always stream (qcode pattern): a nil onText only skips fan-out; the
+	// transport still streams so usage (incl. cached_tokens) arrives on
+	// stream events for CLI/non-streaming callers too.
 	body := map[string]any{
-		"model":    req.Model,
-		"messages": messages,
-		"stream":   onText != nil,
-	}
-	if onText != nil {
-		body["stream_options"] = map[string]bool{"include_usage": true}
+		"model":          req.Model,
+		"messages":       messages,
+		"stream":         true,
+		"stream_options": map[string]bool{"include_usage": true},
 	}
 	if len(tools) > 0 {
 		body["tools"] = tools
@@ -217,7 +224,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 			Choices []struct {
 				Message openAIResponseMessageWire `json:"message"`
 			} `json:"choices"`
-			Usage *Usage `json:"usage"`
+			Usage json.RawMessage `json:"usage"`
 		}
 		if err := json.Unmarshal(data, &wire); err != nil {
 			return Response{}, fmt.Errorf("decode %s response: %w", p.kind, err)
@@ -237,7 +244,16 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		if onText != nil && out.Content != "" {
 			onText(out.Content)
 		}
-		return Response{Message: out, Usage: wire.Usage}, nil
+		var usage *Usage
+		if len(wire.Usage) != 0 {
+			var uw openAIUsageWire
+			if err := json.Unmarshal(wire.Usage, &uw); err == nil {
+				acc := &Usage{}
+				uw.mergeInto(acc)
+				usage = NormalizeUsage(acc)
+			}
+		}
+		return Response{Message: out, Usage: usage}, nil
 	}
 	return Response{}, lastErr
 }

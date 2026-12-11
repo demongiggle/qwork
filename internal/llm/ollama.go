@@ -96,6 +96,8 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 			},
 		})
 	}
+	// Cache policy: Ollama /api/chat has no prompt-cache surface (matches
+	// qcode). Never send prompt_cache_key/cache_control/breakpoint fields.
 	body := map[string]any{"model": req.Model, "messages": messages, "stream": onText != nil}
 	if len(tools) > 0 {
 		body["tools"] = tools
@@ -245,13 +247,10 @@ func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool) (R
 		out.Content = text.String()
 		var usage *Usage
 		if wire.PromptEvalCount != nil || wire.EvalCount != nil {
-			usage = &Usage{}
-			if wire.PromptEvalCount != nil {
-				usage.InputTokens = *wire.PromptEvalCount
-			}
-			if wire.EvalCount != nil {
-				usage.OutputTokens = *wire.EvalCount
-			}
+			usage = NormalizeUsage(&Usage{
+				InputTokens:  wire.PromptEvalCount,
+				OutputTokens: wire.EvalCount,
+			})
 		}
 		return Response{Message: out, Usage: usage}, "", nil
 	}

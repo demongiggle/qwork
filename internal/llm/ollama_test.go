@@ -54,7 +54,10 @@ func TestOllamaTextAndUsage(t *testing.T) {
 	if resp.Message.Content != "yo" || streamed != "yo" {
 		t.Fatalf("content=%q streamed=%q", resp.Message.Content, streamed)
 	}
-	if resp.Usage == nil || resp.Usage.InputTokens != 3 || resp.Usage.OutputTokens != 5 {
+	if in, ok := resp.Usage.KnownInput(); !ok || in != 3 {
+		t.Fatalf("usage input = %+v", resp.Usage)
+	}
+	if out, ok := resp.Usage.KnownOutput(); !ok || out != 5 {
 		t.Fatalf("usage = %+v", resp.Usage)
 	}
 	if p.Name() != "ollama" {

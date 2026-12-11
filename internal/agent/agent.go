@@ -42,6 +42,8 @@ type Agent struct {
 	system   string
 	messages []llm.Message
 
+	cacheSessionID string
+
 	maxSteps atomic.Int64
 	lastResp atomic.Value // string
 
@@ -146,6 +148,7 @@ func (a *Agent) Messages() []llm.Message {
 func (a *Agent) Reset() {
 	a.messages = []llm.Message{{Role: "system", Content: a.system}}
 	a.setLastResponse("")
+	a.rotateCacheSessionID()
 }
 
 // Run sends one user prompt through the loop until the model answers
@@ -201,10 +204,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			a.log.Agentf("abort step=%d/%d provider error took=%s", step+1, maxSteps, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
-		usage := ""
-		if resp.Usage != nil {
-			usage = fmt.Sprintf(" usage=in:%d out:%d", resp.Usage.InputTokens, resp.Usage.OutputTokens)
-		}
+		usage := formatUsage(resp.Usage)
 		a.log.Providerf("done model=%s step=%d/%d took=%s reply=%dchars toolcalls=%d%s",
 			a.model, step+1, maxSteps, provTook, len(resp.Message.Content), len(resp.Message.ToolCalls), usage)
 		msg := resp.Message
@@ -341,9 +341,10 @@ func (a *Agent) buildRequest() llm.Request {
 		}
 	}
 	return llm.Request{
-		Model:    a.model,
-		Messages: msgs,
-		Tools:    a.tools.EnabledSchemas(),
+		Model:          a.model,
+		PromptCacheKey: a.chatCacheKey(a.provider.Name(), a.model),
+		Messages:       msgs,
+		Tools:          a.tools.EnabledSchemas(),
 	}
 }
 

@@ -9,12 +9,54 @@ import (
 	"strings"
 )
 
+// openAIUsageWire is the private Chat Completions usage shape. Pointer
+// fields preserve presence: nil means unreported, a pointer to zero is an
+// explicitly reported zero. Ported from qcode/internal/llm/openai.go.
+// Only the documented detail paths are mapped:
+// prompt_tokens_details.cached_tokens and
+// completion_tokens_details.reasoning_tokens. No write field is mapped on
+// this route: no exact Chat Completions write wire path is documented, and
+// writes are never inferred from cache misses.
+type openAIUsageWire struct {
+	PromptTokens        *int `json:"prompt_tokens"`
+	CompletionTokens    *int `json:"completion_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+// mergeInto folds one usage snapshot into the accumulator by presence: only
+// explicitly present fields replace earlier values. Missing or null fields
+// leave earlier values intact, while an explicit zero replaces a previous
+// value. UncachedInputTokens is never derived here; no exact subtraction is
+// permitted without documented component semantics.
+func (w *openAIUsageWire) mergeInto(acc *Usage) {
+	if w == nil || acc == nil {
+		return
+	}
+	if w.PromptTokens != nil {
+		acc.InputTokens = w.PromptTokens
+	}
+	if w.CompletionTokens != nil {
+		acc.OutputTokens = w.CompletionTokens
+	}
+	if w.PromptTokensDetails != nil && w.PromptTokensDetails.CachedTokens != nil {
+		acc.CacheReadTokens = w.PromptTokensDetails.CachedTokens
+	}
+	if w.CompletionTokensDetails != nil && w.CompletionTokensDetails.ReasoningTokens != nil {
+		acc.ReasoningTokens = w.CompletionTokensDetails.ReasoningTokens
+	}
+}
+
 func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	var content strings.Builder
 	var data []string
-	var usage *Usage
+	accumulated := &Usage{}
 	calls := make(map[int]*openAIToolCallWire)
 	var indices []int
 	var seenChoice, finished bool
@@ -51,10 +93,7 @@ func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
 			Error *struct {
 				Message string `json:"message"`
 			} `json:"error"`
-			Usage *struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-			} `json:"usage"`
+			Usage json.RawMessage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			return Response{}, fmt.Errorf("decode chat stream: %w", err)
@@ -62,8 +101,11 @@ func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
 		if chunk.Error != nil {
 			return Response{}, fmt.Errorf("chat stream: %s", chunk.Error.Message)
 		}
-		if chunk.Usage != nil {
-			usage = &Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens}
+		if len(chunk.Usage) != 0 {
+			var wire openAIUsageWire
+			if err := json.Unmarshal(chunk.Usage, &wire); err == nil {
+				wire.mergeInto(accumulated)
+			}
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -103,5 +145,5 @@ func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
 	for _, index := range indices {
 		msg.ToolCalls = append(msg.ToolCalls, calls[index].toolCall())
 	}
-	return Response{Message: msg, Usage: usage}, nil
+	return Response{Message: msg, Usage: NormalizeUsage(accumulated)}, nil
 }

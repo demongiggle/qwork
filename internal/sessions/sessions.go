@@ -36,6 +36,24 @@ type Session struct {
 	CreatedAt time.Time     `json:"created_at"`
 	UpdatedAt time.Time     `json:"updated_at"`
 	Messages  []llm.Message `json:"messages"`
+	// CacheSessionID is the agent-owned base identity for prompt-cache
+	// namespacing (see llm/cachekey.go). Persisted across turns; only the
+	// base is stored. Empty in legacy files -> server generates lazily.
+	CacheSessionID string `json:"cache_session_id,omitempty"`
+}
+
+// PublicView returns the wire representation of a session. It omits
+// CacheSessionID: the base cache identity is a server-internal routing
+// identity (same class as x-opencode-session) and must never reach API
+// responses. The transmitted prompt_cache_key is a namespaced digest
+// derived from it; the base itself is only persisted to disk.
+func (s *Session) PublicView() Session {
+	if s == nil {
+		return Session{}
+	}
+	v := *s
+	v.CacheSessionID = ""
+	return v
 }
 
 // Summary is the sidebar row: no message bodies.
@@ -126,12 +144,14 @@ func (s *Store) Create(title string) (*Session, error) {
 		title = "New chat"
 	}
 	now := time.Now()
+	cacheID, _ := llm.NewCacheSessionID()
 	sess := &Session{
-		ID:        newID(),
-		Title:     title,
-		CreatedAt: now,
-		UpdatedAt: now,
-		Messages:  []llm.Message{},
+		ID:             newID(),
+		Title:          title,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Messages:       []llm.Message{},
+		CacheSessionID: cacheID,
 	}
 	if err := s.Save(sess); err != nil {
 		return nil, err

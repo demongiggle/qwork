@@ -2,7 +2,8 @@
 // qcode/internal/llm/opencode_go.go (commit a0ec122).
 //
 // qwork scope: chat/completions route only (POST {base}/chat/completions,
-// stream:false), same wire as OpenAICompatible. qcode routes a subset of
+// always streaming with include_usage), same wire as OpenAICompatible.
+// qcode routes a subset of
 // models to /responses and /messages; qwork sends everything via
 // /chat/completions for now and documents the gap in README.
 //

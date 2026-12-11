@@ -51,12 +51,73 @@ type Request struct {
 	// ThinkingLevel optionally overrides the provider default for this turn.
 	// Empty = use provider default. Values: off/minimal/low/medium/high/xhigh.
 	ThinkingLevel string
+	// PromptCacheKey carries a session-stable namespaced cache identity
+	// (see cachekey.go). Ported from qcode's ResponsesOptions.PromptCacheKey.
+	// Chat-route adapters deliberately omit it on the wire (frozen policy:
+	// implicit prefix caching only), but carrying it keeps the request shape
+	// stable for a future Responses route and lets tests pin the omission.
+	PromptCacheKey string
 }
 
 // Usage is optional token accounting returned by providers.
+//
+// Every field is optional: nil means unknown (unreported), while a pointer
+// to zero is an explicitly reported zero. Ported from qcode/internal/llm
+// usage.go. InputTokens is the complete logical input, inclusive of cache
+// reads/writes exactly once; cache and reasoning counters are subset
+// breakdowns and are never added to totals.
 type Usage struct {
-	InputTokens  int `json:"input_tokens,omitempty"`
-	OutputTokens int `json:"output_tokens,omitempty"`
+	InputTokens         *int `json:"prompt_tokens"`
+	OutputTokens        *int `json:"completion_tokens"`
+	CacheReadTokens     *int `json:"cache_read_tokens"`
+	CacheWriteTokens    *int `json:"cache_write_tokens"`
+	UncachedInputTokens *int `json:"uncached_input_tokens"`
+	ReasoningTokens     *int `json:"reasoning_tokens"`
+}
+
+// IntPtr returns a pointer to n for explicit reported counts in adapters and
+// tests. Use nil for unknown/unreported.
+func IntPtr(n int) *int { return &n }
+
+// Known accessors avoid dereferencing unknown fields.
+func (u *Usage) KnownInput() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.InputTokens })
+}
+func (u *Usage) KnownOutput() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.OutputTokens })
+}
+func (u *Usage) KnownCacheRead() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.CacheReadTokens })
+}
+func (u *Usage) KnownCacheWrite() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.CacheWriteTokens })
+}
+func (u *Usage) KnownUncached() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.UncachedInputTokens })
+}
+func (u *Usage) KnownReasoning() (int, bool) {
+	return knownToken(u, func(v *Usage) *int { return v.ReasoningTokens })
+}
+
+func knownToken(u *Usage, pick func(*Usage) *int) (int, bool) {
+	if u == nil {
+		return 0, false
+	}
+	p := pick(u)
+	if p == nil {
+		return 0, false
+	}
+	return *p, true
+}
+
+// IsAbsent reports nil/all-unknown usage: no usable fields.
+func (u *Usage) IsAbsent() bool {
+	if u == nil {
+		return true
+	}
+	return u.InputTokens == nil && u.OutputTokens == nil &&
+		u.CacheReadTokens == nil && u.CacheWriteTokens == nil &&
+		u.UncachedInputTokens == nil && u.ReasoningTokens == nil
 }
 
 // Response is what the provider returns for one turn.

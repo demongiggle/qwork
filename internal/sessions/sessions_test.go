@@ -162,3 +162,27 @@ func TestNoHomeDirLeak(t *testing.T) {
 		t.Fatalf("dir must stay under workdir/.qwork, got %q", st.Dir())
 	}
 }
+
+func TestCreateMintsCacheSessionID(t *testing.T) {
+	st, _ := NewStore(t.TempDir())
+	s, _ := st.Create("c")
+	if s.CacheSessionID == "" {
+		t.Fatal("Create should mint cache_session_id")
+	}
+	got, _ := st.Get(s.ID)
+	if got.CacheSessionID != s.CacheSessionID {
+		t.Fatalf("cache id roundtrip = %q vs %q", got.CacheSessionID, s.CacheSessionID)
+	}
+	// The base identity must never reach API responses.
+	pub := got.PublicView()
+	if pub.CacheSessionID != "" {
+		t.Fatalf("PublicView leaked cache id: %q", pub.CacheSessionID)
+	}
+	if pub.ID != got.ID || pub.Title != got.Title {
+		t.Fatalf("PublicView changed public fields: %+v", pub)
+	}
+	// PublicView is a copy: clearing it must not clear the stored session.
+	if got.CacheSessionID == "" {
+		t.Fatal("PublicView mutated the source session")
+	}
+}

@@ -414,7 +414,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Sessionf("create id=%s title=%q", sess.ID, qlog.Preview(sess.Title, 80))
-	writeJSON(w, 200, sess)
+	writeJSON(w, 200, sess.PublicView())
 }
 
 // handleSessionSub dispatches /api/sessions/{id}[...].
@@ -468,7 +468,7 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Sessionf("get id=%s title=%q msgs=%d", id, qlog.Preview(sess.Title, 80), len(sess.Messages))
-		writeJSON(w, 200, sess)
+		writeJSON(w, 200, sess.PublicView())
 	case http.MethodDelete:
 		if err := sessions.ValidateID(id); err != nil {
 			s.log.Sessionf("delete id=%s reject err=%v", id, err)
@@ -510,7 +510,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	s.log.Sessionf("rename id=%s title=%q", id, qlog.Preview(sess.Title, 80))
-	writeJSON(w, 200, sess)
+	writeJSON(w, 200, sess.PublicView())
 }
 
 // chatRequest is the POST body for /chat.
@@ -563,6 +563,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 404, err)
 		return
 	}
+
+	s.ensureSessionCacheID(sess)
 
 	message, cleanup, err := s.readChatMessage(w, r)
 	if err != nil {
@@ -636,7 +638,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 			// can still render where the run stopped.
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(409)
-			_ = json.NewEncoder(w).Encode(updated)
+			_ = json.NewEncoder(w).Encode(updated.PublicView())
 			return
 		}
 		// Persist the user prompt even on failure; assistant turn is absent.
@@ -653,7 +655,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	s.log.Chatf("done session=%s answer=%dchars msgs=%d took=%s",
 		id, len(final), len(updated.Messages), time.Since(chatStart).Round(time.Millisecond))
-	writeJSON(w, 200, updated)
+	writeJSON(w, 200, updated.PublicView())
 }
 
 // runAgent executes one prompt against stored history and persists the result.
@@ -667,9 +669,11 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	history := make([]llm.Message, 0, len(sess.Messages))
 	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	userMessage := sess.Messages[len(sess.Messages)-1]
+	s.ensureSessionCacheID(sess)
 	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
+	ag.SetCacheSessionID(sess.CacheSessionID)
 	final, err := ag.RunMessage(ctx, userMessage, nil)
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
@@ -677,6 +681,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 			// the transcript shows where it stopped (user prompt + steps).
 			msgs := withoutLeadingSystem(ag.Messages())
 			sess.Messages = msgs
+			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-cancel error err=%v", sess.ID, saveErr)
@@ -685,6 +690,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 			}
 		} else if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
+			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
@@ -697,6 +703,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	// Persist agent's full transcript (drops the synthetic system message).
 	msgs := withoutLeadingSystem(ag.Messages())
 	sess.Messages = msgs
+	sess.CacheSessionID = ag.CacheSessionID()
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
 		s.log.Storef("save session=%s error err=%v", sess.ID, err)
@@ -704,6 +711,18 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	}
 	s.log.Storef("save session=%s msgs=%d", sess.ID, len(sess.Messages))
 	return final, nil
+}
+
+// ensureSessionCacheID lazily mints the session's base cache identity for
+// legacy sessions predating cache_session_id. New sessions already carry one
+// from Store.Create. The base is persisted with the transcript saves below.
+func (s *Server) ensureSessionCacheID(sess *sessions.Session) {
+	if llm.IsValidCacheSessionID(sess.CacheSessionID) {
+		return
+	}
+	if id, err := llm.NewCacheSessionID(); err == nil {
+		sess.CacheSessionID = id
+	}
 }
 
 // withoutLeadingSystem strips the agent's synthetic system message so the
@@ -790,10 +809,12 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 		history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	}
 	userMessage := sess.Messages[len(sess.Messages)-1]
+	s.ensureSessionCacheID(sess)
 
 	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
+	ag.SetCacheSessionID(sess.CacheSessionID)
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments)})
@@ -817,6 +838,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 			// to render the partial transcript (not an error box).
 			msgs := withoutLeadingSystem(ag.Messages())
 			sess.Messages = msgs
+			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Chatf("error session=%s save-cancel err=%v", sess.ID, saveErr)
@@ -826,13 +848,14 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 			s.log.Storef("save session=%s partial-cancel msgs=%d", sess.ID, len(sess.Messages))
 			s.log.Chatf("cancelled session=%s answer=%dchars msgs=%d took=%s",
 				sess.ID, len(final), len(sess.Messages), time.Since(chatStart).Round(time.Millisecond))
-			_ = send("cancelled", sess)
+			_ = send("cancelled", sess.PublicView())
 			return
 		}
 		// Keep the user prompt (and any completed tool steps); report the error
 		// as an event (not HTTP 500, since headers are already sent as 200 SSE).
 		if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
+			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
@@ -846,6 +869,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	msgs := withoutLeadingSystem(ag.Messages())
 	sess.Messages = msgs
+	sess.CacheSessionID = ag.CacheSessionID()
 	_ = final
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
@@ -856,5 +880,5 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	s.log.Storef("save session=%s msgs=%d", sess.ID, len(sess.Messages))
 	s.log.Chatf("done session=%s answer=%dchars msgs=%d took=%s",
 		sess.ID, len(final), len(sess.Messages), time.Since(chatStart).Round(time.Millisecond))
-	_ = send("done", sess)
+	_ = send("done", sess.PublicView())
 }
