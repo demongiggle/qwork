@@ -75,15 +75,16 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 - `write(path, content)` — mkdirs parent
 - `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
 - `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
-- `web_fetch(url)` — fetch a public HTTP(S) page, extract readable text, 2 MiB / 20s limits, 64K truncation
+- `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
+- `preview_html(path)` — render a workspace HTML file in headless Chrome/Edge (1280x800 screenshot plus JS errors with file/line/column and source excerpt); reports directly when no browser is available. On errors use the excerpt or `read(path, offset, limit)`, fix with `edit`, then preview again
 - `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
 - `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
 Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
-Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` uses the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
+Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` and `preview_html` screenshots use the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
 `-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 

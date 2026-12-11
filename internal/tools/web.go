@@ -130,6 +130,15 @@ func (r *Registry) beginWeb(ctx context.Context) (context.Context, context.Cance
 
 type webPage struct{ URL, MediaType, Content string }
 
+// isJSONMedia reports application/json and structured +json suffix types
+// (application/ld+json, application/vnd.api+json, ...).
+func isJSONMedia(media string) bool {
+	if media == "application/json" {
+		return true
+	}
+	return strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json")
+}
+
 func (w *webTools) get(ctx context.Context, address string) (webPage, error) {
 	u, err := url.Parse(address)
 	if err != nil {
@@ -143,7 +152,7 @@ func (w *webTools) get(ctx context.Context, address string) (webPage, error) {
 		return webPage{}, err
 	}
 	req.Header.Set("User-Agent", "qwork/1.0")
-	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain;q=0.9, text/*;q=0.8")
+	req.Header.Set("Accept", "text/html, application/xhtml+xml, application/json;q=0.9, text/plain;q=0.9, text/*;q=0.8, application/*+json;q=0.9")
 	resp, err := w.client.Do(req)
 	if err != nil {
 		return webPage{}, fmt.Errorf("web request failed: %w", err)
@@ -170,8 +179,8 @@ func (w *webTools) get(ctx context.Context, address string) (webPage, error) {
 	if err != nil {
 		return webPage{}, fmt.Errorf("invalid web content type")
 	}
-	if media != "application/xhtml+xml" && !strings.HasPrefix(media, "text/") {
-		return webPage{}, fmt.Errorf("unsupported web content type %q; expected HTML or text", media)
+	if media != "application/xhtml+xml" && !strings.HasPrefix(media, "text/") && !isJSONMedia(media) {
+		return webPage{}, fmt.Errorf("unsupported web content type %q; expected HTML, JSON, or text", media)
 	}
 	charset := strings.ToLower(params["charset"])
 	if charset != "" && charset != "utf-8" && charset != "us-ascii" {

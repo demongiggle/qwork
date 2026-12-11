@@ -64,6 +64,15 @@ func TestWebFetch(t *testing.T) {
 		case "/text":
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, "plain\x1b[31m text")
+		case "/json":
+			if got := req.Header.Get("Accept"); !strings.Contains(got, "application/json") {
+				t.Errorf("Accept %q missing application/json", got)
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			fmt.Fprint(w, `{"daily":{"temperature_2m_max":[21.5,22.0],"time":["2026-12-11","2026-12-12"]}}`)
+		case "/json-suffix":
+			w.Header().Set("Content-Type", "application/ld+json")
+			fmt.Fprint(w, `{"@type":"Forecast","temp":18}`)
 		case "/large":
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, strings.Repeat("世", maxOutput))
@@ -95,6 +104,8 @@ func TestWebFetch(t *testing.T) {
 		{"/redirect", "Source: http://fixture.example/html", false},
 		{"/html", "A bold word.", false},
 		{"/text", "plain[31m text", false},
+		{"/json", `"temperature_2m_max":[21.5,22.0]`, false},
+		{"/json-suffix", `"temp":18`, false},
 		{"/large", "[truncated:", false},
 		{"/oversize", "2 MiB", true},
 		{"/accepted", "HTTP 202", true},
@@ -123,6 +134,30 @@ func TestWebFetch(t *testing.T) {
 				t.Fatal("invalid output bounds or UTF-8")
 			}
 		})
+	}
+}
+
+func TestWebFetchJSON(t *testing.T) {
+	r := fixtureWeb(t, func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		fmt.Fprint(w, `{"daily":{"time":["2026-12-11"],"temperature_2m_max":[21.5]}}`)
+	})
+	res := webResult(t, r, "web_fetch", map[string]any{"url": "http://fixture.example/forecast"})
+	if res.IsError {
+		t.Fatalf("json fetch failed: %q", res.Content)
+	}
+	for _, want := range []string{
+		"Content-Type: application/json",
+		"[Untrusted web content]",
+		`"temperature_2m_max":[21.5]`,
+		`"time":["2026-12-11"]`,
+	} {
+		if !strings.Contains(res.Content, want) {
+			t.Fatalf("missing %q in %q", want, res.Content)
+		}
+	}
+	if len(res.Content) > maxOutput || !utf8.ValidString(res.Content) {
+		t.Fatal("invalid output bounds or UTF-8")
 	}
 }
 
