@@ -5,9 +5,10 @@ window.renderAssistant = (() => {
 
   // Resolve a chat link/image target to a validated workspace-relative path,
   // or null when it is not a local workspace file (remote URL, anchor, ...).
-  // A leading "workspace/" segment is dropped: files live in workspace/, and
-  // models often write the folder name into the path.
-  function workspacePath(target) {
+  // A leading "workspace/" (and optional "<sessionId>/") segment is dropped:
+  // files live in workspace/<sessionId>/, and models sometimes write the folder
+  // name into the path.
+  function workspacePath(target, sessionId) {
     if (!target || target.startsWith("#") || target.startsWith("/api/")) return null;
     if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return null;
     let path;
@@ -16,31 +17,46 @@ window.renderAssistant = (() => {
     else if (path.startsWith("/")) return null;
     const parts = path.split("/");
     if (parts[0] === "workspace" && parts.length > 1) parts.shift();
+    if (sessionId && parts[0] === sessionId && parts.length > 1) parts.shift();
     if (!parts.length || /[\\:\x00-\x1f]/.test(path) || parts.some(p => !p || p === "." || p === "..")) return null;
     return parts.join("/");
   }
 
-  function filesURL(path) {
-    return "/api/files/" + path.split("/").map(encodeURIComponent).join("/");
+  function sessionBase(sessionId) {
+    return sessionId ? "/api/sessions/" + encodeURIComponent(sessionId) : null;
   }
 
-  function downloadLink(label, target) {
-    const path = workspacePath(target);
-    if (!path) return null;
+  function filesURL(path, sessionId) {
+    const base = sessionBase(sessionId);
+    if (!base) return null;
+    return base + "/files/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function mediaURL(path, sessionId) {
+    const base = sessionBase(sessionId);
+    if (!base) return null;
+    return base + "/media/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function downloadLink(label, target, sessionId) {
+    const path = workspacePath(target, sessionId);
+    const href = path ? filesURL(path, sessionId) : null;
+    if (!href) return null;
     const text = markdown.utils.escapeHtml(label || path.split("/").pop());
-    return `<a href="${markdown.utils.escapeHtml(filesURL(path))}" download>${text}</a>`;
+    return `<a href="${markdown.utils.escapeHtml(href)}" download>${text}</a>`;
   }
 
-  function media(label, target) {
+  function media(label, target, sessionId) {
     let url;
     const remote = /^https:\/\//i.test(target);
     if (remote) {
       try { url = new URL(target); } catch { return null; }
       if (url.username || url.password) return null;
     } else {
-      const path = workspacePath(target);
-      if (!path) return null;
-      url = new URL("/api/media/" + path.split("/").map(encodeURIComponent).join("/"), location.origin);
+      const path = workspacePath(target, sessionId);
+      const href = path ? mediaURL(path, sessionId) : null;
+      if (!href) return null;
+      url = new URL(href, location.origin);
     }
     const kind = video.test(url.pathname) ? "video" : audio.test(url.pathname) ? "audio" : "img";
     const el = document.createElement(kind);
@@ -54,12 +70,13 @@ window.renderAssistant = (() => {
       el.setAttribute("aria-label", label || kind);
     }
     el.addEventListener("error", () => {
-      const path = remote ? null : workspacePath(target);
-      if (path) {
+      const path = remote ? null : workspacePath(target, sessionId);
+      const href = path ? filesURL(path, sessionId) : null;
+      if (href) {
         // Media failed to load (missing or unsupported type): offer the file
         // as a download instead of a dead label.
         const link = document.createElement("a");
-        link.href = filesURL(path);
+        link.href = href;
         link.download = "";
         link.textContent = "Download " + (label || path.split("/").pop());
         link.className = "file-download";
@@ -147,21 +164,23 @@ window.renderAssistant = (() => {
     const label = renderer.renderInlineAsText(token.children, options, env);
     const target = token.attrGet("src");
     if (env.streaming) return markdown.utils.escapeHtml(label || target);
-    const path = workspacePath(target);
+    const path = workspacePath(target, env.sessionId);
     // Image syntax on a non-media file is a download link, not a broken <img>.
-    if (path && !mediaExt.test(path)) return downloadLink(label, target);
-    return slot(env, () => media(label, target) || document.createTextNode(label || target));
+    if (path && !mediaExt.test(path)) return downloadLink(label, target, env.sessionId) || markdown.utils.escapeHtml(label || target);
+    return slot(env, () => media(label, target, env.sessionId) || document.createTextNode(label || target));
   };
 
   const linkOpen = markdown.renderer.rules.link_open;
   markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
     const href = tokens[index].attrGet("href");
-    // Local workspace files download via /api/files/; media stays inline via
-    // image syntax. Remote links keep markdown-it's own safe rendering.
-    const path = href ? workspacePath(href) : null;
+    // Local session workspace files download via /api/sessions/{id}/files/;
+    // media stays inline via image syntax. Remote links keep markdown-it's safe rendering.
+    const path = href ? workspacePath(href, env.sessionId) : null;
     if (path) {
-      const download = mediaExt.test(path) ? `/api/media/${path.split("/").map(encodeURIComponent).join("/")}` : filesURL(path);
-      return `<a href="${markdown.utils.escapeHtml(download)}"${mediaExt.test(path) ? "" : " download"}>`;
+      const targetURL = mediaExt.test(path) ? mediaURL(path, env.sessionId) : filesURL(path, env.sessionId);
+      if (targetURL) {
+        return `<a href="${markdown.utils.escapeHtml(targetURL)}"${mediaExt.test(path) ? "" : " download"}>`;
+      }
     }
     return linkOpen(tokens, index, options, env, self);
   };
@@ -179,8 +198,8 @@ window.renderAssistant = (() => {
     return codeFence(tokens, index, options, env, renderer);
   };
 
-  return function renderAssistant(body, content, { streaming = false } = {}) {
-    const env = { streaming, embeds: [] };
+  return function renderAssistant(body, content, { streaming = false, sessionId = "" } = {}) {
+    const env = { streaming, sessionId, embeds: [] };
     body.classList.add("markdown-body");
     body.innerHTML = markdown.render(content || "", env);
     for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {

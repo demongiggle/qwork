@@ -113,6 +113,14 @@ func TestChatBusy409AndCancel(t *testing.T) {
 		t.Fatalf("second chat while busy = %d %s, want 409", w2.Code, w2.Body.String())
 	}
 
+	// Deleting a session while its chat is running must 409 so workspace/tmp are not wiped mid-run.
+	rd := httptest.NewRequest("DELETE", "/api/sessions/"+id, nil)
+	wd := httptest.NewRecorder()
+	h.ServeHTTP(wd, rd)
+	if wd.Code != 409 {
+		t.Fatalf("delete while busy = %d %s, want 409", wd.Code, wd.Body.String())
+	}
+
 	// Cancel it.
 	rc := httptest.NewRequest("POST", "/api/sessions/"+id+"/cancel", nil)
 	wc := httptest.NewRecorder()

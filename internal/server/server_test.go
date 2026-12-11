@@ -113,17 +113,43 @@ func TestSessionCRUD(t *testing.T) {
 		t.Fatalf("list = %v", list)
 	}
 
-	// File lives under .qwork/sessions.
+	// File lives under .qwork/sessions and session workspace/tmp dirs are created.
 	if _, err := os.Stat(filepath.Join(dir, ".qwork", "sessions", id+".json")); err != nil {
 		t.Fatalf("session file missing: %v", err)
 	}
+	wsDir := filepath.Join(dir, "workspace", id)
+	tmpDir := filepath.Join(dir, "tmp", id)
+	if _, err := os.Stat(wsDir); err != nil {
+		t.Fatalf("session workspace missing: %v", err)
+	}
+	if _, err := os.Stat(tmpDir); err != nil {
+		t.Fatalf("session tmp missing: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "artifact.txt"), []byte("keep-until-delete"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "scratch.txt"), []byte("tmp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tools", "shared.py"), []byte("print(1)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// Delete.
+	// Delete removes session JSON, workspace/<id>/, and tmp/<id>/ while preserving shared tools/.
 	r = httptest.NewRequest("DELETE", "/api/sessions/"+id, nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != 200 {
-		t.Fatalf("delete = %d", w.Code)
+		t.Fatalf("delete = %d %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(wsDir); !os.IsNotExist(err) {
+		t.Fatalf("session workspace still exists after delete: %v", err)
+	}
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Fatalf("session tmp still exists after delete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tools", "shared.py")); err != nil {
+		t.Fatalf("shared tools affected by session delete: %v", err)
 	}
 	r = httptest.NewRequest("GET", "/api/sessions/"+id, nil)
 	w = httptest.NewRecorder()

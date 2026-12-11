@@ -62,7 +62,7 @@ func TestChatAttachments(t *testing.T) {
 		t.Fatalf("saved prompt: %+v", msg)
 	}
 	for i, path := range msg.Attachments {
-		b, err := os.ReadFile(filepath.Join(root, "workspace", path))
+		b, err := os.ReadFile(filepath.Join(root, "workspace", session.ID, path))
 		if err != nil || !bytes.Equal(b, []byte{byte(i), 255}) || !strings.Contains(saved.Messages[1].Content, path) {
 			t.Fatalf("attachment %s: content %v, error %v, reply %s", path, b, err, saved.Messages[1].Content)
 		}
@@ -71,7 +71,7 @@ func TestChatAttachments(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatalf("invalid upload: %d", w.Code)
 	}
-	batches, err := os.ReadDir(filepath.Join(root, "workspace", "uploads"))
+	batches, err := os.ReadDir(filepath.Join(root, "workspace", session.ID, "uploads"))
 	if err != nil || len(batches) != 1 {
 		t.Fatalf("incomplete upload left files: %v, %v", batches, err)
 	}
@@ -146,8 +146,8 @@ func TestChatAttachmentsInformModelFirstTurnSSEAndJSON(t *testing.T) {
 				t.Fatal(err)
 			}
 			rel := saved.Messages[0].Attachments[0]
-			abs := filepath.Join(root, "workspace", filepath.FromSlash(rel))
-			wsDir := filepath.Join(root, "workspace")
+			wsDir := filepath.Join(root, "workspace", session.ID)
+			abs := filepath.Join(wsDir, filepath.FromSlash(rel))
 
 			req := capProv.reqs[0]
 			if !strings.Contains(req.Messages[0].Content, wsDir) {

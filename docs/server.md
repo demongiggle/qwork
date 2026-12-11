@@ -43,7 +43,7 @@ qwork v0.3.0 serving on http://127.0.0.1:7788  (workdir=. provider=openai model=
 open http://127.0.0.1:7788 in your browser (localhost only)
 ```
 
-On startup the server creates `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/` under its work root. Chats share the workspace, scratch, and reusable-tools directories.
+On startup the server creates `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/` under its work root. Each chat session gets its own `workspace/<session-id>/` and `tmp/<session-id>/` directories (cleaned up when the session is deleted), while `tools/` is shared across chats.
 
 ## Web UI (modeled on ChatGPT)
 
@@ -79,13 +79,13 @@ multi-select delete not yet done.
 
 Choose **+** in the composer to select one or more files. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
 
-On Send, the server saves each original file under `workspace/uploads/`. The transcript records workspace-relative paths so sessions remain portable. When running the agent, the harness informs the model of the live workspace directory and each uploaded file's exact workspace-relative path, resolved full path, and size so the model can access uploads directly with local tools without searching. Image previews appear in the composer and in saved chats.
+On Send, the server saves each original file under `workspace/<session-id>/uploads/`. The transcript records workspace-relative paths so sessions remain portable. When running the agent, the harness informs the model of the live session workspace directory and each uploaded file's exact workspace-relative path, resolved full path, and size so the model can access uploads directly with local tools without searching. Image previews appear in the composer and in saved chats.
 
 ## Rich replies
 
-Put media files in `workspace/` and reference them in assistant messages with Markdown image syntax. For example, `![Experiment](<week 1/demo.webm>)` displays a video player and `![Plot](plot.png)` displays an image. Audio files such as `.mp3` and `.wav` get playback controls too. For HTTPS media, the chat offers a load button showing the host. Local media supports seeking through `GET /api/media/<workspace-relative-path>`.
+Put media files in the session's workspace (`workspace/<session-id>/`) and reference them in assistant messages with Markdown image syntax. For example, `![Experiment](<week 1/demo.webm>)` displays a video player and `![Plot](plot.png)` displays an image. Audio files such as `.mp3` and `.wav` get playback controls too. For HTTPS media, the chat offers a load button showing the host. Local media supports seeking through `GET /api/sessions/{id}/media/<workspace-relative-path>`.
 
-Link any other generated file with a normal Markdown link, for example `[report.csv](report.csv)` or `[slides](<my slides.pdf>)`, using the workspace-relative path (without a `workspace/` prefix). The chat serves it as a download through `GET /api/files/<workspace-relative-path>`. Image syntax on a non-media file also becomes a download link, and sent non-image attachments are downloadable too.
+Link any other generated file with a normal Markdown link, for example `[report.csv](report.csv)` or `[slides](<my slides.pdf>)`, using the workspace-relative path (without a `workspace/` prefix). The chat serves it as a download through `GET /api/sessions/{id}/files/<workspace-relative-path>`. Image syntax on a non-media file also becomes a download link, and sent non-image attachments are downloadable too.
 
 Use a Mermaid fence for diagrams. The server embeds Mermaid 12.4.1 and loads it on demand. Invalid diagrams display their source.
 
@@ -120,10 +120,12 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 | GET | `/api/sessions` | list (newest-first summaries) |
 | POST | `/api/sessions` | `{title?}` → create a new chat |
 | GET | `/api/sessions/{id}` | full session (including `messages`) |
-| DELETE | `/api/sessions/{id}` | delete (missing → 404) |
+| DELETE | `/api/sessions/{id}` | delete transcript, `workspace/{id}/`, and `tmp/{id}/` (missing → 404, running → 409) |
 | POST | `/api/sessions/{id}/rename` | `{title}` → rename |
 | POST | `/api/sessions/{id}/chat` | JSON `{prompt}` or multipart `prompt` and repeated `files` fields → run the agent (see below; 409 if already running) |
 | POST | `/api/sessions/{id}/cancel` | cancel the running chat → `{cancelled: id}` (404 if idle) |
+| GET/HEAD | `/api/sessions/{id}/media/{path}` | serve inline browser media from `workspace/{id}/` (supports byte ranges) |
+| GET/HEAD | `/api/sessions/{id}/files/{path}` | serve any regular file from `workspace/{id}/` as a download |
 
 `{id}` allows only `[A-Za-z0-9_-]` (`..`, slashes → 400/404); it maps to a filename.
 

@@ -10,8 +10,8 @@ Ported from `qcode @ a0ec122` agent core. Rule: whole directory is portable — 
 <workdir>/          # cwd = workdir, data follows cwd not binary
   qwork.toml        # only config source (or -config)
   .qwork/sessions/  # one <id>.json per chat, auto-created
-  workspace/        # inputs, generated code, and results shared across chats
-  tmp/              # scratch files, retained until cleaned up
+  workspace/        # workspace/<session-id>/ per web chat (direct in CLI)
+  tmp/              # tmp/<session-id>/ scratch per web chat (direct in CLI)
   tools/            # reusable LLM-authored scripts + manifest, shared across chats
   bin/qwork         # built binary (qwork.exe on Windows)
   bin/python-dist/  # optional portable Python beside the launcher
@@ -69,14 +69,14 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
-- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=workspace/, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
 - `web_fetch(url)` — fetch a public HTTP(S) page, extract readable text, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
-- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from `workspace/`, `tmp/`, or `tools/` and send it to a vision-capable model
+- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
 - `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
 - `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
-Place inputs in `workspace/`. The file tools resolve `report.csv` inside that folder, `../tmp/preview.csv` inside its sibling scratch directory, and `../tools/stock_quote.py` inside its sibling reusable-tools directory. All three folders are created at startup. Built-in file access is limited to these directories. File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to `tmp/` plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
+Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
 Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` uses the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
@@ -92,10 +92,12 @@ Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 GET  /, /app.js, /style.css      embedded UI (vanilla JS, no CDN)
 GET  /api/health, /api/config    config omits api_key
 GET  POST /api/sessions           list newest-first / create
-GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]
+GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]; DELETE also removes workspace/{id}/ & tmp/{id}/
 POST /api/sessions/{id}/rename
 POST /api/sessions/{id}/chat      Accept: text/event-stream -> delta/tool_start/tool_end/done/error
                                   Accept: application/json or ?stream=0 -> full session JSON
+GET  /api/sessions/{id}/media/... serve session workspace media (supports byte ranges)
+GET  /api/sessions/{id}/files/... download any regular file from session workspace
 ```
 
 Same-session chats serialized by mutex. Session file: `{id,title,created_at,updated_at,messages}`; system message re-injected, not stored; writes via same-dir tmp+rename.

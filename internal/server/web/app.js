@@ -76,21 +76,22 @@
     renderDraft();
   }
 
-  function showSentFiles(el, paths) {
+  function showSentFiles(el, paths, sessionId = currentId) {
     if (!paths?.length) return;
+    const base = sessionId ? "/api/sessions/" + encodeURIComponent(sessionId) : "";
     const list = document.createElement("div");
     list.className = "sent-files";
     for (const path of paths) {
-      const url = /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path) && path.startsWith("uploads/") ?
-        "/api/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
+      const url = base && /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path) && path.startsWith("uploads/") ?
+        base + "/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
       list.append(chip(path.split("/").pop(), url, null, path));
     }
     // Non-image attachments get the same download link as generated files.
     const labelEls = list.querySelectorAll(".file-chip span");
     paths.forEach((path, i) => {
-      if (labelEls[i] && !list.children[i].querySelector("img")) {
+      if (base && path.startsWith("uploads/") && labelEls[i] && !list.children[i].querySelector("img")) {
         const a = document.createElement("a");
-        a.href = "/api/files/" + path.split("/").map(encodeURIComponent).join("/");
+        a.href = base + "/files/" + path.split("/").map(encodeURIComponent).join("/");
         a.download = "";
         a.textContent = path.split("/").pop();
         a.title = path;
@@ -323,7 +324,7 @@
     }
   }
 
-  function renderMessages(msgs = []) {
+  function renderMessages(msgs = [], sessionId = currentId) {
     msgs = msgs || [];
     // Keep existing widgets and media mounted while appending a finished turn.
     const history = activeChat?.history;
@@ -353,7 +354,7 @@
       if (m.role === "user") {
         div.className = "msg user";
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
-        showSentFiles(div, m.attachments);
+        showSentFiles(div, m.attachments, sessionId);
       } else if (m.role === "tool") {
         const isErr = typeof m.content === "string" && m.content.startsWith("error:");
         div.className = "msg tool " + (isErr ? "failed" : "done");
@@ -380,7 +381,7 @@
             `</div></details>`;
         }
         div.innerHTML = inner;
-        renderAssistant(div.querySelector(".body"), m.content);
+        renderAssistant(div.querySelector(".body"), m.content, { sessionId });
       }
       msgsEl.appendChild(div);
     }
@@ -512,7 +513,7 @@
     const user = document.createElement("div");
     user.className = "msg user";
     user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
-    showSentFiles(user, files.map(entry => entry.file.name));
+    showSentFiles(user, files.map(entry => entry.file.name), id);
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
     thinking.textContent = "Thinking…";
@@ -541,7 +542,7 @@
     }
     function paint() {
       frame = 0;
-      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true });
+      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true, sessionId: id });
       if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
     }
     function finishBubble() {
@@ -812,8 +813,13 @@
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;
-    if (!confirm("Delete this chat?")) return;
-    await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
+    if (!confirm("Delete this chat and its workspace files?")) return;
+    try {
+      await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
+    } catch (e) {
+      status.textContent = "Delete failed: " + e.message;
+      return;
+    }
     for (const entry of draft.files) {
       if (entry.url) URL.revokeObjectURL(entry.url);
     }

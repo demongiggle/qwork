@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -37,16 +38,7 @@ type savedToolManifest struct {
 }
 
 func (r *Registry) openToolsRoot() (*os.Root, error) {
-	root, err := os.OpenRoot(r.tools.path)
-	if err != nil {
-		return nil, err
-	}
-	info, err := root.Stat(".")
-	if err != nil || !os.SameFile(r.tools.info, info) {
-		root.Close()
-		return nil, fmt.Errorf("tool directory changed: %s", r.tools.path)
-	}
-	return root, nil
+	return openCheckedRoot(r.tools)
 }
 
 func validateSavedToolName(raw string) (string, error) {
@@ -243,7 +235,7 @@ func (r *Registry) saveTool(name, description, usage string, tags []string, cont
 	if existed {
 		action = "Updated"
 	}
-	return fmt.Sprintf("%s reusable tool ../tools/%s (%d bytes) and updated manifest.json.", action, file, len(content)), nil
+	return fmt.Sprintf("%s reusable tool tools/%s (%d bytes) and updated manifest.json.", action, file, len(content)), nil
 }
 
 func (r *Registry) deleteTool(name string) (string, error) {
@@ -332,7 +324,7 @@ func (r *Registry) deleteTool(name string) (string, error) {
 		}
 	}
 
-	return fmt.Sprintf("Deleted saved tool ../tools/%s.", target), nil
+	return fmt.Sprintf("Deleted saved tool tools/%s.", target), nil
 }
 
 func shouldSkipToolEntry(name string) bool {
@@ -441,35 +433,50 @@ func (r *Registry) SavedToolsSummary() string {
 		}
 	}
 	if len(list) > maxCatalogTools {
-		fmt.Fprintf(&sb, "\n- ... (+%d more tools in ../tools/; inspect with shell or read)", len(list)-maxCatalogTools)
+		fmt.Fprintf(&sb, "\n- ... (+%d more tools in QWORK_TOOLS_DIR; inspect with shell or read)", len(list)-maxCatalogTools)
 	}
 	return sb.String()
 }
 
 func defaultToolUsage(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
+	ext := strings.ToLower(filepath.Ext(name))
+	if runtime.GOOS == "windows" {
+		switch ext {
+		case ".py":
+			return `python "%QWORK_TOOLS_DIR%\` + name + `"`
+		case ".sh":
+			return `sh "$QWORK_TOOLS_DIR/` + name + `"`
+		case ".js", ".mjs":
+			return `node "%QWORK_TOOLS_DIR%\` + name + `"`
+		case ".bat", ".cmd":
+			return `"%QWORK_TOOLS_DIR%\` + name + `"`
+		default:
+			return `"%QWORK_TOOLS_DIR%\` + name + `"`
+		}
+	}
+	switch ext {
 	case ".py":
-		return "python3 ../tools/" + name
+		return `python3 "$QWORK_TOOLS_DIR/` + name + `"`
 	case ".sh":
-		return "sh ../tools/" + name
+		return `sh "$QWORK_TOOLS_DIR/` + name + `"`
 	case ".js", ".mjs":
-		return "node ../tools/" + name
+		return `node "$QWORK_TOOLS_DIR/` + name + `"`
 	case ".bat", ".cmd":
-		return `..\tools\` + name
+		return `"%QWORK_TOOLS_DIR%\` + name + `"`
 	default:
-		return "../tools/" + name
+		return `"$QWORK_TOOLS_DIR/` + name + `"`
 	}
 }
 
 func extractLeadingSummary(root *os.Root, name string) string {
 	f, err := root.Open(name)
 	if err != nil {
-		return "Reusable script in ../tools/"
+		return "Reusable script in tools/"
 	}
 	defer f.Close()
 	buf, err := io.ReadAll(io.LimitReader(f, 4096))
 	if err != nil || len(buf) == 0 {
-		return "Reusable script in ../tools/"
+		return "Reusable script in tools/"
 	}
 	lines := strings.Split(string(buf), "\n")
 	if len(lines) > 20 {
@@ -523,5 +530,5 @@ func extractLeadingSummary(root *os.Root, name string) string {
 			break
 		}
 	}
-	return "Reusable script in ../tools/"
+	return "Reusable script in tools/"
 }

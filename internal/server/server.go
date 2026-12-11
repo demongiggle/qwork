@@ -17,10 +17,12 @@
 //	GET  /api/sessions                list summaries (newest first)
 //	POST /api/sessions                create {title?}
 //	GET  /api/sessions/{id}            full session with messages
-//	DELETE /api/sessions/{id}          delete (idempotent-ish; 404 if missing)
+//	DELETE /api/sessions/{id}          delete session + workspace/{id}/ + tmp/{id}/ (404 missing, 409 running)
 //	POST /api/sessions/{id}/rename     {title} -> renamed session
 //	POST /api/sessions/{id}/chat       {prompt} -> SSE stream or JSON
 //	POST /api/sessions/{id}/cancel     cancel the running chat (404 if idle)
+//	GET  /api/sessions/{id}/media/...  serve browser media from workspace/{id}/
+//	GET  /api/sessions/{id}/files/...  download regular files from workspace/{id}/
 //
 // Chat streaming: when the client sends Accept: text/event-stream,
 // the server replies with SSE events:
@@ -313,8 +315,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
-	s.mux.HandleFunc("/api/media/", s.handleMedia)
-	s.mux.HandleFunc("/api/files/", s.handleFile)
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
@@ -414,6 +414,12 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	if _, err := s.tools.ForSession(sess.ID); err != nil {
+		_ = s.store.Delete(sess.ID)
+		s.log.Sessionf("create workspace error id=%s err=%v", sess.ID, err)
+		writeErr(w, 500, err)
+		return
+	}
 	s.log.Sessionf("create id=%s title=%q", sess.ID, qlog.Preview(sess.Title, 80))
 	writeJSON(w, 200, sess.PublicView())
 }
@@ -421,45 +427,41 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 // handleSessionSub dispatches /api/sessions/{id}[...].
 func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
-	if rest == "" || strings.Contains(rest, "/") && !strings.HasSuffix(rest, "/chat") && !strings.HasSuffix(rest, "/rename") && !strings.HasSuffix(rest, "/cancel") {
+	id, sub, hasSub := strings.Cut(rest, "/")
+	if id == "" {
 		http.NotFound(w, r)
 		return
 	}
-	// /api/sessions/{id}/chat
-	if strings.HasSuffix(rest, "/chat") {
-		id := strings.TrimSuffix(rest, "/chat")
-		id = strings.TrimSuffix(id, "/")
-		if r.Method != http.MethodPost {
-			writeErr(w, 405, fmt.Errorf("method not allowed"))
-			return
+	if hasSub {
+		switch {
+		case sub == "chat":
+			if r.Method != http.MethodPost {
+				writeErr(w, 405, fmt.Errorf("method not allowed"))
+				return
+			}
+			s.handleChat(w, r, id)
+		case sub == "cancel":
+			if r.Method != http.MethodPost {
+				writeErr(w, 405, fmt.Errorf("method not allowed"))
+				return
+			}
+			s.handleCancel(w, r, id)
+		case sub == "rename":
+			if r.Method != http.MethodPost {
+				writeErr(w, 405, fmt.Errorf("method not allowed"))
+				return
+			}
+			s.handleRename(w, r, id)
+		case strings.HasPrefix(sub, "media/"):
+			s.handleSessionMedia(w, r, id, strings.TrimPrefix(sub, "media/"))
+		case strings.HasPrefix(sub, "files/"):
+			s.handleSessionFile(w, r, id, strings.TrimPrefix(sub, "files/"))
+		default:
+			http.NotFound(w, r)
 		}
-		s.handleChat(w, r, id)
-		return
-	}
-	// /api/sessions/{id}/cancel — only meaningful while a chat is running.
-	if strings.HasSuffix(rest, "/cancel") {
-		id := strings.TrimSuffix(rest, "/cancel")
-		id = strings.TrimSuffix(id, "/")
-		if r.Method != http.MethodPost {
-			writeErr(w, 405, fmt.Errorf("method not allowed"))
-			return
-		}
-		s.handleCancel(w, r, id)
-		return
-	}
-	// /api/sessions/{id}/rename
-	if strings.HasSuffix(rest, "/rename") {
-		id := strings.TrimSuffix(rest, "/rename")
-		id = strings.TrimSuffix(id, "/")
-		if r.Method != http.MethodPost {
-			writeErr(w, 405, fmt.Errorf("method not allowed"))
-			return
-		}
-		s.handleRename(w, r, id)
 		return
 	}
 	// /api/sessions/{id}
-	id := rest
 	switch r.Method {
 	case http.MethodGet:
 		sess, err := s.store.Get(id)
@@ -476,9 +478,21 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, err)
 			return
 		}
+		lk := s.lockFor(id)
+		if !lk.TryLock() {
+			s.log.Sessionf("delete id=%s busy", id)
+			writeErr(w, 409, fmt.Errorf("chat is running for session %q; cancel first", id))
+			return
+		}
+		defer lk.Unlock()
 		if _, err := s.store.Get(id); err != nil {
 			s.log.Sessionf("delete id=%s missing err=%v", id, err)
 			writeErr(w, 404, err)
+			return
+		}
+		if err := s.tools.RemoveSession(id); err != nil {
+			s.log.Sessionf("delete id=%s workspace error err=%v", id, err)
+			writeErr(w, 500, err)
 			return
 		}
 		if err := s.store.Delete(id); err != nil {
@@ -567,7 +581,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 
 	s.ensureSessionCacheID(sess)
 
-	message, cleanup, err := s.readChatMessage(w, r)
+	sessionTools, err := s.tools.ForSession(sess.ID)
+	if err != nil {
+		s.log.Chatf("error session=%s workspace err=%v", id, err)
+		writeErr(w, 500, err)
+		return
+	}
+
+	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
 	if err != nil {
 		status := http.StatusBadRequest
 		var limit *http.MaxBytesError
@@ -621,10 +642,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	defer s.finishRun(id)
 
 	if wantsSSE(r) {
-		s.runChatSSE(w, r, sess, chatStart, ctx)
+		s.runChatSSE(w, r, sess, sessionTools, chatStart, ctx)
 		return
 	}
-	final, runErr := s.runAgent(ctx, sess)
+	final, runErr := s.runAgent(ctx, sess, sessionTools)
 	if runErr != nil {
 		// Cancelled runs already persisted a partial transcript in runAgent;
 		// surface 409 so the UI can tell cancel apart from a backend 500.
@@ -663,7 +684,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 // sess.Messages must end with the new user prompt (already saved).
 // The agent re-appends the prompt itself, so we hand it history *before*
 // that last message to avoid duplication.
-func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, error) {
+func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, sessionTools *tools.Registry) (string, error) {
 	if len(sess.Messages) == 0 {
 		return "", fmt.Errorf("empty session")
 	}
@@ -671,7 +692,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session) (string, 
 	history = append(history, sess.Messages[:len(sess.Messages)-1]...)
 	userMessage := sess.Messages[len(sess.Messages)-1]
 	s.ensureSessionCacheID(sess)
-	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag := agent.New(s.provider, s.model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	ag.SetCacheSessionID(sess.CacheSessionID)
@@ -740,7 +761,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, chatStart time.Time, ctx context.Context) {
+func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessions.Session, sessionTools *tools.Registry, chatStart time.Time, ctx context.Context) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -812,7 +833,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, r *http.Request, sess *sessio
 	userMessage := sess.Messages[len(sess.Messages)-1]
 	s.ensureSessionCacheID(sess)
 
-	ag := agent.New(s.provider, s.model, s.tools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag := agent.New(s.provider, s.model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetLogger(s.log)
 	ag.SetHistory(history)
 	ag.SetCacheSessionID(sess.CacheSessionID)

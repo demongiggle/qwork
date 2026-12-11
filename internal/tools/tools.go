@@ -11,7 +11,8 @@
 //   - save_tool:   save/update a reusable script in tools/ with metadata
 //   - delete_tool: remove a saved script from tools/ and manifest.json
 //
-// File tools operate through directory handles scoped to workspace/, tmp/, or tools/.
+// File tools operate through directory handles scoped to the active workspace,
+// scratch (tmp), and shared reusable-tools (tools) directories.
 package tools
 
 import (
@@ -21,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -35,13 +37,36 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	sessionID string
 	workspace toolDirectory
 	tmp       toolDirectory
 	tools     toolDirectory
 	web       *webTools
 	mu        sync.RWMutex
-	savedMu   sync.Mutex
+	savedMu   *sync.Mutex
 	disabled  map[string]bool
+}
+
+var validSessionDir = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+func validateSessionDir(id string) error {
+	if id == "" || len(id) > 64 || !validSessionDir.MatchString(id) || strings.Contains(id, "..") {
+		return fmt.Errorf("invalid session directory %q", id)
+	}
+	return nil
+}
+
+func openCheckedRoot(dir toolDirectory) (*os.Root, error) {
+	root, err := os.OpenRoot(dir.path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(dir.info, info) {
+		root.Close()
+		return nil, fmt.Errorf("tool directory changed: %s", dir.path)
+	}
+	return root, nil
 }
 
 type toolDirectory struct {
@@ -89,7 +114,128 @@ func New(root string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Registry{workspace: workspace, tmp: tmp, tools: toolsDir, web: newWebTools(), disabled: map[string]bool{}}, nil
+	return &Registry{
+		workspace: workspace,
+		tmp:       tmp,
+		tools:     toolsDir,
+		web:       newWebTools(),
+		savedMu:   &sync.Mutex{},
+		disabled:  map[string]bool{},
+	}, nil
+}
+
+// ForSession returns a Registry scoped to workspace/<sessionID>/ and
+// tmp/<sessionID>/ while sharing the root tools/ directory and saved-tools lock.
+func (r *Registry) ForSession(sessionID string) (*Registry, error) {
+	if err := validateSessionDir(sessionID); err != nil {
+		return nil, err
+	}
+	wsParent, err := openCheckedRoot(r.workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer wsParent.Close()
+	ws, err := prepareDirectory(wsParent, sessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	tmpParent, err := openCheckedRoot(r.tmp)
+	if err != nil {
+		return nil, err
+	}
+	defer tmpParent.Close()
+	tmp, err := prepareDirectory(tmpParent, sessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	disabled := make(map[string]bool, len(r.disabled))
+	for k, v := range r.disabled {
+		disabled[k] = v
+	}
+	r.mu.RUnlock()
+
+	return &Registry{
+		sessionID: sessionID,
+		workspace: ws,
+		tmp:       tmp,
+		tools:     r.tools,
+		web:       r.web,
+		savedMu:   r.savedMu,
+		disabled:  disabled,
+	}, nil
+}
+
+// RemoveSession deletes workspace/<sessionID>/ and tmp/<sessionID>/.
+// Missing directories are ignored (idempotent).
+func (r *Registry) RemoveSession(sessionID string) error {
+	if err := validateSessionDir(sessionID); err != nil {
+		return err
+	}
+	wsParent, err := openCheckedRoot(r.workspace)
+	if err != nil {
+		return err
+	}
+	defer wsParent.Close()
+	if err := wsParent.RemoveAll(sessionID); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	tmpParent, err := openCheckedRoot(r.tmp)
+	if err != nil {
+		return err
+	}
+	defer tmpParent.Close()
+	if err := tmpParent.RemoveAll(sessionID); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// OpenSessionWorkspaceFile opens a regular file inside workspace/<sessionID>/
+// without creating missing session directories.
+func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, error) {
+	if err := validateSessionDir(sessionID); err != nil {
+		return nil, fs.ErrInvalid
+	}
+	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, `\:`) {
+		return nil, fs.ErrInvalid
+	}
+	name, err := filepath.Localize(path)
+	if err != nil {
+		return nil, err
+	}
+	wsParent, err := openCheckedRoot(r.workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer wsParent.Close()
+	sessInfo, err := wsParent.Lstat(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !sessInfo.IsDir() || sessInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fs.ErrInvalid
+	}
+	sessRoot, err := wsParent.OpenRoot(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer sessRoot.Close()
+	rootInfo, err := sessRoot.Stat(".")
+	if err != nil || !os.SameFile(sessInfo, rootInfo) {
+		return nil, fs.ErrInvalid
+	}
+	info, err := sessRoot.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	return sessRoot.Open(name)
 }
 
 // ToolNames lists all known tools (stable order).
@@ -126,24 +272,24 @@ func strArrayParam(desc string) map[string]any {
 
 func (r *Registry) Schemas() []llm.Tool {
 	return []llm.Tool{
-		{Name: "read", Description: "Read a file in workspace/, tmp/, or tools/.", Parameters: map[string]any{
+		{Name: "read", Description: "Read a file in the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
+				"path":   strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "write", Description: "Create or overwrite a file in workspace/, tmp/, or tools/.", Parameters: map[string]any{
+		{Name: "write", Description: "Create or overwrite a file in the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
+				"path":    strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
 		}},
-		{Name: "shell", Description: "Run a command in workspace/ with temporary files directed to ../tmp/ and QWORK_TOOLS_DIR pointing to ../tools/. Returns combined output (truncated).", Parameters: map[string]any{
+		{Name: "shell", Description: "Run a command in the active workspace with temporary files directed to TMPDIR and QWORK_TOOLS_DIR pointing to the shared reusable tools directory. Returns combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -165,25 +311,25 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"query"},
 		}},
-		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from workspace/, tmp/, or tools/ so you can inspect it.", Parameters: map[string]any{
+		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory so you can inspect it.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("Path relative to workspace/ (do not prefix with workspace/; use ../tmp/ for scratch or ../tools/ for reusable scripts), or absolute inside any of those directories."),
+				"path": strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in ../tools/ and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
+		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in the shared tools directory (QWORK_TOOLS_DIR) and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name":        strParam("Script filename inside tools/ (e.g. stock_quote.py, parse_csv.sh). Letters, digits, '.', '_', '-' only."),
 				"description": strParam("Concise summary of what the script does and when to reuse it."),
-				"usage":       strParam("Exact shell invocation from workspace/, e.g. python3 ../tools/stock_quote.py <TICKER>."),
+				"usage":       strParam("Exact shell invocation from the workspace, e.g. python3 \"$QWORK_TOOLS_DIR/stock_quote.py\" <TICKER>."),
 				"tags":        strArrayParam("Optional keywords for matching similar future requests (e.g. [\"finance\", \"stocks\"])."),
 				"content":     strParam("Complete, verified, parameterized script source code (no hardcoded query inputs or secrets)."),
 			},
 			"required": []string{"name", "description", "usage", "content"},
 		}},
-		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from ../tools/ and prune its entry from manifest.json.", Parameters: map[string]any{
+		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from the shared tools directory (QWORK_TOOLS_DIR) and prune its entry from manifest.json.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name": strParam("Filename (or unique stem) of the saved tool in tools/ to delete."),
@@ -292,18 +438,13 @@ func (r *Registry) openPath(p string) (*os.Root, string, error) {
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
-		root, err := os.OpenRoot(dir.path)
+		root, err := openCheckedRoot(dir)
 		if err != nil {
 			return nil, "", err
 		}
-		info, err := root.Stat(".")
-		if err != nil || !os.SameFile(dir.info, info) {
-			root.Close()
-			return nil, "", fmt.Errorf("tool directory changed: %s", dir.path)
-		}
 		return root, rel, nil
 	}
-	return nil, "", fmt.Errorf("path must be inside workspace/, tmp/, or tools/")
+	return nil, "", fmt.Errorf("path must be inside the active workspace, scratch (tmp), or tools directory")
 }
 
 // WorkspaceDir returns the resolved absolute path of workspace/.
@@ -368,9 +509,14 @@ func (r *Registry) OpenWorkspaceFile(path string) (*os.File, error) {
 	return root.Open(name)
 }
 
-func trimWorkspacePrefix(p string) (string, bool) {
+func (r *Registry) trimWorkspacePrefix(p string) (string, bool) {
 	s := filepath.ToSlash(p)
 	s = strings.TrimPrefix(s, "./")
+	if r.sessionID != "" {
+		if trimmed, ok := strings.CutPrefix(s, "workspace/"+r.sessionID+"/"); ok && trimmed != "" {
+			return trimmed, true
+		}
+	}
 	trimmed, ok := strings.CutPrefix(s, "workspace/")
 	if !ok || trimmed == "" {
 		return "", false
@@ -387,9 +533,9 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 	data, err := root.ReadFile(name)
 	if err != nil {
 		if os.IsNotExist(err) && !filepath.IsAbs(p) {
-			if trimmed, ok := trimWorkspacePrefix(p); ok {
+			if trimmed, ok := r.trimWorkspacePrefix(p); ok {
 				if _, exists := r.StatWorkspaceFile(trimmed); exists {
-					return "", fmt.Errorf("%w (current directory is already workspace/; use %q instead)", err, trimmed)
+					return "", fmt.Errorf("%w (current directory is already your workspace; use %q instead)", err, trimmed)
 				}
 			}
 		}

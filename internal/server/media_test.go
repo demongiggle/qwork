@@ -15,7 +15,28 @@ func TestWorkspaceMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workspace/movie clip.mp4", "workspace/private.html", "tmp/scratch.png", "tools/tool.png", "config.png"} {
+	sess1, err := s.store.Create("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tools.ForSession(sess1.ID); err != nil {
+		t.Fatal(err)
+	}
+	sess2, err := s.store.Create("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tools.ForSession(sess2.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		filepath.Join("workspace", sess1.ID, "movie clip.mp4"),
+		filepath.Join("workspace", sess1.ID, "private.html"),
+		filepath.Join("workspace", sess2.ID, "other.png"),
+		filepath.Join("tmp", sess1.ID, "scratch.png"),
+		filepath.Join("tools", "tool.png"),
+		"config.png",
+	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("0123456789"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -27,20 +48,34 @@ func TestWorkspaceMedia(t *testing.T) {
 		s.Handler().ServeHTTP(w, r)
 		return w
 	}
-	w := get("/api/media/movie%20clip.mp4")
+	base := "/api/sessions/" + sess1.ID + "/media/"
+	w := get(base + "movie%20clip.mp4")
 	if w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Content-Type") != "video/mp4" {
 		t.Fatalf("range response %d %v %q", w.Code, w.Header(), w.Body.String())
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
 		t.Fatal("missing media document sandbox")
 	}
-	for _, url := range []string{"/api/media/private.html", "/api/media/..%2ftmp%2fscratch.png", "/api/media/..%2ftools%2ftool.png", "/api/media/%2e%2e%2fconfig.png", "/api/media/missing.svg"} {
+	for _, url := range []string{
+		base + "private.html",
+		base + "other.png",
+		base + "..%2f" + sess2.ID + "%2fother.png",
+		base + "..%2f..%2ftmp%2f" + sess1.ID + "%2fscratch.png",
+		base + "..%2f..%2ftools%2ftool.png",
+		base + "%2e%2e%2f%2e%2e%2fconfig.png",
+		base + "missing.svg",
+		"/api/sessions/missing-session/media/movie%20clip.mp4",
+		"/api/media/movie%20clip.mp4",
+	} {
 		if w := get(url); w.Code != 404 {
 			t.Errorf("%s: got %d, want 404", url, w.Code)
 		}
 	}
-	if err := os.Symlink(filepath.Join(dir, "config.png"), filepath.Join(dir, "workspace", "link.png")); err == nil {
-		if w := get("/api/media/link.png"); w.Code != 404 {
+	if _, err := os.Stat(filepath.Join(dir, "workspace", "missing-session")); !os.IsNotExist(err) {
+		t.Fatalf("media 404 created workspace dir for missing-session: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "config.png"), filepath.Join(dir, "workspace", sess1.ID, "link.png")); err == nil {
+		if w := get(base + "link.png"); w.Code != 404 {
 			t.Errorf("external symlink: got %d", w.Code)
 		}
 	}
@@ -52,7 +87,29 @@ func TestWorkspaceFileDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workspace/report.csv", "workspace/my slides.pdf", "workspace/page.html", "workspace/data.bin", "tmp/scratch.txt", "config.md"} {
+	sess1, err := s.store.Create("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tools.ForSession(sess1.ID); err != nil {
+		t.Fatal(err)
+	}
+	sess2, err := s.store.Create("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.tools.ForSession(sess2.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		filepath.Join("workspace", sess1.ID, "report.csv"),
+		filepath.Join("workspace", sess1.ID, "my slides.pdf"),
+		filepath.Join("workspace", sess1.ID, "page.html"),
+		filepath.Join("workspace", sess1.ID, "data.bin"),
+		filepath.Join("workspace", sess2.ID, "secret.csv"),
+		filepath.Join("tmp", sess1.ID, "scratch.txt"),
+		"config.md",
+	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -66,11 +123,12 @@ func TestWorkspaceFileDownload(t *testing.T) {
 		s.Handler().ServeHTTP(w, r)
 		return w
 	}
+	base := "/api/sessions/" + sess1.ID + "/files/"
 	for _, tc := range []struct{ url, disposition string }{
-		{"/api/files/report.csv", "attachment; filename=report.csv"},
-		{"/api/files/my%20slides.pdf", "attachment"},
-		{"/api/files/page.html", "attachment; filename=page.html"},
-		{"/api/files/data.bin", "attachment; filename=data.bin"},
+		{base + "report.csv", "attachment; filename=report.csv"},
+		{base + "my%20slides.pdf", "attachment"},
+		{base + "page.html", "attachment; filename=page.html"},
+		{base + "data.bin", "attachment; filename=data.bin"},
 	} {
 		w := get(tc.url, http.MethodGet)
 		if w.Code != 200 || w.Body.String() != "0123456789" {
@@ -87,32 +145,41 @@ func TestWorkspaceFileDownload(t *testing.T) {
 		}
 	}
 	// HEAD works (range-less metadata fetch) and POST is rejected.
-	if w := get("/api/files/report.csv", http.MethodHead); w.Code != 200 || w.Body.Len() != 0 {
+	if w := get(base+"report.csv", http.MethodHead); w.Code != 200 || w.Body.Len() != 0 {
 		t.Errorf("HEAD: got %d body %q", w.Code, w.Body.String())
 	}
-	if w := get("/api/files/report.csv", http.MethodPost); w.Code != http.StatusMethodNotAllowed {
+	if w := get(base+"report.csv", http.MethodPost); w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: got %d, want 405", w.Code)
 	}
-	// Workspace confines downloads: outside workspace/, traversal, missing.
-	for _, url := range []string{"/api/files/..%2ftmp%2fscratch.txt", "/api/files/%2e%2e%2fconfig.md", "/api/files/missing.csv", "/api/files/"} {
+	// Session workspace confines downloads: cross-session, outside workspace/, traversal, missing, legacy global route.
+	for _, url := range []string{
+		base + "secret.csv",
+		base + "..%2f" + sess2.ID + "%2fsecret.csv",
+		base + "..%2f..%2ftmp%2f" + sess1.ID + "%2fscratch.txt",
+		base + "%2e%2e%2f%2e%2e%2fconfig.md",
+		base + "missing.csv",
+		base,
+		"/api/sessions/missing-session/files/report.csv",
+		"/api/files/report.csv",
+	} {
 		if w := get(url, http.MethodGet); w.Code != 404 {
 			t.Errorf("%s: got %d, want 404", url, w.Code)
 		}
 	}
-	if err := os.Symlink(filepath.Join(dir, "config.md"), filepath.Join(dir, "workspace", "link.csv")); err == nil {
-		if w := get("/api/files/link.csv", http.MethodGet); w.Code != 404 {
+	if err := os.Symlink(filepath.Join(dir, "config.md"), filepath.Join(dir, "workspace", sess1.ID, "link.csv")); err == nil {
+		if w := get(base+"link.csv", http.MethodGet); w.Code != 404 {
 			t.Errorf("external symlink: got %d, want 404", w.Code)
 		}
 	}
-	// The page assets ship the download-link rendering and the web prompt
+	// The page assets ship session-scoped download-link rendering and the web prompt
 	// tells the model to link generated files.
 	rich := get("/rich.js", http.MethodGet)
-	if rich.Code != 200 || !strings.Contains(rich.Body.String(), "/api/files/") || !strings.Contains(rich.Body.String(), "workspacePath") {
-		t.Fatalf("/rich.js: got %d, missing file-download rendering", rich.Code)
+	if rich.Code != 200 || !strings.Contains(rich.Body.String(), "/api/sessions/") || !strings.Contains(rich.Body.String(), `"/files/"`) || !strings.Contains(rich.Body.String(), "workspacePath") {
+		t.Fatalf("/rich.js: got %d, missing session-scoped file-download rendering", rich.Code)
 	}
 	app := get("/app.js", http.MethodGet)
-	if app.Code != 200 || !strings.Contains(app.Body.String(), "/api/files/") {
-		t.Fatalf("/app.js: got %d, missing attachment download rendering", app.Code)
+	if app.Code != 200 || !strings.Contains(app.Body.String(), `"/files/"`) || !strings.Contains(app.Body.String(), `"/media/"`) {
+		t.Fatalf("/app.js: got %d, missing session-scoped attachment rendering", app.Code)
 	}
 	if !strings.Contains(webSystem, "[report.csv](report.csv)") || !strings.Contains(webSystem, "do not prefix it with workspace/") {
 		t.Fatalf("webSystem missing download-link guidance:\n%s", webSystem)

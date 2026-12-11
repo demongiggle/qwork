@@ -17,11 +17,11 @@
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
-- Built-in file tools can read and write inside `workspace/`, `tmp/`, and `tools/` under that root. Relative file paths start in `workspace/`.
-- Shell commands start in `workspace/` with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the root’s `tmp/` folder, and `QWORK_TOOLS_DIR` at the root’s `tools/` folder.
+- Built-in file tools can read and write inside the active workspace, scratch, and reusable-tools directories under that root (`workspace/` and `tmp/` in CLI one-shot mode; `workspace/<session-id>/` and `tmp/<session-id>/` per web chat session; `tools/` shared across all chats). Relative file paths start in the active workspace.
+- Shell commands start in the active workspace with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the active scratch folder, and `QWORK_TOOLS_DIR` at the root’s shared `tools/` folder.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
-The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display workspace media, Mermaid diagrams, and self-contained interactive widgets, and link workspace files for download. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths.
+The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display session workspace media, Mermaid diagrams, and self-contained interactive widgets, and link session workspace files for download. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/<session-id>/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths. Deleting a session removes its transcript along with its `workspace/<session-id>/` and `tmp/<session-id>/` directories.
 
 ## Article 3: Config and output may only live inside the working directory
 
@@ -31,15 +31,15 @@ When launched from the portable package directory, qwork uses this layout.
 <workdir>/
   qwork.toml          config file (the only source of config)
   bin/                qwork executable and portable tools, located beside the launcher
-  workspace/          shared inputs, generated code, and results
-  tmp/                shared scratch files for LLM work
+  workspace/          inputs, generated code, and results (workspace/<session-id>/ per web chat; direct in CLI)
+  tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
     sessions/         chat history (multiple conversations)
     logs/             reserved for log files (current logs go to stderr)
 ```
 
-CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
+CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate artifacts inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
 
 Writing qwork-managed state to any of the following is forbidden (unless Article 5 grants an exception):
 

@@ -88,7 +88,7 @@ func (a *Agent) SetHistory(msgs []llm.Message) {
 	a.messages = cp
 }
 
-const DefaultSystem = "You are a helpful coding assistant. Your current directory is workspace/. Keep inputs, generated code, and results there. Use ../tmp/ for temporary files and intermediate work. Use ../tools/ for reusable scripts shared across chats. Before solving a task from scratch, check the saved reusable tools list in your runtime context; if one fits or closely matches the request, reuse it via shell (read it first if you need to check its options), and if it needs a fix or new option, update it with save_tool. When you solve a repeatable or non-trivial task—especially after trial and error to find a working data source, API, or parsing method—generalize and parameterize the working script (accept CLI arguments, no hardcoded query values or secrets), verify it runs cleanly, and save it with save_tool so future similar requests can reuse it. Do not save one-off or untested scripts. When a user message lists uploaded files, they are already saved in your current directory (workspace/) at the exact paths given; open or reference them directly with read or shell without searching for them and without prepending workspace/."
+const DefaultSystem = "You are a helpful coding assistant. Your current working directory is your workspace. Keep inputs, generated code, and results there using relative paths (do not prefix with workspace/). Use the scratch directory (TMPDIR) for temporary files and intermediate work. Use the shared reusable tools directory (QWORK_TOOLS_DIR) for reusable scripts shared across chats. Before solving a task from scratch, check the saved reusable tools list in your runtime context; if one fits or closely matches the request, reuse it via shell (read it first if you need to check its options), and if it needs a fix or new option, update it with save_tool. When you solve a repeatable or non-trivial task—especially after trial and error to find a working data source, API, or parsing method—generalize and parameterize the working script (accept CLI arguments, no hardcoded query values or secrets), verify it runs cleanly, and save it with save_tool so future similar requests can reuse it. Do not save one-off or untested scripts. When a user message lists uploaded files, they are already saved in your current working directory at the exact paths given; open or reference them directly with read or shell without searching for them and without prepending workspace/."
 
 // New builds an agent with an explicit system prompt.
 func New(provider llm.Provider, model string, tools Toolset, out io.Writer, maxSteps int, system string) *Agent {
@@ -306,15 +306,15 @@ func (a *Agent) buildRequest() llm.Request {
 				sb.WriteString(wsDir)
 			}
 			if tmpDir != "" {
-				sb.WriteString("\n- Scratch (../tmp/): ")
+				sb.WriteString("\n- Scratch (TMPDIR): ")
 				sb.WriteString(tmpDir)
 			}
 			if toolsDir != "" {
-				sb.WriteString("\n- Reusable tools (../tools/): ")
+				sb.WriteString("\n- Reusable tools (QWORK_TOOLS_DIR): ")
 				sb.WriteString(toolsDir)
 			}
 			if hasSavedTools {
-				sb.WriteString("\n\nSaved reusable tools in ../tools/:")
+				sb.WriteString("\n\nSaved reusable tools (in QWORK_TOOLS_DIR):")
 				if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
 					sb.WriteByte('\n')
 					sb.WriteString(summary)
@@ -325,7 +325,7 @@ func (a *Agent) buildRequest() llm.Request {
 			msgs[0].Content = sb.String()
 		} else if hasSavedTools {
 			if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
-				msgs[0].Content += "\n\nSaved reusable tools in ../tools/:\n" + summary
+				msgs[0].Content += "\n\nSaved reusable tools (in QWORK_TOOLS_DIR):\n" + summary
 			}
 		}
 	}
@@ -350,7 +350,7 @@ func (a *Agent) buildRequest() llm.Request {
 
 func formatAttachments(attachments []string, ws WorkspaceInfo, hasWS bool) string {
 	var sb strings.Builder
-	sb.WriteString("[Uploaded files — already saved in your current working directory (workspace/). Use these exact paths directly with read or shell without searching or prepending \"workspace/\":]")
+	sb.WriteString("[Uploaded files — already saved in your current working directory. Use these exact paths directly with read or shell without searching or prepending \"workspace/\":]")
 	wsDir := ""
 	if hasWS {
 		wsDir = ws.WorkspaceDir()

@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
 const (
@@ -22,8 +23,8 @@ const (
 )
 
 // cleanup releases the workspace handle and removes the new batch unless its
-// session message was saved. File bodies stream directly into the workspace.
-func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request) (llm.Message, func(bool), error) {
+// session message was saved. File bodies stream directly into the session workspace.
+func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, sessionTools *tools.Registry) (llm.Message, func(bool), error) {
 	msg := llm.Message{Role: "user"}
 	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
 		var body chatRequest
@@ -46,7 +47,7 @@ func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request) (llm.Me
 	if err != nil {
 		return msg, nil, err
 	}
-	root, err := s.tools.OpenWorkspace()
+	root, err := sessionTools.OpenWorkspace()
 	if err != nil {
 		return msg, nil, err
 	}

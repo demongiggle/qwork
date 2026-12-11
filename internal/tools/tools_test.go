@@ -370,7 +370,139 @@ func TestWorkspaceInfoAndPrefixHint(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("expected error result, got %+v err=%v", res, err)
 	}
-	if !strings.Contains(res.Content, "uploads/b1/1/data.csv") || !strings.Contains(res.Content, "already workspace/") {
+	if !strings.Contains(res.Content, "uploads/b1/1/data.csv") || !strings.Contains(res.Content, "already your workspace") {
 		t.Fatalf("expected workspace prefix hint, got %q", res.Content)
+	}
+}
+
+func TestForSessionIsolationAndCleanup(t *testing.T) {
+	r, root := newTestRegistry(t)
+	ctx := context.Background()
+
+	s1, err := r.ForSession("sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := r.ForSession("sess-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s1.WorkspaceDir() != filepath.Join(root, "workspace", "sess-1") {
+		t.Fatalf("s1 WorkspaceDir = %q", s1.WorkspaceDir())
+	}
+	if s1.TmpDir() != filepath.Join(root, "tmp", "sess-1") {
+		t.Fatalf("s1 TmpDir = %q", s1.TmpDir())
+	}
+	if s1.ToolsDir() != filepath.Join(root, "tools") {
+		t.Fatalf("s1 ToolsDir = %q", s1.ToolsDir())
+	}
+
+	// Each session writes to its own workspace and tmp.
+	if _, err := s1.write("note.txt", "from-s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.write(filepath.Join(s1.TmpDir(), "scratch.txt"), "tmp-s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s2.write("note.txt", "from-s2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s2.write(filepath.Join(s2.TmpDir(), "scratch.txt"), "tmp-s2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sessions cannot read or write each other's workspace or tmp.
+	for _, forbidden := range []string{
+		"../sess-2/note.txt",
+		filepath.Join(s2.WorkspaceDir(), "note.txt"),
+		"../../tmp/sess-2/scratch.txt",
+		filepath.Join(s2.TmpDir(), "scratch.txt"),
+		"../shared.txt",
+	} {
+		if _, err := s1.read(forbidden, 1, 10); err == nil {
+			t.Fatalf("s1 read allowed forbidden path %q", forbidden)
+		}
+		if _, err := s1.write(forbidden, "x"); err == nil {
+			t.Fatalf("s1 write allowed forbidden path %q", forbidden)
+		}
+	}
+
+	// Prefix hint works for both workspace/<id>/ and workspace/.
+	for _, prefixed := range []string{"workspace/note.txt", "workspace/sess-1/note.txt"} {
+		res, _ := s1.ExecuteDetailed(ctx, call("read", map[string]any{"path": prefixed}))
+		if !res.IsError || !strings.Contains(res.Content, `"note.txt"`) {
+			t.Fatalf("prefix hint for %q = %+v", prefixed, res)
+		}
+	}
+
+	// Shared tools saved in s1 are visible and runnable from s2 via QWORK_TOOLS_DIR.
+	res, err := s1.ExecuteDetailed(ctx, call("save_tool", map[string]any{
+		"name":        "greet.sh",
+		"description": "Print greeting",
+		"usage":       `sh "$QWORK_TOOLS_DIR/greet.sh"`,
+		"content":     "#!/bin/sh\necho hello-from-shared-tool\n",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("save_tool from s1: %+v err=%v", res, err)
+	}
+	if got, err := s2.read(filepath.Join(s2.ToolsDir(), "greet.sh"), 1, 10); err != nil || !strings.Contains(got, "hello-from-shared-tool") {
+		t.Fatalf("s2 read shared tool: got=%q err=%v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		shellRes, err := s2.ExecuteDetailed(ctx, call("shell", map[string]any{
+			"command": `sh "$QWORK_TOOLS_DIR/greet.sh" && printf "%s" "$TMPDIR"`,
+		}))
+		if err != nil || shellRes.IsError || !strings.Contains(shellRes.Content, "hello-from-shared-tool") || !strings.Contains(shellRes.Content, s2.TmpDir()) {
+			t.Fatalf("s2 shell = %+v err=%v", shellRes, err)
+		}
+	}
+
+	// OpenSessionWorkspaceFile isolates sessions and does not create missing dirs.
+	f, err := r.OpenSessionWorkspaceFile("sess-1", "note.txt")
+	if err != nil {
+		t.Fatalf("OpenSessionWorkspaceFile(sess-1): %v", err)
+	}
+	f.Close()
+	if _, err := r.OpenSessionWorkspaceFile("sess-1", "../sess-2/note.txt"); err == nil {
+		t.Fatal("OpenSessionWorkspaceFile allowed cross-session traversal")
+	}
+	if _, err := r.OpenSessionWorkspaceFile("nonexistent", "note.txt"); err == nil {
+		t.Fatal("OpenSessionWorkspaceFile succeeded for nonexistent session")
+	}
+	if _, err := os.Stat(filepath.Join(root, "workspace", "nonexistent")); !os.IsNotExist(err) {
+		t.Fatalf("OpenSessionWorkspaceFile created missing session dir: %v", err)
+	}
+
+	// RemoveSession removes s1 workspace & tmp, keeps s2 and shared tools intact.
+	if err := r.RemoveSession("sess-1"); err != nil {
+		t.Fatalf("RemoveSession(sess-1): %v", err)
+	}
+	if err := r.RemoveSession("sess-1"); err != nil {
+		t.Fatalf("idempotent RemoveSession(sess-1): %v", err)
+	}
+	for _, gone := range []string{s1.WorkspaceDir(), s1.TmpDir()} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists after RemoveSession: %v", gone, err)
+		}
+	}
+	for _, kept := range []string{
+		filepath.Join(s2.WorkspaceDir(), "note.txt"),
+		filepath.Join(s2.TmpDir(), "scratch.txt"),
+		filepath.Join(root, "tools", "greet.sh"),
+	} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("expected %s to remain: %v", kept, err)
+		}
+	}
+
+	// Invalid session IDs are rejected.
+	for _, bad := range []string{"", "..", "../x", "a/b", ".hidden"} {
+		if _, err := r.ForSession(bad); err == nil {
+			t.Fatalf("ForSession(%q) should fail", bad)
+		}
+		if err := r.RemoveSession(bad); err == nil {
+			t.Fatalf("RemoveSession(%q) should fail", bad)
+		}
 	}
 }

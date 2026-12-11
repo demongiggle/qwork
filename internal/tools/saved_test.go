@@ -24,7 +24,7 @@ func TestSaveUpdateAndReloadTool(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("save_tool: %+v err=%v", res, err)
 	}
-	if !strings.Contains(res.Content, "Saved reusable tool ../tools/stock_quote.py") {
+	if !strings.Contains(res.Content, "Saved reusable tool tools/stock_quote.py") {
 		t.Fatalf("unexpected save output: %q", res.Content)
 	}
 
@@ -216,10 +216,14 @@ func TestSavedToolsReconciliationAndSymlinks(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("reconciled tools = %+v, want 2", list)
 	}
-	if list[0].File != "manual_doc.py" || list[0].Description != "Convert CSV to JSON cleanly." || list[0].Usage != "python3 ../tools/manual_doc.py" {
+	wantPyUsage := `python3 "$QWORK_TOOLS_DIR/manual_doc.py"`
+	if runtime.GOOS == "windows" {
+		wantPyUsage = `python "%QWORK_TOOLS_DIR%\manual_doc.py"`
+	}
+	if list[0].File != "manual_doc.py" || list[0].Description != "Convert CSV to JSON cleanly." || list[0].Usage != wantPyUsage {
 		t.Fatalf("manual_doc.py = %+v", list[0])
 	}
-	if list[1].File != "manual_sh.sh" || list[1].Description != "Summarize disk usage in workspace" || list[1].Usage != "sh ../tools/manual_sh.sh" {
+	if list[1].File != "manual_sh.sh" || list[1].Description != "Summarize disk usage in workspace" || list[1].Usage != `sh "$QWORK_TOOLS_DIR/manual_sh.sh"` {
 		t.Fatalf("manual_sh.sh = %+v", list[1])
 	}
 
@@ -261,7 +265,7 @@ func TestSavedToolsSummaryCap(t *testing.T) {
 		}
 	}
 	summary := r.SavedToolsSummary()
-	if !strings.Contains(summary, "(+3 more tools in ../tools/") {
+	if !strings.Contains(summary, "(+3 more tools in QWORK_TOOLS_DIR") {
 		t.Fatalf("expected truncation note, got:\n%s", summary)
 	}
 	lines := strings.Split(summary, "\n")

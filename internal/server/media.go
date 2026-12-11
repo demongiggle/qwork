@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/DemonGiggle/qwork/internal/sessions"
 )
 
-// Only browser media types are served from workspace/. ServeContent also
-// handles byte ranges for seeking in larger audio and video files.
+// Only browser media types are served from workspace/<session-id>/.
+// ServeContent also handles byte ranges for seeking in larger audio and video files.
 var mediaTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 	".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml",
@@ -18,19 +20,26 @@ var mediaTypes = map[string]string{
 	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac",
 }
 
-func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSessionMedia(w http.ResponseWriter, r *http.Request, id, name string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	name := strings.TrimPrefix(r.URL.Path, "/api/media/")
+	if err := sessions.ValidateID(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := s.store.Get(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	typ, ok := mediaTypes[strings.ToLower(path.Ext(name))]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := s.tools.OpenWorkspaceFile(name)
+	file, err := s.tools.OpenSessionWorkspaceFile(id, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -49,23 +58,26 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
-// handleFile serves any regular workspace file as a download. Chat links to
-// generated files (reports, archives, documents, ...) land here: unlike media,
-// every extension is allowed, but content is always forced to download as
-// application/octet-stream with nosniff + sandbox, so a generated .html/.svg
-// never executes inline in the chat origin.
-func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
+// handleSessionFile serves any regular file in workspace/<session-id>/ as a
+// download. Chat links to generated files (reports, archives, documents, ...)
+// land here: unlike media, every extension is allowed, but content is always
+// forced to download as application/octet-stream with nosniff + sandbox, so a
+// generated .html/.svg never executes inline in the chat origin.
+func (s *Server) handleSessionFile(w http.ResponseWriter, r *http.Request, id, name string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	name := strings.TrimPrefix(r.URL.Path, "/api/files/")
-	if name == "" {
+	if err := sessions.ValidateID(id); err != nil || name == "" {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := s.tools.OpenWorkspaceFile(name)
+	if _, err := s.store.Get(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.tools.OpenSessionWorkspaceFile(id, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -464,7 +464,7 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 		t.Fatalf("captured %d system prompts, want 2", len(seenSystems))
 	}
 	// Step 1: catalog empty, toolsDir advertised.
-	if !strings.Contains(seenSystems[0], toolsDir) || !strings.Contains(seenSystems[0], "Saved reusable tools in ../tools/: (none yet)") {
+	if !strings.Contains(seenSystems[0], toolsDir) || !strings.Contains(seenSystems[0], "Saved reusable tools (in QWORK_TOOLS_DIR): (none yet)") {
 		t.Fatalf("step 1 system prompt unexpected:\n%s", seenSystems[0])
 	}
 	// Step 2: mid-run saved tool is immediately visible in runtime system prompt.
