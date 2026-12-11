@@ -11,6 +11,7 @@
   const newBtn = $("btn-new");
   const searchEl = $("search");
   const renameBtn = $("btn-rename");
+  const rawBtn = $("btn-raw");
   const deleteBtn = $("btn-delete");
   const backendInfo = $("backend-info");
 
@@ -416,6 +417,7 @@
     const s = sessions.find((x) => x.id === currentId);
     titleEl.textContent = s ? s.title : "Select or start a new chat";
     renameBtn.disabled = !currentId;
+    rawBtn.disabled = !currentId;
     deleteBtn.disabled = !currentId;
   }
 
@@ -818,6 +820,26 @@
     const j = await r.json();
     titleEl.textContent = j.title;
     await loadSessions(false);
+  };
+  rawBtn.onclick = async () => {
+    if (!currentId) return;
+    try {
+      const r = await api("/api/sessions/" + encodeURIComponent(currentId) + "/raw");
+      const j = await r.json();
+      const blob = new Blob([JSON.stringify(j, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const cur = sessions.find((x) => x.id === currentId);
+      const base = (cur && cur.title ? cur.title : currentId).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || currentId;
+      a.href = url;
+      a.download = base + "-raw.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) {
+      status.textContent = "Raw export failed: " + e.message;
+    }
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;

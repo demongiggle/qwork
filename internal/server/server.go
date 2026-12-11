@@ -17,6 +17,7 @@
 //	GET  /api/sessions                list summaries (newest first)
 //	POST /api/sessions                create {title?}
 //	GET  /api/sessions/{id}            full session with messages
+//	GET  /api/sessions/{id}/raw        debug export (session + provider/model/thinking, system prompt, tool schemas)
 //	DELETE /api/sessions/{id}          delete session + workspace/{id}/ + tmp/{id}/ (404 missing, 409 running)
 //	POST /api/sessions/{id}/rename     {title} -> renamed session
 //	POST /api/sessions/{id}/chat       {prompt} -> SSE stream or JSON
@@ -447,6 +448,12 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.handleRename(w, r, id)
+		case sub == "raw":
+			if r.Method != http.MethodGet {
+				writeErr(w, 405, fmt.Errorf("method not allowed"))
+				return
+			}
+			s.handleRaw(w, r, id)
 		case strings.HasPrefix(sub, "media/"):
 			s.handleSessionMedia(w, r, id, strings.TrimPrefix(sub, "media/"))
 		case strings.HasPrefix(sub, "files/"):
@@ -521,6 +528,40 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, id string)
 	}
 	s.log.Sessionf("rename id=%s title=%q", id, qlog.Preview(sess.Title, 80))
 	writeJSON(w, 200, sess.PublicView())
+}
+
+// handleRaw serves a debug export for one session: the stored transcript
+// (user prompts, assistant replies, tool calls + results, attachments) plus
+// the context needed to reproduce/debug a run — active provider/model,
+// thinking level, max steps, system prompt, and tool schemas.
+// It never includes secrets (no api_key, no cache_session_id).
+func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, id string) {
+	if err := sessions.ValidateID(id); err != nil {
+		s.log.Sessionf("raw id=%s reject err=%v", id, err)
+		writeErr(w, 400, err)
+		return
+	}
+	sess, err := s.store.Get(id)
+	if err != nil {
+		s.log.Sessionf("raw id=%s error err=%v", id, err)
+		writeErr(w, 404, err)
+		return
+	}
+	choice := s.settings.snapshot()
+	view := sess.PublicView()
+	w.Header().Set("Content-Disposition", "attachment; filename=\"qwork-"+id+"-raw.json\"")
+	s.log.Sessionf("raw id=%s title=%q msgs=%d provider=%s model=%s thinking=%q", id, qlog.Preview(sess.Title, 80), len(view.Messages), choice.Provider, choice.Model, choice.ThinkingLevel)
+	writeJSON(w, 200, map[string]any{
+		"exported_at":    time.Now().UTC().Format(time.RFC3339),
+		"version":        s.version,
+		"provider":       choice.Provider,
+		"model":          choice.Model,
+		"thinking_level": choice.ThinkingLevel,
+		"max_steps":      s.cfg.Agent.MaxSteps,
+		"system_prompt":  webSystem,
+		"session":        view,
+		"tools":          s.tools.EnabledSchemas(),
+	})
 }
 
 // chatRequest is the POST body for /chat.

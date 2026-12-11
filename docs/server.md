@@ -130,6 +130,7 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 | GET | `/api/sessions` | list (newest-first summaries) |
 | POST | `/api/sessions` | `{title?}` → create a new chat |
 | GET | `/api/sessions/{id}` | full session (including `messages`) |
+| GET | `/api/sessions/{id}/raw` | debug export: session plus provider/model/`thinking_level`, system prompt, and tool schemas (downloads as JSON) |
 | DELETE | `/api/sessions/{id}` | delete transcript, `workspace/{id}/`, and `tmp/{id}/` (missing → 404, running → 409) |
 | POST | `/api/sessions/{id}/rename` | `{title}` → rename |
 | POST | `/api/sessions/{id}/chat` | JSON `{prompt}` or multipart `prompt` and repeated `files` fields → run the agent (see below; 409 if already running) |
