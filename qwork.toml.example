@@ -3,10 +3,10 @@
 # Only these keys are read today; unknown keys/sections are rejected.
 
 [server]
-listen = "127.0.0.1:7788"
+listen = "127.0.0.1:28763"
 
 [agent]
-max_steps = 32
+max_steps = 128
 
 [provider]
 # echo = offline stub (default when no file), openai / ollama / opencode-go = real backends.
