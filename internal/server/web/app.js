@@ -85,6 +85,18 @@
         "/api/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
       list.append(chip(path.split("/").pop(), url, null, path));
     }
+    // Non-image attachments get the same download link as generated files.
+    const labelEls = list.querySelectorAll(".file-chip span");
+    paths.forEach((path, i) => {
+      if (labelEls[i] && !list.children[i].querySelector("img")) {
+        const a = document.createElement("a");
+        a.href = "/api/files/" + path.split("/").map(encodeURIComponent).join("/");
+        a.download = "";
+        a.textContent = path.split("/").pop();
+        a.title = path;
+        labelEls[i].replaceWith(a);
+      }
+    });
     el.append(list);
   }
 

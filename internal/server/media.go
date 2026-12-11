@@ -3,6 +3,7 @@ package server
 import (
 	"compress/gzip"
 	"io"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -46,6 +47,45 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, name, info.ModTime(), file)
+}
+
+// handleFile serves any regular workspace file as a download. Chat links to
+// generated files (reports, archives, documents, ...) land here: unlike media,
+// every extension is allowed, but content is always forced to download as
+// application/octet-stream with nosniff + sandbox, so a generated .html/.svg
+// never executes inline in the chat origin.
+func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/api/files/")
+	if name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.tools.OpenWorkspaceFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	base := path.Base(name)
+	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": base}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, base, info.ModTime(), file)
 }
 
 func serveMermaid(w http.ResponseWriter, r *http.Request) {

@@ -85,6 +85,8 @@ On Send, the server saves each original file under `workspace/uploads/`. The tra
 
 Put media files in `workspace/` and reference them in assistant messages with Markdown image syntax. For example, `![Experiment](<week 1/demo.webm>)` displays a video player and `![Plot](plot.png)` displays an image. Audio files such as `.mp3` and `.wav` get playback controls too. For HTTPS media, the chat offers a load button showing the host. Local media supports seeking through `GET /api/media/<workspace-relative-path>`.
 
+Link any other generated file with a normal Markdown link, for example `[report.csv](report.csv)` or `[slides](<my slides.pdf>)`, using the workspace-relative path (without a `workspace/` prefix). The chat serves it as a download through `GET /api/files/<workspace-relative-path>`. Image syntax on a non-media file also becomes a download link, and sent non-image attachments are downloadable too.
+
 Use a Mermaid fence for diagrams. The server embeds Mermaid 12.4.1 and loads it on demand. Invalid diagrams display their source.
 
 ````markdown

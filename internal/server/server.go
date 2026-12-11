@@ -62,7 +62,7 @@ import (
 var webFS embed.FS
 
 // The CLI displays plain text. Only web chats advertise rich reply formats.
-const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed images, video, or audio with ![description](filename.ext) using a workspace-relative path or an HTTPS URL. Use angle brackets around paths with spaces. Use ordinary code fences for code examples.`
+const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed images, video, or audio with ![description](filename.ext) using a workspace-relative path or an HTTPS URL. Use angle brackets around paths with spaces. Link any other generated file for download with a normal Markdown link, e.g. [report.csv](report.csv) or [slides.pdf](<my slides.pdf>), using the workspace-relative path (do not prefix it with workspace/). Use ordinary code fences for code examples.`
 
 // Server owns the localhost HTTP front.
 type Server struct {
@@ -314,6 +314,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
 	s.mux.HandleFunc("/api/media/", s.handleMedia)
+	s.mux.HandleFunc("/api/files/", s.handleFile)
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)

@@ -1,6 +1,35 @@
 window.renderAssistant = (() => {
   const video = /\.(mp4|m4v|webm|ogv)$/i;
   const audio = /\.(mp3|m4a|wav|ogg|flac)$/i;
+  const mediaExt = /\.(png|jpe?g|gif|webp|avif|svg|mp4|m4v|webm|ogv|mp3|m4a|wav|ogg|flac)$/i;
+
+  // Resolve a chat link/image target to a validated workspace-relative path,
+  // or null when it is not a local workspace file (remote URL, anchor, ...).
+  // A leading "workspace/" segment is dropped: files live in workspace/, and
+  // models often write the folder name into the path.
+  function workspacePath(target) {
+    if (!target || target.startsWith("#") || target.startsWith("/api/")) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return null;
+    let path;
+    try { path = decodeURIComponent(target.replace(/^\.\//, "")); } catch { return null; }
+    if (path.startsWith("/workspace/")) path = path.slice("/workspace/".length);
+    else if (path.startsWith("/")) return null;
+    const parts = path.split("/");
+    if (parts[0] === "workspace" && parts.length > 1) parts.shift();
+    if (!parts.length || /[\\:\x00-\x1f]/.test(path) || parts.some(p => !p || p === "." || p === "..")) return null;
+    return parts.join("/");
+  }
+
+  function filesURL(path) {
+    return "/api/files/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function downloadLink(label, target) {
+    const path = workspacePath(target);
+    if (!path) return null;
+    const text = markdown.utils.escapeHtml(label || path.split("/").pop());
+    return `<a href="${markdown.utils.escapeHtml(filesURL(path))}" download>${text}</a>`;
+  }
 
   function media(label, target) {
     let url;
@@ -9,9 +38,8 @@ window.renderAssistant = (() => {
       try { url = new URL(target); } catch { return null; }
       if (url.username || url.password) return null;
     } else {
-      let path;
-      try { path = decodeURIComponent(target.replace(/^\.\//, "")); } catch { return null; }
-      if (/[\\:\x00-\x1f]/.test(path) || path.split("/").some(p => !p || p === "." || p === "..")) return null;
+      const path = workspacePath(target);
+      if (!path) return null;
       url = new URL("/api/media/" + path.split("/").map(encodeURIComponent).join("/"), location.origin);
     }
     const kind = video.test(url.pathname) ? "video" : audio.test(url.pathname) ? "audio" : "img";
@@ -26,6 +54,18 @@ window.renderAssistant = (() => {
       el.setAttribute("aria-label", label || kind);
     }
     el.addEventListener("error", () => {
+      const path = remote ? null : workspacePath(target);
+      if (path) {
+        // Media failed to load (missing or unsupported type): offer the file
+        // as a download instead of a dead label.
+        const link = document.createElement("a");
+        link.href = filesURL(path);
+        link.download = "";
+        link.textContent = "Download " + (label || path.split("/").pop());
+        link.className = "file-download";
+        el.replaceWith(link);
+        return;
+      }
       const failure = document.createElement("span");
       failure.textContent = "Could not load " + (label || target);
       el.replaceWith(failure);
@@ -107,7 +147,23 @@ window.renderAssistant = (() => {
     const label = renderer.renderInlineAsText(token.children, options, env);
     const target = token.attrGet("src");
     if (env.streaming) return markdown.utils.escapeHtml(label || target);
+    const path = workspacePath(target);
+    // Image syntax on a non-media file is a download link, not a broken <img>.
+    if (path && !mediaExt.test(path)) return downloadLink(label, target);
     return slot(env, () => media(label, target) || document.createTextNode(label || target));
+  };
+
+  const linkOpen = markdown.renderer.rules.link_open;
+  markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    const href = tokens[index].attrGet("href");
+    // Local workspace files download via /api/files/; media stays inline via
+    // image syntax. Remote links keep markdown-it's own safe rendering.
+    const path = href ? workspacePath(href) : null;
+    if (path) {
+      const download = mediaExt.test(path) ? `/api/media/${path.split("/").map(encodeURIComponent).join("/")}` : filesURL(path);
+      return `<a href="${markdown.utils.escapeHtml(download)}"${mediaExt.test(path) ? "" : " download"}>`;
+    }
+    return linkOpen(tokens, index, options, env, self);
   };
 
   markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {

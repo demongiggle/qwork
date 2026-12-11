@@ -347,7 +347,9 @@ body {
   object-fit: cover;
   border: 1px solid var(--border);
 }
-.file-chip span { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip span, .file-chip a { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip a { color: var(--text); text-decoration: none; }
+.file-chip a:hover { text-decoration: underline; }
 .file-chip button {
   border: none;
   border-radius: 50%;
@@ -416,3 +418,4 @@ body {
 .markdown-body blockquote { margin-inline: 0; border-left: 3px solid var(--border); padding-left: 1em; }
 .markdown-body table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown-body :is(th, td) { border: 1px solid var(--border); padding: .3em .6em; }
+.markdown-body a.file-download { font-weight: 600; }

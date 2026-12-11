@@ -84,7 +84,7 @@ Web tools only reach public HTTP(S) destinations: loopback, private, link-local,
 
 ## Server
 
-Web replies support `mermaid` diagrams, interactive HTML in `widget` fences, and images, video, and audio via `![description](workspace-relative-file)`. See [rich replies](docs/server.md#rich-replies) for examples.
+Web replies support `mermaid` diagrams, interactive HTML in `widget` fences, images, video, and audio via `![description](workspace-relative-file)`, and downloads of any other generated file via a normal `[name](workspace-relative-file)` link. See [rich replies](docs/server.md#rich-replies) for examples.
 
 Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 
