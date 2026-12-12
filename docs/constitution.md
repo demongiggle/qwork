@@ -77,8 +77,8 @@ Keys currently allowed (per `qwork.toml.example`):
 ```text
 [server] listen
 [agent]  max_steps
-[provider] name / model / api_key / base_url / thinking_level
-[providers.<name>] model / api_key / base_url / thinking_level
+[provider] name / model / api_key / api_key_path / base_url / thinking_level
+[providers.<name>] model / api_key / api_key_path / base_url / thinking_level
 ```
 
 The web composer discovers the configured provider’s models on first use and caches the list in memory until qwork exits. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
@@ -90,6 +90,12 @@ Only two kinds of exceptions may step outside the working directory:
 1. The user explicitly opts in via flag / environment variable, e.g.:
    `-root /tmp/ws`, `-config /somewhere/qwork.toml`,
    `OPENAI_API_KEY`, `OLLAMA_HOST` and similar provider-native variables.
+   An explicit `api_key_path` in `qwork.toml` is the same kind of exception:
+   the named one-line key file may live outside the working directory
+   (absolute path, `~`, `$VAR`/`${VAR}` and `%VAR%` are expanded; a relative path
+   resolves against the `qwork.toml` directory). It is never a default
+   search path, and `qwork` still writes no state there — it only reads
+   the key once at startup.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
    discardable after the process exits.
 
@@ -98,8 +104,14 @@ An exception must never become a default search path. When writing code, excepti
 ## Article 6: Secrets travel with the directory, at your own risk
 
 - The `api_key` in `qwork.toml` travels with the directory.
+- With `api_key_path`, the key itself lives in the referenced file instead:
+  `qwork.toml` then holds no secret, and the key travels only if that file
+  is copied along (an in-directory key file travels like `api_key` did).
+  An in-directory key file is not gitignored by default — only
+  `./qwork.toml` is — so add the key file to `.gitignore` yourself.
+  Setting both `api_key` and `api_key_path` for one provider is an error.
 - So `qwork.toml` is excluded from git by default (blocked by `.gitignore`); only the example file is committed.
-- Before sharing the directory with someone else, scrub the key yourself or switch to env vars.
+- Before sharing the directory with someone else, scrub the key yourself or switch to env vars / `api_key_path`.
 
 ## Future work zone
 

@@ -56,8 +56,8 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 | :-- | :-- | :-- |
 | `echo` | Offline smoke test | None |
 | `ollama` | Native Ollama API | None for the default local server |
-| `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` |
-| `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` or `QWORK_API_KEY` |
+| `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` or an `api_key_path` key file |
+| `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 

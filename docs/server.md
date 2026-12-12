@@ -192,7 +192,8 @@ JSON (`Accept: application/json`) cancelled runs return `409` with the partial s
 - Config is read from `./qwork.toml` only (or an explicit `-config`); sessions are written to `./.qwork/` only.
 - Never reads/writes the home directory, `XDG_*`, or `%APPDATA%`. Any `UserHomeDir` state access is a bug.
 - `api_key` travels with the directory (constitution Article 6): `qwork.toml` is not committed to git, scrub keys before sharing.
-  `/api/config` never returns the key.
+  With `api_key_path` the one-line key file is read once at startup and `qwork.toml` holds no secret (the key file itself still needs protection wherever it lives — only `qwork.toml` is gitignored by default, so ignore the key file yourself).
+  `/api/config` never returns the key or its path.
 - Listens on `127.0.0.1` by default. Exposing it is your explicit exception (change `listen`), at your own risk.
 - Same-origin, no auth: localhost is trusted by default; adding a token later requires amending the constitution.
 

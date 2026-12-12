@@ -1,18 +1,24 @@
 // Package config — minimal qwork.toml loader.
 //
 // Portable per docs/constitution.md: default reads ./qwork.toml only.
-// No home-dir, no system-global, no layering.
+// No home-dir or system-global config/state and no layering; the one
+// explicit exception is a user-named api_key_path (Article 5).
 //
 // The default provider and optional [providers.<name>] entries form the web
 // catalog. Providers supply their own model lists at runtime.
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Server holds the localhost HTTP bind (used by the future web server;
@@ -30,6 +36,11 @@ type Agent struct {
 // Name: "echo" (no network, default), "openai", "ollama", "opencode-go".
 // Model: e.g. "gpt-5-mini" / "llama3.1".
 // APIKey: empty = use env (OPENAI_API_KEY for openai; ollama needs none).
+// APIKeyPath: file holding a single-line API key, read once at Load into
+// APIKey. Relative paths resolve against the qwork.toml directory; ~,
+// $VAR/${VAR} and %VAR% are expanded, and absolute paths are allowed
+// (explicit user exception, constitution Article 5). Setting both APIKey
+// and APIKeyPath for one provider is a config error.
 // BaseURL: empty = provider default.
 // ThinkingLevel: "" = provider default, or off/minimal/low/medium/high/xhigh
 // (none = off). Echo ignores it; openai/opencode-go send reasoning_effort,
@@ -38,6 +49,7 @@ type Provider struct {
 	Name          string
 	Model         string
 	APIKey        string
+	APIKeyPath    string
 	BaseURL       string
 	ThinkingLevel string
 }
@@ -89,7 +101,9 @@ func Load(path string) (Config, string, error) {
 		if err := parseInto(&cfg, string(data)); err != nil {
 			return Config{}, "", fmt.Errorf("parse config %s: %w", path, err)
 		}
-		applyEnvFallback(&cfg)
+		if err := applyKeySources(&cfg, filepath.Dir(path)); err != nil {
+			return Config{}, "", err
+		}
 		return cfg, path, nil
 	}
 	for _, p := range DefaultPaths() {
@@ -103,19 +117,245 @@ func Load(path string) (Config, string, error) {
 		if err := parseInto(&cfg, string(data)); err != nil {
 			return Config{}, "", fmt.Errorf("parse config %s: %w", p, err)
 		}
-		applyEnvFallback(&cfg)
+		if err := applyKeySources(&cfg, filepath.Dir(p)); err != nil {
+			return Config{}, "", err
+		}
 		return cfg, p, nil
 	}
-	applyEnvFallback(&cfg)
+	if err := applyKeySources(&cfg, "."); err != nil {
+		return Config{}, "", err
+	}
 	return cfg, "", nil
 }
 
-// applyEnvFallback fills APIKey from the environment when unset.
-func applyEnvFallback(cfg *Config) {
-	fillProviderKey(&cfg.Provider)
-	for i := range cfg.Providers {
-		fillProviderKey(&cfg.Providers[i])
+// applyKeySources resolves each provider's API key: api_key_path (read
+// from its file, relative to configDir) beats the environment, an inline
+// api_key is used as-is, and setting api_key together with api_key_path
+// is an error. configDir is the directory holding qwork.toml ("." for the
+// default ./qwork.toml, "." also when no config file was found).
+func applyKeySources(cfg *Config, configDir string) error {
+	if configDir == "" {
+		configDir = "."
 	}
+	if err := resolveProviderKey(&cfg.Provider, configDir); err != nil {
+		return err
+	}
+	for i := range cfg.Providers {
+		if err := resolveProviderKey(&cfg.Providers[i], configDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveProviderKey(p *Provider, configDir string) error {
+	path := strings.TrimSpace(p.APIKeyPath)
+	if path == "" {
+		fillProviderKey(p)
+		return nil
+	}
+	if strings.TrimSpace(p.APIKey) != "" {
+		return fmt.Errorf("provider %q sets both api_key and api_key_path in qwork.toml: set only one", p.Name)
+	}
+	key, err := readAPIKeyFile(p.Name, path, configDir)
+	if err != nil {
+		return err
+	}
+	p.APIKey = key
+	return nil
+}
+
+// maxAPIKeyFileBytes bounds a key-file read so a FIFO/device/oversized
+// file fails fast at startup instead of hanging or exhausting memory.
+const maxAPIKeyFileBytes = 64 << 10
+
+// readAPIKeyFile loads the single-line key from path. Errors name the
+// provider and the resolved path, never the file contents.
+func readAPIKeyFile(providerName, rawPath, configDir string) (string, error) {
+	resolved, err := expandAPIKeyPath(rawPath, configDir)
+	if err != nil {
+		return "", fmt.Errorf("provider %q: %w", providerName, err)
+	}
+	// Stat before Open: opening a FIFO would block, and a directory or
+	// device must never be read as a key.
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("provider %q: api_key_path %s is not a regular file", providerName, resolved)
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxAPIKeyFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+	}
+	if len(data) > maxAPIKeyFileBytes {
+		return "", fmt.Errorf("provider %q: api_key_path %s is larger than %d bytes", providerName, resolved, maxAPIKeyFileBytes)
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return "", fmt.Errorf("provider %q: api_key_path %s is not a plain-text UTF-8 file (UTF-16 is not supported)", providerName, resolved)
+	}
+	content := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data))
+	var lines []string
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "\uFEFF")
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return "", fmt.Errorf("provider %q: api_key_path %s is empty: want a file holding one API key line", providerName, resolved)
+	}
+	if len(lines) > 1 {
+		return "", fmt.Errorf("provider %q: api_key_path %s holds more than one line: want a file holding one API key line", providerName, resolved)
+	}
+	return lines[0], nil
+}
+
+// expandAPIKeyPath expands a leading ~, $VAR/${VAR} and %VAR% (the latter
+// two OS-independently, so %USERPROFILE% works on Windows and $HOME on
+// Linux). Unset or empty variables are a hard error naming the variable,
+// never a silent empty substitution that could retarget the path
+// ($MISSING/k.txt must not degenerate to /k.txt). A relative result is
+// joined onto configDir, never the process cwd. filepath keeps this
+// correct per-OS: backslash/drive/UNC paths on a Windows build, / paths
+// on Linux.
+func expandAPIKeyPath(rawPath, configDir string) (string, error) {
+	p := strings.TrimSpace(rawPath)
+	if strings.HasPrefix(p, "~") && p != "~" && p[1] != '/' && p[1] != '\\' {
+		return "", fmt.Errorf("expand api_key_path %q: ~user expansion is not supported", rawPath)
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand api_key_path %q: %w", rawPath, err)
+		}
+		if p == "~" {
+			p = home
+		} else {
+			p = filepath.Join(home, p[2:])
+		}
+	}
+	var err error
+	if p, err = expandDollarEnv(p); err != nil {
+		return "", fmt.Errorf("expand api_key_path %q: %w", rawPath, err)
+	}
+	if p, err = expandPercentEnv(p); err != nil {
+		return "", fmt.Errorf("expand api_key_path %q: %w", rawPath, err)
+	}
+	if p == "" {
+		return "", fmt.Errorf("expand api_key_path %q: empty after expansion", rawPath)
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	// Windows forms that filepath.IsAbs rejects but that are not plain
+	// relative paths: a drive-relative "C:keys\k.txt" would otherwise be
+	// joined under configDir as a bogus relative path, and a rooted
+	// "\keys\k.txt" (no volume) resolves against an unknown drive.
+	if vol := filepath.VolumeName(p); vol != "" {
+		return "", fmt.Errorf("expand api_key_path %q: drive-relative path %q is not supported: use an absolute path or one relative to qwork.toml", rawPath, p)
+	}
+	if runtime.GOOS == "windows" && (strings.HasPrefix(p, `\`) || strings.HasPrefix(p, "/")) {
+		return "", fmt.Errorf("expand api_key_path %q: rooted path %q has no drive: use a fully qualified path or one relative to qwork.toml", rawPath, p)
+	}
+	return filepath.Join(configDir, p), nil
+}
+
+// envValue returns the named variable or an error naming it (the expanded
+// value itself is never put in errors).
+func envValue(name string) (string, error) {
+	v, ok := os.LookupEnv(name)
+	if !ok || v == "" {
+		return "", fmt.Errorf("environment variable %s is unset or empty", name)
+	}
+	return v, nil
+}
+
+// expandDollarEnv expands $VAR and ${VAR}. A $ not followed by a variable
+// name is left literal.
+func expandDollarEnv(s string) (string, error) {
+	if !strings.ContainsRune(s, '$') {
+		return s, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '$' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		name, rest, ok := scanVarName(s[i+1:])
+		if !ok {
+			b.WriteByte('$')
+			i++
+			continue
+		}
+		v, err := envValue(name)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(v)
+		i = len(s) - len(rest)
+	}
+	return b.String(), nil
+}
+
+// scanVarName splits a ${VAR} or $VAR reference off the front of s.
+func scanVarName(s string) (name, rest string, ok bool) {
+	if strings.HasPrefix(s, "{") {
+		j := strings.IndexByte(s, '}')
+		if j < 0 || j == 1 {
+			return "", s, false
+		}
+		return s[1:j], s[j+1:], true
+	}
+	j := 0
+	for j < len(s) && (s[j] == '_' || '0' <= s[j] && s[j] <= '9' || 'a' <= s[j] && s[j] <= 'z' || 'A' <= s[j] && s[j] <= 'Z') {
+		j++
+	}
+	if j == 0 {
+		return "", s, false
+	}
+	return s[:j], s[j:], true
+}
+
+// expandPercentEnv expands %VAR% references from the environment.
+// An unmatched % is left as-is.
+func expandPercentEnv(s string) (string, error) {
+	if !strings.ContainsRune(s, '%') {
+		return s, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := strings.IndexByte(s[i+1:], '%')
+		if j < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		name := s[i+1 : i+1+j]
+		if name == "" {
+			b.WriteByte('%')
+		} else {
+			v, err := envValue(name)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(v)
+		}
+		i += j + 2
+	}
+	return b.String(), nil
 }
 
 func fillProviderKey(p *Provider) {
@@ -298,6 +538,8 @@ func applyProviderKey(p *Provider, section, key, val string, line int) error {
 		p.BaseURL = value
 	case "api_key":
 		p.APIKey = value
+	case "api_key_path":
+		p.APIKeyPath = value
 	case "thinking_level":
 		p.ThinkingLevel, err = normalizeThinkingLevel(value)
 		if err != nil {
@@ -335,11 +577,34 @@ func parseString(val string, lineno int) (string, error) {
 		if (q == '"' || q == '\'') && val[len(val)-1] == q {
 			inner := val[1 : len(val)-1]
 			if q == '"' {
-				// Minimal escapes.
-				inner = strings.ReplaceAll(inner, `\"`, `"`)
-				inner = strings.ReplaceAll(inner, `\\`, `\`)
-				inner = strings.ReplaceAll(inner, `\n`, "\n")
-				inner = strings.ReplaceAll(inner, `\t`, "\t")
+				// Minimal escapes, in a single left-to-right pass so an
+				// escaped backslash is consumed once and never reprocessed
+				// (e.g. "C:\\Users\\me\\new\\k.txt" must not turn \n into a
+				// newline). Unknown escapes are preserved verbatim.
+				var b strings.Builder
+				b.Grow(len(inner))
+				for i := 0; i < len(inner); i++ {
+					c := inner[i]
+					if c != '\\' || i+1 >= len(inner) {
+						b.WriteByte(c)
+						continue
+					}
+					i++
+					switch inner[i] {
+					case '"':
+						b.WriteByte('"')
+					case '\\':
+						b.WriteByte('\\')
+					case 'n':
+						b.WriteByte('\n')
+					case 't':
+						b.WriteByte('\t')
+					default:
+						b.WriteByte('\\')
+						b.WriteByte(inner[i])
+					}
+				}
+				inner = b.String()
 			}
 			return inner, nil
 		}

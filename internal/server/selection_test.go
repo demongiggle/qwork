@@ -25,6 +25,32 @@ func configRequest(s *Server, method, body string) *httptest.ResponseRecorder {
 	return w
 }
 
+// The public config must never expose credentials: neither an inline
+// api_key nor an api_key_path (or the key it points at).
+func TestPublicConfigExcludesKeyAndPath(t *testing.T) {
+	cfg := testConfig()
+	cfg.Provider = config.Provider{
+		Name:       "openai",
+		Model:      "one",
+		APIKey:     "test-secret-do-not-leak",
+		APIKeyPath: "/home/someone/secret-dir/openai.key",
+	}
+	s, err := NewWithLogger(cfg, t.TempDir(), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := configRequest(s, http.MethodGet, "")
+	if w.Code != 200 {
+		t.Fatalf("GET /api/config = %d: %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	for _, leaked := range []string{"test-secret-do-not-leak", "secret-dir", "openai.key", "api_key"} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("public config leaks %q: %s", leaked, body)
+		}
+	}
+}
+
 func TestWebSelectionPersistence(t *testing.T) {
 	cfg := testConfig()
 	var requests atomic.Int32

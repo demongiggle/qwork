@@ -15,6 +15,18 @@ name = "openai"
 model = "gpt-5-mini"
 # Empty api_key falls back to env (openai: OPENAI_API_KEY, opencode-go: OPENCODE_API_KEY/QWORK_API_KEY, ollama needs none).
 api_key = ""
+# Or set api_key_path to a plain-text file holding one line with the key
+# (read once at startup; do not set both api_key and api_key_path).
+# Relative paths resolve beside qwork.toml; ~, $VAR/${VAR} and %VAR% are
+# expanded, absolute paths allowed. The file wins over env vars, and a
+# missing/empty key file is a startup error. Examples:
+#   Linux:   api_key_path = "~/keys/openai.key"
+#   Windows: api_key_path = '%USERPROFILE%\.qwork\openai.key'
+# On Windows always single-quote the path (double quotes process escapes).
+# Every provider configured here must have its key file present at startup,
+# even ones not selected this run. Add the key file to .gitignore (only
+# ./qwork.toml is ignored by default) and keep it out of shared directories.
+# api_key_path = ""
 # Empty base_url uses the backend default:
 #   openai https://api.openai.com/v1
 #   ollama http://127.0.0.1:11434
@@ -31,6 +43,7 @@ thinking_level = ""
 # [providers.ollama]
 # model = "llama3.1"
 # api_key = ""
+# api_key_path = ""
 # base_url = ""
 # thinking_level = ""
 
@@ -38,5 +51,6 @@ thinking_level = ""
 # [providers.opencode-go]
 # model = "kimi-k3"
 # api_key = ""
+# api_key_path = ""
 # base_url = ""
 # thinking_level = ""
