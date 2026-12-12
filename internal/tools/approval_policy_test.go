@@ -10,7 +10,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
-func TestApprovalPolicyAllowsOnlyConfinedFileTools(t *testing.T) {
+func TestDefaultApprovalsAndConfinedFileOperations(t *testing.T) {
 	root := t.TempDir()
 	reg, err := New(root)
 	if err != nil {
@@ -24,12 +24,12 @@ func TestApprovalPolicyAllowsOnlyConfinedFileTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"read", "view_image", "write", "edit", "save_tool"} {
+	for _, name := range []string{"read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search"} {
 		if s.RequiresToolApproval(name) {
 			t.Errorf("%s should be available without approval", name)
 		}
 	}
-	for _, name := range []string{"shell", "web_fetch", "web_search", "preview_html", "delete_tool", "future_tool"} {
+	for _, name := range []string{"preview_html", "delete_tool", "future_tool"} {
 		if !s.RequiresToolApproval(name) {
 			t.Errorf("%s should require explicit approval", name)
 		}

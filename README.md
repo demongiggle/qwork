@@ -173,8 +173,9 @@ The runtime enforces approvals even if a model ignores those distinctions:
   without confirmation. They are confined to the current session's
   `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
   its own un-namespaced workspace and scratch directories as usual.
-- Shell, web requests, HTML preview, deleting saved tools and new tools
-  need approval of the exact call. Saving a script does not execute it.
+- Shell and the built-in web fetch/search tools run without asking.
+  HTML preview, deleting saved tools, and new tools still need approval
+  of the exact call. Saving a script does not execute it.
 - The local Web UI shows the tool arguments and lets you allow once or deny.
   Approval expires after 90 seconds and cannot carry over to another tool call
   or chat. Switching sessions does not move the approval to the new session.
@@ -186,6 +187,7 @@ The runtime enforces approvals even if a model ignores those distinctions:
   diagrams still render inline.
 
 This limits the effects of prompt injection, not every misleading answer.
-A model can still see the ordinary workspace data it is allowed to read, and an
-approved shell command runs with host privileges. Do not approve an action you
-did not ask for or run qwork's local Web UI as a public service.
+A model can still see the ordinary workspace data it is allowed to read, and a
+shell command runs with host privileges without asking. Treat prompts that
+read untrusted content as potentially able to cause shell or network actions.
+Do not run qwork's local Web UI as a public service.
