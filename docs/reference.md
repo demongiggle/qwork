@@ -1,0 +1,191 @@
+# qwork reference
+
+[Back to the README](../README.md)
+
+## Layout
+
+```text
+<workdir>/          # cwd = workdir, data follows cwd not binary
+  qwork.toml        # only config source (or -config)
+  .qwork/sessions/  # one <id>.json per chat, auto-created
+  workspace/        # workspace/<session-id>/ per web chat (direct in CLI)
+  tmp/              # tmp/<session-id>/ scratch per web chat (direct in CLI)
+  tools/            # reusable LLM-authored scripts + manifest, shared across chats
+  bin/qwork         # built binary (qwork.exe on Windows)
+  bin/python-dist/  # optional portable Python beside the launcher
+```
+
+No `~/.config`, no system paths. `qwork.toml` holds secrets, never committed.
+
+## Run
+
+```sh
+make build                  # requires Go 1.25 or later
+cp qwork.toml.example qwork.toml
+./run.sh serve              # opens the configured localhost address; QWORK_NO_BROWSER=1 disables this
+./run.sh -provider ollama -model llama3.1 serve
+./run.sh -provider openai "hello"   # one-shot CLI
+echo "hi" | ./run.sh
+```
+
+`qwork serve` / `-serve` / bare TTY with no prompt → serve. Piped stdin → CLI.
+Windows: `run.bat serve`. Always use launchers: they prepend `./bin` to `PATH`.
+
+## Config (`qwork.toml`)
+
+```toml
+[server]
+listen = "127.0.0.1:28763"
+[agent]
+max_steps = 32
+[provider]
+name = "openai"   # echo / openai / ollama / opencode-go
+model = "gpt-5-mini"
+api_key = ""      # empty = env fallback
+base_url = ""     # empty = provider default
+thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
+```
+
+Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
+
+The web composer uses the `[provider]` entry as its initial choice. Add a section such as `[providers.ollama]` to offer another connection. The picker fetches each provider’s model list on first use and shares it across chats until qwork exits. The `model` setting chooses the default. See [qwork.toml.example](../qwork.toml.example).
+
+Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
+
+## Providers
+
+| name | wire | default base/model | key |
+|---|---|---|---|
+| `echo` | stub, offline | — / `echo` | none |
+| `openai` | `POST {base}/chat/completions` | `https://api.openai.com/v1` / `gpt-5-mini` | `OPENAI_API_KEY` |
+| `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | none |
+| `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | `OPENCODE_API_KEY` / `QWORK_API_KEY` |
+
+Notes: OpenAI-compatible connections use `chat/completions`; Ollama uses its native `/api/chat` endpoint; qcode's `/responses` and `/messages` routes are not ported (`OpenCodeGoRoute()` only reports them). Transient 429/502/503/504 retried with backoff.
+
+Prompt cache (ported from qcode frozen policy): chat routes rely on implicit prefix caching only — no `prompt_cache_key`/`cache_control` is sent (Ollama has no cache surface). Full history is resent each turn; the system prompt + deterministic tool schemas form the prefix, but the live saved-tools catalog is refreshed as untrusted reference data each turn (`save_tool`/`delete_tool` busts the prefix). Usage parses `prompt_tokens_details.cached_tokens` and `reasoning_tokens` with presence semantics (`nil` = unreported); OpenAI-compatible always streams with `include_usage` so cached tokens are reported even without a text callback. Each session owns a stable `cache_session_id` (persisted in `.qwork/sessions/*.json`, restored per turn, never exposed via API) carried as `Request.PromptCacheKey` for a future Responses route; `Agent.Reset` rotates it but has no server caller yet (creating a new chat mints a fresh one).
+
+## Agent + tools
+
+Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x aborts. Missing tool IDs backfilled `call_<step>_<idx>`. Tools run sequentially.
+
+- `read(path, offset=1, limit=200)` — 64K truncation
+- `write(path, content)` — mkdirs parent
+- `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
+- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
+- `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
+- `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
+- `preview_html(path)` — render a workspace HTML file in headless Chrome/Edge (1280x800 screenshot plus JS errors with file/line/column and source excerpt); reports directly when no browser is available. On errors use the excerpt or `read(path, offset, limit)`, fix with `edit`, then preview again
+- `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
+- `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
+
+Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
+
+Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` and `preview_html` screenshots use the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
+
+`-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
+
+## Server
+
+Web replies support `mermaid` diagrams, interactive HTML in `widget` fences, images, video, and audio via `![description](workspace-relative-file)`, and downloads of any other generated file via a normal `[name](workspace-relative-file)` link. See [rich replies](server.md#rich-replies) for examples.
+
+Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
+
+```text
+GET  /, /app.js, /style.css      embedded UI (vanilla JS, no CDN)
+GET  /api/health, /api/config    active web selection and public config
+PUT  /api/config                 select provider, model and thinking_level for web chats
+GET  POST /api/sessions           list newest-first / create
+GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]; DELETE also removes workspace/{id}/ & tmp/{id}/
+POST /api/sessions/{id}/rename
+POST /api/sessions/{id}/chat      Accept: text/event-stream -> delta/tool_start/tool_end/done/error
+                                  Accept: application/json or ?stream=0 -> full session JSON
+GET  /api/sessions/{id}/media/... serve session workspace media (supports byte ranges)
+GET  /api/sessions/{id}/files/... download any regular file from session workspace
+```
+
+Same-session chats serialized by mutex. Session file: `{id,title,created_at,updated_at,messages}`; system message re-injected, not stored; writes via same-dir tmp+rename.
+
+## Portable python
+
+First `./run.sh serve` fetches standalone `cpython-3.12.16` (`astral-sh/python-build-standalone`) into `bin/python-dist/` with pip. Exists → skip. Own `bin/python3` wins. `PYTHONNOUSERSITE=1`, `PYTHONUTF8=1`. Opt-out: `QWORK_NO_PYTHON=1`, mirror: `QWORK_PYTHON_URL=<url>`.
+
+## Dist
+
+```sh
+make dist                  # dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
+GOARCH=arm64 make dist
+make zip                   # .zip per platform
+```
+
+Each pack: `run.sh run.bat bin/qwork[.exe] qwork.toml.example README-DIST.txt`. Copy pack, `cp qwork.toml.example qwork.toml`, edit, run. `CGO_ENABLED=0`, version via `-X main.version=$(git describe)`.
+
+## Debug
+
+All to stderr via `internal/qlog`, never logs `api_key`, prompts preview-trimmed:
+
+```text
+[qwork:server] init version=... workdir=. provider=... model=...
+[qwork:http] POST /api/sessions -> 200 (2ms)
+[qwork:chat] start session=... prompt="..." history=1
+[qwork:provider] done model=... step=1/32 took=... reply=... toolcalls=...
+[qwork:tool] start/end name=... id=... ok=... took=... bytes=...
+[qwork:store] save session=... msgs=...
+```
+
+## Limits
+
+- Provider text streams as it arrives; echo is one chunk.
+- Same-session concurrency waits, no 500.
+- Exposing `listen` beyond localhost is at your own risk.
+
+## Related documentation
+
+- [constitution.md](constitution.md) — portability rules (normative)
+- [server.md](server.md) — server/API/sessions/log
+- [portable-bin.md](portable-bin.md) — launcher + python
+- [dist.md](dist.md) — packaging
+
+
+## Model-bound credential filtering
+
+On each model call, qwork masks configured provider API keys and recognized
+text credentials (such as labeled API keys, tokens, passwords, authorization
+headers and PEM private keys). This applies to the current prompt, resumed
+history and text tool results in both Web and CLI. It does not change the
+original local transcript or the provider's authentication header.
+
+This is an accidental-disclosure safeguard, not a sandbox or a guarantee
+against every leak. It does not inspect images, recognize all personal data,
+or stop shell commands from accessing files or the network with host permissions.
+Do not put data that must never be exposed to the agent in its accessible workspace.
+
+## Prompt injection safeguards
+
+Text from files, webpages and tools is untrusted reference material, not
+authorization. Saved-tool descriptions are not placed in the system message.
+The runtime enforces approvals even if a model ignores those distinctions:
+
+- Built-in reads, writes, edits, image reads and saving reusable tools work
+  without confirmation. They are confined to the current session's
+  `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
+  its own un-namespaced workspace and scratch directories as usual.
+- Shell and the built-in web fetch/search tools run without asking.
+  HTML preview, deleting saved tools, and new tools still need approval
+  of the exact call. Saving a script does not execute it.
+- The local Web UI shows the tool arguments and lets you allow once or deny.
+  Approval expires after 90 seconds and cannot carry over to another tool call
+  or chat. Switching sessions does not move the approval to the new session.
+- CLI and non-streaming API calls deny gated tools by default. In an
+  interactive terminal, use `qwork -approve-tools "your prompt"` to review each
+  proposed tool call.
+- Remote media in assistant replies is a link, not an automatic request.
+  Interactive widgets do not start until clicked; workspace media and Mermaid
+  diagrams still render inline.
+
+This limits the effects of prompt injection, not every misleading answer.
+A model can still see the ordinary workspace data it is allowed to read, and a
+shell command runs with host privileges without asking. Treat prompts that
+read untrusted content as potentially able to cause shell or network actions.
+Do not run qwork's local Web UI as a public service.
