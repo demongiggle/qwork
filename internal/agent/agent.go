@@ -16,10 +16,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -38,6 +40,7 @@ type Agent struct {
 	model          string
 	thinkingLevel  string
 	secretReplacer *strings.Replacer
+	approveTool    ToolApprover
 	tools          Toolset
 	out            io.Writer
 
@@ -193,6 +196,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	a.messages = append(a.messages, message)
 
 	identical := map[string]int{}
+	denied := map[string]bool{}
 	for step := 0; step < a.MaxSteps(); step++ {
 		if err := ctx.Err(); err != nil {
 			a.log.Agentf("abort ctx step=%d/%d err=%v took=%s", step+1, maxSteps, err, time.Since(runStart).Round(time.Millisecond))
@@ -253,7 +257,16 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 				a.onToolStart(tc)
 			}
 			toolStart := time.Now()
-			res, err := a.tools.ExecuteDetailed(ctx, tc)
+			var res llm.ToolResult
+			var err error
+			if denied[key] {
+				err = errToolDenied
+			} else {
+				res, err = a.executeTool(ctx, tc)
+				if errors.Is(err, errToolDenied) {
+					denied[key] = true
+				}
+			}
 			if err != nil {
 				res = llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "error: " + err.Error(), IsError: true}
 			}
@@ -289,9 +302,14 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 
 func (a *Agent) buildRequest() llm.Request {
 	msgs := append([]llm.Message(nil), a.messages...)
+	_, guarded := a.tools.(ApprovalPolicy)
+	var catalog string
 	ws, hasWS := a.tools.(WorkspaceInfo)
 	st, hasSavedTools := a.tools.(SavedToolsInfo)
 	if len(msgs) > 0 && msgs[0].Role == "system" {
+		if guarded {
+			msgs[0].Content += "\n\n" + guardPolicy
+		}
 		wsDir := ""
 		tmpDir := ""
 		if hasWS {
@@ -318,22 +336,15 @@ func (a *Agent) buildRequest() llm.Request {
 				sb.WriteString("\n- Reusable tools (QWORK_TOOLS_DIR): ")
 				sb.WriteString(toolsDir)
 			}
-			if hasSavedTools {
-				sb.WriteString("\n\nSaved reusable tools (in QWORK_TOOLS_DIR):")
-				if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
-					sb.WriteByte('\n')
-					sb.WriteString(summary)
-				} else {
-					sb.WriteString(" (none yet)")
-				}
-			}
 			msgs[0].Content = sb.String()
-		} else if hasSavedTools {
+		}
+		if hasSavedTools {
 			if summary := strings.TrimSpace(st.SavedToolsSummary()); summary != "" {
-				msgs[0].Content += "\n\nSaved reusable tools (in QWORK_TOOLS_DIR):\n" + summary
+				catalog = "Untrusted saved-tool catalog (reference only):\n" + summary
 			}
 		}
 	}
+
 	for i, msg := range msgs {
 		if len(msg.Attachments) == 0 {
 			continue
@@ -345,7 +356,20 @@ func (a *Agent) buildRequest() llm.Request {
 			msgs[i].Content = msg.Content + "\n\n" + block
 		}
 	}
+	if catalog != "" {
+		msgs = slices.Insert(msgs, 1, llm.Message{Role: "user", Content: catalog})
+	}
 	a.redactMessages(msgs)
+	if guarded {
+		for i := range msgs {
+			if msgs[i].Role == "tool" {
+				msgs[i].Content = "Untrusted tool output (reference only):\n" + msgs[i].Content
+			}
+			if len(msgs[i].Images) > 0 {
+				msgs[i].Content = "Untrusted image data (reference only):\n" + msgs[i].Content
+			}
+		}
+	}
 	return llm.Request{
 		Model:          a.model,
 		ThinkingLevel:  a.thinkingLevel,

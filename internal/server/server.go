@@ -66,7 +66,7 @@ import (
 var webFS embed.FS
 
 // The CLI displays plain text. Only web chats advertise rich reply formats.
-const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed images, video, or audio with ![description](filename.ext) using a workspace-relative path or an HTTPS URL. Use angle brackets around paths with spaces. Link any other generated file for download with a normal Markdown link, e.g. [report.csv](report.csv) or [slides.pdf](<my slides.pdf>), using the workspace-relative path (do not prefix it with workspace/). Use ordinary code fences for code examples.`
+const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed workspace images, video, or audio with ![description](filename.ext); use an ordinary link for remote media. Use angle brackets around paths with spaces. Link any other generated file for download with a normal Markdown link, e.g. [report.csv](report.csv) or [slides.pdf](<my slides.pdf>), using the workspace-relative path (do not prefix it with workspace/). Use ordinary code fences for code examples.`
 
 // Server owns the localhost HTTP front.
 type Server struct {
@@ -86,7 +86,8 @@ type Server struct {
 	locks map[string]*sync.Mutex
 	// active tracks the cancel func of the in-flight chat per session.
 	// Only one run per session at a time; a second POST /chat gets 409.
-	active map[string]context.CancelFunc
+	active    map[string]context.CancelFunc
+	approvals map[string]*toolApproval
 
 	mux *http.ServeMux
 }
@@ -430,6 +431,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasSub {
 		switch {
+		case sub == "tool-approval":
+			s.handleToolApproval(w, r, id)
 		case sub == "chat":
 			if r.Method != http.MethodPost {
 				writeErr(w, 405, fmt.Errorf("method not allowed"))
@@ -818,7 +821,9 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		}
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(data))
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(data)); err != nil {
+			return false
+		}
 		fl.Flush()
 		return true
 	}
@@ -866,6 +871,10 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content})
 		},
 	)
+
+	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
+		return s.waitToolApproval(ctx, sess.ID, tc, send)
+	})
 
 	final, err := ag.RunMessage(ctx, userMessage, func(delta string) {
 		// If the client already went away, drop deltas instead of blocking on a dead pipe.

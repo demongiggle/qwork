@@ -52,6 +52,12 @@ window.renderAssistant = (() => {
     if (remote) {
       try { url = new URL(target); } catch { return null; }
       if (url.username || url.password) return null;
+      const link = document.createElement("a");
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Open external media: " + (label || url.hostname);
+      return link;
     } else {
       const path = workspacePath(target, sessionId);
       const href = path ? mediaURL(path, sessionId) : null;
@@ -70,7 +76,7 @@ window.renderAssistant = (() => {
       el.setAttribute("aria-label", label || kind);
     }
     el.addEventListener("error", () => {
-      const path = remote ? null : workspacePath(target, sessionId);
+      const path = workspacePath(target, sessionId);
       const href = path ? filesURL(path, sessionId) : null;
       if (href) {
         // Media failed to load (missing or unsupported type): offer the file
@@ -192,7 +198,16 @@ window.renderAssistant = (() => {
       // The source range includes both fence lines only when the fence is closed.
       const contentLines = token.content.split("\n").length - 1;
       if (token.map[1] - token.map[0] === contentLines + 2) {
-        return slot(env, () => richFrame(language, token.content));
+        return slot(env, () => {
+          if (language === "mermaid") return richFrame(language, token.content);
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Run interactive widget";
+          button.onclick = event => {
+            if (event.isTrusted) button.replaceWith(richFrame(language, token.content));
+          };
+          return button;
+        });
       }
     }
     return codeFence(tokens, index, options, env, renderer);
@@ -207,3 +222,4 @@ window.renderAssistant = (() => {
     }
   };
 })();
+

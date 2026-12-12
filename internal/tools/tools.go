@@ -624,3 +624,9 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	}
 	return s, nil
 }
+
+// RequiresToolApproval is an allowlist: new tools require review by default
+// even if they are added to the provider schemas before a policy is written.
+func (r *Registry) RequiresToolApproval(name string) bool {
+	return name != "read" && name != "view_image"
+}

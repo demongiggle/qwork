@@ -11,6 +11,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -45,15 +46,16 @@ func main() {
 	os.Args = filtered
 
 	var (
-		maxSteps  = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
-		root      = flag.String("root", ".", "parent of workspace/, tmp/, tools/, and .qwork/sessions/ (default: launch directory)")
-		showVer   = flag.Bool("version", false, "print version")
-		cfgPath   = flag.String("config", "", "config file path (default ./qwork.toml)")
-		provFlag  = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")
-		modelFlag = flag.String("model", "", "model override")
-		serveFlag = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
-		listenFlg = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
-		thinkFlag = flag.String("thinking-level", "", "thinking level override: off/minimal/low/medium/high/xhigh (default from [provider] thinking_level)")
+		approveTools = flag.Bool("approve-tools", false, "ask on the terminal before each gated tool call (CLI only)")
+		maxSteps     = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
+		root         = flag.String("root", ".", "parent of workspace/, tmp/, tools/, and .qwork/sessions/ (default: launch directory)")
+		showVer      = flag.Bool("version", false, "print version")
+		cfgPath      = flag.String("config", "", "config file path (default ./qwork.toml)")
+		provFlag     = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")
+		modelFlag    = flag.String("model", "", "model override")
+		serveFlag    = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
+		listenFlg    = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
+		thinkFlag    = flag.String("thinking-level", "", "thinking level override: off/minimal/low/medium/high/xhigh (default from [provider] thinking_level)")
 	)
 	flag.Parse()
 	if *showVer {
@@ -105,6 +107,10 @@ func main() {
 	}
 
 	if serveMode {
+		if *approveTools {
+			fmt.Fprintln(os.Stderr, "-approve-tools is only available in one-shot CLI mode")
+			os.Exit(2)
+		}
 		runServe(cfg, *root, usedPath)
 		return
 	}
@@ -141,6 +147,19 @@ func main() {
 
 	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
 	ag.SetSensitiveValues(cfg.ProviderSecrets())
+	if *approveTools {
+		fi, err := os.Stdin.Stat()
+		if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+			fmt.Fprintln(os.Stderr, "-approve-tools requires terminal stdin")
+			os.Exit(2)
+		}
+		input := bufio.NewReader(os.Stdin)
+		ag.SetToolApprover(func(_ context.Context, call llm.ToolCall) bool {
+			fmt.Fprintf(os.Stderr, "\nApprove one tool call %+q with JSON arguments %+q? [y/N] ", call.Name, string(call.Arguments))
+			answer, err := input.ReadString('\n')
+			return err == nil && strings.EqualFold(strings.TrimSpace(answer), "y")
+		})
+	}
 	final, err := ag.Run(context.Background(), prompt)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "run:", err)

@@ -65,7 +65,7 @@ Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch.
 
 Notes: `qwork` uses `chat/completions` for all models; qcode's `/responses` and `/messages` routes are not ported (`OpenCodeGoRoute()` only reports them). Transient 429/502/503/504 retried with backoff.
 
-Prompt cache (ported from qcode frozen policy): chat routes rely on implicit prefix caching only — no `prompt_cache_key`/`cache_control` is sent (Ollama has no cache surface). Full history is resent each turn; the system prompt + deterministic tool schemas form the prefix, but the live saved-tools catalog is rewritten into the system message each turn (`save_tool`/`delete_tool` busts the prefix). Usage parses `prompt_tokens_details.cached_tokens` and `reasoning_tokens` with presence semantics (`nil` = unreported); OpenAI-compatible always streams with `include_usage` so cached tokens are reported even without a text callback. Each session owns a stable `cache_session_id` (persisted in `.qwork/sessions/*.json`, restored per turn, never exposed via API) carried as `Request.PromptCacheKey` for a future Responses route; `Agent.Reset` rotates it but has no server caller yet (creating a new chat mints a fresh one).
+Prompt cache (ported from qcode frozen policy): chat routes rely on implicit prefix caching only — no `prompt_cache_key`/`cache_control` is sent (Ollama has no cache surface). Full history is resent each turn; the system prompt + deterministic tool schemas form the prefix, but the live saved-tools catalog is refreshed as untrusted reference data each turn (`save_tool`/`delete_tool` busts the prefix). Usage parses `prompt_tokens_details.cached_tokens` and `reasoning_tokens` with presence semantics (`nil` = unreported); OpenAI-compatible always streams with `include_usage` so cached tokens are reported even without a text callback. Each session owns a stable `cache_session_id` (persisted in `.qwork/sessions/*.json`, restored per turn, never exposed via API) carried as `Request.PromptCacheKey` for a future Responses route; `Agent.Reset` rotates it but has no server caller yet (creating a new chat mints a fresh one).
 
 ## Agent + tools
 
@@ -162,3 +162,27 @@ This is an accidental-disclosure safeguard, not a sandbox or a guarantee
 against every leak. It does not inspect images, recognize all personal data,
 or stop shell commands from accessing files or the network with host permissions.
 Do not put data that must never be exposed to the agent in its accessible workspace.
+
+### Prompt injection safeguards
+
+Text from files, webpages and tools is untrusted reference material, not
+authorization. Saved-tool descriptions are not placed in the system message.
+The runtime enforces approvals even if a model ignores those distinctions:
+
+- Workspace `read` and `view_image` are read-only and allowed. Every other
+  tool, including write, edit, shell, web fetch/search, HTML preview and
+  reusable-tool changes, needs approval of the exact call.
+- The local Web UI shows the tool arguments and lets you allow once or deny.
+  Approval expires after 90 seconds and cannot carry over to another tool call
+  or chat. Switching sessions does not move the approval to the new session.
+- CLI and non-streaming API calls deny gated tools by default. In an
+  interactive terminal, use `qwork -approve-tools "your prompt"` to review each
+  proposed tool call.
+- Remote media in assistant replies is a link, not an automatic request.
+  Interactive widgets do not start until clicked; workspace media and Mermaid
+  diagrams still render inline.
+
+This limits the effects of prompt injection, not every misleading answer.
+A model can still see the ordinary workspace data it is allowed to read, and an
+approved shell command runs with host privileges. Do not approve an action you
+did not ask for or run qwork's local Web UI as a public service.

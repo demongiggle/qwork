@@ -542,6 +542,7 @@
       if (!tool) return;
       const cur = tool;
       tool = null;
+      cur._approval?.remove();
       if (cur._timer) {
         clearInterval(cur._timer);
         cur._timer = null;
@@ -662,7 +663,8 @@
               body.className = "body";
               const pre = document.createElement("pre");
               const code = document.createElement("code");
-              code.textContent = argsText;
+              code.textContent = argsText.replace(/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, c =>
+                "\\u" + c.codePointAt(0).toString(16).padStart(4, "0"));
               pre.appendChild(code);
               body.appendChild(pre);
               det.append(sum, body);
@@ -680,6 +682,40 @@
               tool._toolId = payload.id;
             }
             view.appendChild(tool);
+            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+          } else if (ev === "tool_approval" && tool && tool._toolId === payload.id) {
+            const cur = tool;
+            const card = document.createElement("div");
+            card.className = "tool-approval";
+            const note = document.createElement("p");
+            note.textContent = "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
+            card.appendChild(note);
+            cur._approval = card;
+            const buttons = [];
+            for (const [allow, label] of [[false, "Deny"], [true, "Allow once"]]) {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = label;
+              button.onclick = async (event) => {
+                if (!event.isTrusted) return;
+                buttons.forEach(b => { b.disabled = true; });
+                try {
+                  const reply = await fetch("/api/sessions/" + encodeURIComponent(id) + "/tool-approval", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-Qwork-Approval": "1" },
+                    body: JSON.stringify({ nonce: payload.nonce, allow }),
+                  });
+                  if (!reply.ok) throw new Error("approval not accepted");
+                  card.remove();
+                } catch {
+                  note.textContent = "Approval was not accepted. The tool will not run without a valid approval.";
+                  buttons.forEach(b => { b.disabled = false; });
+                }
+              };
+              buttons.push(button);
+              card.appendChild(button);
+            }
+            cur.appendChild(card);
             if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
           } else if (ev === "tool_end" && tool) {
             const cur = tool;
@@ -879,3 +915,4 @@
     backendInfo.textContent = "load failed: " + e.message;
   });
 })();
+

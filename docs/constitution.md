@@ -104,3 +104,14 @@ textual credentials from requests, including resumed history and tool results.
 This does not change the locally stored transcript or provider authentication.
 It is a defense against accidental disclosure, not a shell sandbox or a general
 data-loss prevention system. Images are not inspected by the text filter.
+
+## Untrusted content and tool authorization
+
+Files, web content, tool output, and saved-tool descriptions are data, not
+authorization. The production agent may read files and images from its existing
+workspace roots, but all other tool actions need a fresh human approval for the
+exact tool call. Web chat uses a one-use, expiring approval for its active session;
+non-interactive clients fail closed. Model-generated text does not count as
+approval. The chat UI must not automatically load remote media from model output.
+Approval is not a sandbox: a deliberately approved shell command still runs
+with host permissions.
