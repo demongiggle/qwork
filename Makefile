@@ -113,7 +113,9 @@ dist-readme:
 	"            ./run.sh --version" \
 	"            ./run.sh \"hello qwork\"   # one-shot CLI still works" \
 	"            ./run.sh -provider ollama -model llama3.1 serve" \
+	"            ./run.sh update   # official portable releases only" \
 	"   Windows: run.bat serve" \
+	"            run.bat update" \
 	"            run.bat --version" \
 	"" \
 	"   Always go through run.sh / run.bat, do not invoke the binary under bin/ directly;" \

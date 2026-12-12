@@ -20,6 +20,7 @@
 #   ./run.sh "hello qwork"
 #   ./run.sh -provider ollama -model llama3.1 "hi"
 #   ./run.sh --version
+#   ./run.sh update           Install the latest official qwork (no Python needed).
 #   ./run.sh serve             Serve the web UI (auto-opens the browser;
 #                               QWORK_NO_BROWSER=1 disables the pop-up).
 #
@@ -45,6 +46,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN_DIR="$SCRIPT_DIR/bin"
 PYDIST="$BIN_DIR/python-dist"
 PYBIN="$PYDIST/bin/python3"
+
+# Maintenance never downloads Python or opens the workdir.
+if [ "${1:-}" = update ]; then
+  exec "$BIN_DIR/qwork" "$@"
+fi
 
 QWORK_PYTHON_VERSION="${QWORK_PYTHON_VERSION:-3.12.16}"
 QWORK_PYTHON_RELEASE="${QWORK_PYTHON_RELEASE:-20261208}"

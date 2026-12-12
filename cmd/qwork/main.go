@@ -1,8 +1,9 @@
 // Command qwork — local client-server AI workbench.
 //
-// Two modes in one binary:
+// Runtime and maintenance modes:
 //
 //	qwork "your prompt"              # CLI one-shot: prompt -> agent.Run -> print answer
+//	qwork update                      # install a newer official release
 //	qwork serve                       # server: localhost HTTP + embedded web UI + sessions API
 //	qwork                             # no prompt on a terminal: same as serve (web is the product)
 //
@@ -27,11 +28,31 @@ import (
 	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/server"
 	"github.com/DemonGiggle/qwork/internal/tools"
+	"github.com/DemonGiggle/qwork/internal/update"
 )
 
 var version = "v0.3.0-qcode-a0ec122"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: qwork update")
+			os.Exit(2)
+		}
+		if err := update.Run(context.Background(), version, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "update:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if dispatched, code, err := update.Dispatch(version, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "launch installed qwork:", err)
+		os.Exit(1)
+	} else if dispatched {
+		os.Exit(code)
+	}
+
 	// `qwork serve ...` subcommand in any position (`qwork serve`,
 	// `qwork -config x.toml serve`, ...): strip it before flag parsing.
 	// `-serve` flag works too.
