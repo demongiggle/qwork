@@ -108,9 +108,12 @@ data-loss prevention system. Images are not inspected by the text filter.
 ## Untrusted content and tool authorization
 
 Files, web content, tool output, and saved-tool descriptions are data, not
-authorization. The production agent may read files and images from its existing
-workspace roots, but all other tool actions need a fresh human approval for the
-exact tool call. Web chat uses a one-use, expiring approval for its active session;
+authorization. Built-in read, image-read, write, edit and save-tool operations
+run without prompting in the active session's workspace and scratch directories
+and the shared reusable-tools directory, subject to their existing root and
+file checks. Shell, external requests, browser preview, deletion of saved tools
+and any new tool need a fresh human approval for the exact call. Web chat uses
+a one-use, expiring approval for its active session;
 non-interactive clients fail closed. Model-generated text does not count as
 approval. The chat UI must not automatically load remote media from model output.
 Approval is not a sandbox: a deliberately approved shell command still runs

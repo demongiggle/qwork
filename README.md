@@ -169,9 +169,12 @@ Text from files, webpages and tools is untrusted reference material, not
 authorization. Saved-tool descriptions are not placed in the system message.
 The runtime enforces approvals even if a model ignores those distinctions:
 
-- Workspace `read` and `view_image` are read-only and allowed. Every other
-  tool, including write, edit, shell, web fetch/search, HTML preview and
-  reusable-tool changes, needs approval of the exact call.
+- Built-in reads, writes, edits, image reads and saving reusable tools work
+  without confirmation. They are confined to the current session's
+  `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
+  its own un-namespaced workspace and scratch directories as usual.
+- Shell, web requests, HTML preview, deleting saved tools and new tools
+  need approval of the exact call. Saving a script does not execute it.
 - The local Web UI shows the tool arguments and lets you allow once or deny.
   Approval expires after 90 seconds and cannot carry over to another tool call
   or chat. Switching sessions does not move the approval to the new session.
