@@ -59,6 +59,18 @@ func Defaults() Config {
 	}
 }
 
+// ProviderSecrets returns the known credentials for model-bound filtering.
+func (cfg Config) ProviderSecrets() []string {
+	secrets := []string{cfg.Provider.APIKey}
+	for _, p := range cfg.Providers {
+		secrets = append(secrets, p.APIKey)
+	}
+	for _, key := range []string{"OPENAI_API_KEY", "OLLAMA_API_KEY", "OPENCODE_API_KEY", "QWORK_API_KEY"} {
+		secrets = append(secrets, os.Getenv(key))
+	}
+	return secrets
+}
+
 // DefaultPaths is portable: only ./qwork.toml.
 // See docs/constitution.md — no home-dir, no global fallback.
 func DefaultPaths() []string {

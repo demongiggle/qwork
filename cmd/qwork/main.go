@@ -140,6 +140,7 @@ func main() {
 	}
 
 	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
+	ag.SetSensitiveValues(cfg.ProviderSecrets())
 	final, err := ag.Run(context.Background(), prompt)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "run:", err)

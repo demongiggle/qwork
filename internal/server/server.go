@@ -679,6 +679,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	defer s.finishRun(id)
 
 	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag.SetSensitiveValues(s.cfg.ProviderSecrets())
 	ag.SetLogger(s.log)
 	ag.SetThinkingLevel(choice.ThinkingLevel)
 	ag.SetHistory(sess.Messages[:len(sess.Messages)-1])

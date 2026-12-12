@@ -95,3 +95,12 @@ An exception must never become a default search path. When writing code, excepti
 - Once the `server` starts, `.qwork/` is auto-`mkdir -p`ed on first need; if it does not exist, no error is reported.
 - Old versions once read `~/.config/qwork/qwork.toml`; from the day this constitution took effect, that is no longer read.
   Migration: copy the old file to `./qwork.toml` and you're done; no automatic migration.
+
+
+## Model-bound credential filtering
+
+Before each model call, qwork redacts known provider API keys and recognized
+textual credentials from requests, including resumed history and tool results.
+This does not change the locally stored transcript or provider authentication.
+It is a defense against accidental disclosure, not a shell sandbox or a general
+data-loss prevention system. Images are not inspected by the text filter.

@@ -34,11 +34,12 @@ const maxIdenticalToolCalls = 3
 
 // Agent owns the conversation and the turn loop.
 type Agent struct {
-	provider      llm.Provider
-	model         string
-	thinkingLevel string
-	tools         Toolset
-	out           io.Writer
+	provider       llm.Provider
+	model          string
+	thinkingLevel  string
+	secretReplacer *strings.Replacer
+	tools          Toolset
+	out            io.Writer
 
 	system   string
 	messages []llm.Message
@@ -344,6 +345,7 @@ func (a *Agent) buildRequest() llm.Request {
 			msgs[i].Content = msg.Content + "\n\n" + block
 		}
 	}
+	a.redactMessages(msgs)
 	return llm.Request{
 		Model:          a.model,
 		ThinkingLevel:  a.thinkingLevel,
