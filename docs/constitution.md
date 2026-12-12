@@ -104,3 +104,19 @@ textual credentials from requests, including resumed history and tool results.
 This does not change the locally stored transcript or provider authentication.
 It is a defense against accidental disclosure, not a shell sandbox or a general
 data-loss prevention system. Images are not inspected by the text filter.
+
+## Untrusted content and tool authorization
+
+Files, web content, tool output, and saved-tool descriptions are data, not
+authorization. Built-in read, image-read, write, edit and save-tool operations
+run without prompting in the active session's workspace and scratch directories
+and the shared reusable-tools directory, subject to their existing root and
+file checks. Shell and the built-in web fetch/search tools do not prompt.
+Browser preview, deletion of saved tools, and new tools need fresh human
+approval for the exact call. Web chat uses
+a one-use, expiring approval for its active session;
+non-interactive clients fail closed. Model-generated text does not count as
+approval. The chat UI must not automatically load remote media from model output.
+Approval is not a sandbox: shell commands run with host permissions without
+an approval prompt. A model misled by untrusted content may still request a
+shell or web action.

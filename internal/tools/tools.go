@@ -574,11 +574,9 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 	if offset > len(lines) {
 		return "", fmt.Errorf("offset %d beyond %d lines", offset, len(lines))
 	}
-	end := offset - 1 + limit
-	if end > len(lines) {
-		end = len(lines)
-	}
-	out := strings.Join(lines[offset-1:end], "\n")
+	start := offset - 1
+	end := start + min(limit, len(lines)-start)
+	out := strings.Join(lines[start:end], "\n")
 	if len(out) > maxOutput {
 		out = out[:maxOutput] + "\n…(truncated)"
 	}
@@ -596,7 +594,18 @@ func (r *Registry) write(p, content string) (string, error) {
 	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return "", err
 	}
-	if err := root.WriteFile(name, []byte(content), 0o644); err != nil {
+	// Replace the workspace entry instead of truncating a target that might
+	// share an inode with a file outside this root.
+	perm, preserve := os.FileMode(0o644), false
+	if info, err := root.Lstat(name); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("write target must be a regular file")
+		}
+		perm, preserve = info.Mode().Perm(), true
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := writeFileAtomic(root, name, []byte(content), perm, preserve); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("wrote %d bytes to %s", len(content), filepath.Join(root.Name(), name)), nil
@@ -623,4 +632,15 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 		return s, fmt.Errorf("exit: %v\n%s", err, s)
 	}
 	return s, nil
+}
+
+// RequiresToolApproval is an allowlist: new tools require review by default
+// even if they are added to the provider schemas before a policy is written.
+func (r *Registry) RequiresToolApproval(name string) bool {
+	switch name {
+	case "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+		return false
+	default:
+		return true
+	}
 }

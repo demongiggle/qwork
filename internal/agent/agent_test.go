@@ -440,7 +440,7 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 		},
 		toolsDir: toolsDir,
 	}
-	var seenSystems []string
+	var sawEmptyCatalog bool
 	p := &scriptProvider{resps: []llm.Response{
 		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
 			{ID: "c1", Name: "save_tool", Arguments: json.RawMessage(`{"name":"stock_quote.py"}`)},
@@ -449,7 +449,7 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 	}}
 	// Simulate save_tool populating the catalog mid-run.
 	ts.exec = func(_ context.Context, tc llm.ToolCall) (llm.ToolResult, error) {
-		seenSystems = append(seenSystems, p.last.Messages[0].Content)
+		sawEmptyCatalog = len(p.last.Messages) == 2 && p.last.Messages[1].Content == "query AAPL stock"
 		ts.summary = "- stock_quote.py: Fetch latest stock quote. [finance] Usage: `python3 ../tools/stock_quote.py <TICKER>`"
 		return llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "Saved reusable tool ../tools/stock_quote.py"}, nil
 	}
@@ -458,19 +458,16 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 	if _, err := a.Run(context.Background(), "query AAPL stock"); err != nil {
 		t.Fatal(err)
 	}
-	seenSystems = append(seenSystems, p.last.Messages[0].Content)
+	if !sawEmptyCatalog {
+		t.Fatal("empty catalog should not add a message")
+	}
+	if system := p.last.Messages[0].Content; !strings.Contains(system, toolsDir) || strings.Contains(system, ts.summary) {
+		t.Fatalf("the system message should contain tool location, not catalog data: %s", system)
+	}
+	if catalog := p.last.Messages[1]; catalog.Role != "user" || !strings.Contains(catalog.Content, ts.summary) {
+		t.Fatalf("updated catalog missing from reference message: %+v", catalog)
+	}
 
-	if len(seenSystems) != 2 {
-		t.Fatalf("captured %d system prompts, want 2", len(seenSystems))
-	}
-	// Step 1: catalog empty, toolsDir advertised.
-	if !strings.Contains(seenSystems[0], toolsDir) || !strings.Contains(seenSystems[0], "Saved reusable tools (in QWORK_TOOLS_DIR): (none yet)") {
-		t.Fatalf("step 1 system prompt unexpected:\n%s", seenSystems[0])
-	}
-	// Step 2: mid-run saved tool is immediately visible in runtime system prompt.
-	if !strings.Contains(seenSystems[1], "stock_quote.py: Fetch latest stock quote.") || strings.Contains(seenSystems[1], "(none yet)") {
-		t.Fatalf("step 2 system prompt did not refresh catalog:\n%s", seenSystems[1])
-	}
 	// Stored transcript stays portable: no runtime paths or catalog snapshot leaked.
 	storedSys := a.Messages()[0].Content
 	if strings.Contains(storedSys, toolsDir) || strings.Contains(storedSys, "stock_quote.py") {
