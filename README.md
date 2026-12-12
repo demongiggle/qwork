@@ -72,6 +72,7 @@ qwork masks recognized text credentials before model calls and treats external c
 | Guide | What's inside |
 | :-- | :-- |
 | [Reference](docs/reference.md) | Configuration, providers, tools, diagnostics, and security limits |
+| [Workdir schema](docs/workdir-migrations.md) | Data versioning and forward-only migration |
 | [Web server](docs/server.md) | Sessions, HTTP API, uploads, and rich replies |
 | [Portable launchers](docs/portable-bin.md) | Bundled tools and optional Python |
 | [Packaging](docs/dist.md) | Build Linux and Windows distribution archives |

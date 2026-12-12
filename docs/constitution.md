@@ -35,12 +35,23 @@ When launched from the portable package directory, qwork uses this layout.
   tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
+    workspace.json    data schema version for this work root
+    workspace.lock    stable file for process locks; never remove while qwork runs
+    migration.json    pending migration, present only until committed
     selection.json    latest web selection and two recent models for this workspace
     sessions/         chat history (multiple conversations)
     logs/             reserved for log files (current logs go to stderr)
 ```
 
 CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate artifacts inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
+
+Before CLI or Web opens managed data, qwork checks the schema at the selected
+tool and session root (independent of the binary version and config path).
+Migrations go forward only. The first migration labels recognized existing
+workdirs without rewriting any data. A newer/invalid schema or a failed
+migration stops startup. Migration-aware processes hold a shared workdir lock
+while running; a migration needs the exclusive lock. Close any older qwork
+binaries before migrating because they do not honor the lock.
 
 Writing qwork-managed state to any of the following is forbidden (unless Article 5 grants an exception):
 
@@ -92,7 +103,7 @@ An exception must never become a default search path. When writing code, excepti
 
 ## Future work zone
 
-- Once the `server` starts, `.qwork/` is auto-`mkdir -p`ed on first need; if it does not exist, no error is reported.
+- A fresh work root needs no setup: CLI or server startup creates its schema marker before opening data.
 - Old versions once read `~/.config/qwork/qwork.toml`; from the day this constitution took effect, that is no longer read.
   Migration: copy the old file to `./qwork.toml` and you're done; no automatic migration.
 
