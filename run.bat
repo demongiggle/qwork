@@ -20,6 +20,7 @@ rem Usage:
 rem   run.bat "hello qwork"
 rem   run.bat -provider ollama -model llama3.1 "hi"
 rem   run.bat --version
+rem   run.bat update          Install the latest official qwork (no Python needed).
 rem   run.bat serve            Serve the web UI (auto-opens the browser;
 rem                             QWORK_NO_BROWSER=1 disables the pop-up).
 rem   run.bat                   No prompt on a terminal = serve (same as above).
@@ -46,6 +47,9 @@ set "SCRIPT_DIR=%~dp0"
 set "BIN_DIR=%SCRIPT_DIR%bin"
 set "PYDIR=%BIN_DIR%\python-dist"
 set "PYEXE=%PYDIR%\python.exe"
+
+rem Maintenance never downloads Python or opens the workdir.
+if "%~1"=="update" goto :update
 
 if not defined QWORK_PYTHON_VERSION set "QWORK_PYTHON_VERSION=3.12.16"
 if not defined QWORK_PYTHON_RELEASE set "QWORK_PYTHON_RELEASE=20261208"
@@ -145,3 +149,9 @@ if exist "%BIN_DIR%\qwork.exe" (
   echo [qwork] missing %BIN_DIR%\qwork.exe ^(did you build? try: go build -o ./bin/qwork.exe ./cmd/qwork^) 1>&2
   exit /b 1
 )
+
+exit /b %ERRORLEVEL%
+
+:update
+"%BIN_DIR%\qwork.exe" %*
+exit /b %ERRORLEVEL%
