@@ -2,9 +2,11 @@ package migration
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -247,4 +249,65 @@ func TestPreflightConflictNeverStartsMigration(t *testing.T) {
 	wantFile(t, root, "future-layout/data.txt", "owned by user")
 	wantFile(t, root, ".qwork/workspace.json", "{\"schema_version\":1}\n")
 	wantMissing(t, root, ".qwork/migration.json")
+}
+
+func TestCleanV1ToV3RunsBothStepsInOneOpen(t *testing.T) {
+	workRoot := t.TempDir()
+	const oldFile = "workspace/chat-1/uploads/note.txt"
+	const v2File = "files-v2/chat-1/uploads/note.txt"
+	const v3File = "sessions/chat-1/files/uploads/note.txt"
+	const payload = "legacy attachment\x00"
+	const marker = ".qwork/workspace.json"
+	const pending = ".qwork/migration.json"
+	put(t, workRoot, marker, "{\"schema_version\":1}\n")
+	put(t, workRoot, oldFile, payload)
+	put(t, workRoot, "qwork.toml", "# untouched\n")
+	wantMissing(t, workRoot, pending)
+
+	var sequence []string
+	move := func(from, to int, source, destination string) step {
+		name := fmt.Sprintf("v%d→v%d", from, to)
+		return step{
+			preflight: func(r *os.Root) error {
+				sequence = append(sequence, name+" preflight")
+				wantFile(t, workRoot, marker, fmt.Sprintf("{\"schema_version\":%d}\n", from))
+				wantMissing(t, workRoot, pending)
+				wantFile(t, workRoot, source, payload)
+				wantMissing(t, workRoot, destination)
+				return nil
+			},
+			apply: func(r *os.Root) error {
+				sequence = append(sequence, name+" apply")
+				wantFile(t, workRoot, pending, fmt.Sprintf("{\"from\":%d,\"to\":%d}\n", from, to))
+				if err := r.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+					return err
+				}
+				return r.Rename(source, destination)
+			},
+			verify: func(r *os.Root) error {
+				sequence = append(sequence, name+" verify")
+				wantFile(t, workRoot, marker, fmt.Sprintf("{\"schema_version\":%d}\n", from))
+				wantFile(t, workRoot, destination, payload)
+				wantMissing(t, workRoot, source)
+				return nil
+			},
+		}
+	}
+	steps := append(append([]step(nil), migrations[:]...), move(1, 2, oldFile, v2File), move(2, 3, v2File, v3File))
+	l, err := open(workRoot, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	want := []string{
+		"v1→v2 preflight", "v1→v2 apply", "v1→v2 verify",
+		"v2→v3 preflight", "v2→v3 apply", "v2→v3 verify",
+	}
+	if !slices.Equal(sequence, want) {
+		t.Fatalf("migration order = %v; want %v", sequence, want)
+	}
+	wantFile(t, workRoot, marker, "{\"schema_version\":3}\n")
+	wantFile(t, workRoot, v3File, payload)
+	wantFile(t, workRoot, "qwork.toml", "# untouched\n")
+	wantMissing(t, workRoot, pending)
 }
