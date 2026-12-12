@@ -23,6 +23,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/agent"
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/migration"
 	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/server"
 	"github.com/DemonGiggle/qwork/internal/tools"
@@ -61,6 +62,10 @@ func main() {
 	if *showVer {
 		fmt.Println("qwork", version)
 		return
+	}
+
+	if strings.TrimSpace(*root) == "" {
+		*root = "."
 	}
 
 	cfg, usedPath, err := config.Load(*cfgPath)
@@ -111,6 +116,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "-approve-tools is only available in one-shot CLI mode")
 			os.Exit(2)
 		}
+		lease := openWorkspace(*root)
+		defer lease.Close()
 		runServe(cfg, *root, usedPath)
 		return
 	}
@@ -129,6 +136,8 @@ func main() {
 		os.Exit(2)
 	}
 
+	lease := openWorkspace(*root)
+	defer lease.Close()
 	reg, err := tools.New(*root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tools:", err)
@@ -168,6 +177,15 @@ func main() {
 	if final == "" {
 		fmt.Println()
 	}
+}
+
+func openWorkspace(root string) io.Closer {
+	lease, err := migration.Open(root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "workspace:", err)
+		os.Exit(1)
+	}
+	return lease
 }
 
 func runServe(cfg config.Config, workRoot, usedConfigPath string) {
