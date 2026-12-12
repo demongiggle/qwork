@@ -148,3 +148,17 @@ All to stderr via `internal/qlog`, never logs `api_key`, prompts preview-trimmed
 - `docs/server.md` — server/API/sessions/log
 - `docs/portable-bin.md` — launcher + python
 - `docs/dist.md` — packaging
+
+
+### Model-bound credential filtering
+
+On each model call, qwork masks configured provider API keys and recognized
+text credentials (such as labeled API keys, tokens, passwords, authorization
+headers and PEM private keys). This applies to the current prompt, resumed
+history and text tool results in both Web and CLI. It does not change the
+original local transcript or the provider's authentication header.
+
+This is an accidental-disclosure safeguard, not a sandbox or a guarantee
+against every leak. It does not inspect images, recognize all personal data,
+or stop shell commands from accessing files or the network with host permissions.
+Do not put data that must never be exposed to the agent in its accessible workspace.
