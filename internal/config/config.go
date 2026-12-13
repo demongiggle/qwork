@@ -135,8 +135,9 @@ func Load(path string) (Config, string, error) {
 // applyKeySources resolves each provider's API key: api_key_path (read
 // from its file, relative to configDir) beats the environment, an inline
 // api_key is used as-is, and setting api_key together with api_key_path
-// is an error. It also fills each image generation provider's Key from
-// its configured environment variable. configDir is the directory
+// is an error. Image generation providers resolve the same way: an
+// api_key_path file beats their api_key_env variable, which is read
+// (trimmed) when no file is configured. configDir is the directory
 // holding qwork.toml ("." for the default ./qwork.toml, "." also when
 // no config file was found).
 func applyKeySources(cfg *Config, configDir string) error {
@@ -144,7 +145,15 @@ func applyKeySources(cfg *Config, configDir string) error {
 		configDir = "."
 	}
 	for name, p := range cfg.ImageGen.Providers {
-		p.Key = strings.TrimSpace(os.Getenv(p.KeyEnv))
+		if strings.TrimSpace(p.APIKeyPath) != "" {
+			key, err := readAPIKeyFile("image_gen."+name, p.APIKeyPath, configDir)
+			if err != nil {
+				return err
+			}
+			p.Key = key
+		} else {
+			p.Key = strings.TrimSpace(os.Getenv(p.KeyEnv))
+		}
 		cfg.ImageGen.Providers[name] = p
 	}
 	if err := resolveProviderKey(&cfg.Provider, configDir); err != nil {
@@ -671,9 +680,14 @@ type ImageGen struct {
 	Providers map[string]ImageProvider
 }
 
+// ImageProvider is one [image_gen.<name>] block. KeyEnv names the
+// environment variable holding the key; APIKeyPath instead points at a
+// one-line key file read once at Load (same rules as chat providers,
+// and it wins over KeyEnv when both are set). Key holds the resolved
+// key and never serializes.
 type ImageProvider struct {
-	Model, KeyEnv string
-	Key           string `json:"-"`
+	Model, KeyEnv, APIKeyPath string
+	Key                       string `json:"-"`
 }
 
 func (g *ImageGen) set(section, key, val string, line int) error {
@@ -698,8 +712,10 @@ func (g *ImageGen) set(section, key, val string, line int) error {
 		p.Model = value
 	case "api_key_env":
 		p.KeyEnv = value
+	case "api_key_path":
+		p.APIKeyPath = value
 	default:
-		return fmt.Errorf("line %d: use model or api_key_env", line)
+		return fmt.Errorf("line %d: use model, api_key_env or api_key_path", line)
 	}
 	g.Providers[name] = p
 	return nil

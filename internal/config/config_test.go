@@ -602,6 +602,68 @@ api_key_path = "k.txt"
 	}
 }
 
+func TestImageAPIKeyPathBeatsEnv(t *testing.T) {
+	t.Setenv("QWORK_TEST_IMAGE_KEY", "sk-env-must-not-win")
+	p := writePair(t, t.TempDir(), `
+[image_gen]
+provider = "openai"
+[image_gen.openai]
+model = "gpt-image-1.5"
+api_key_env = "QWORK_TEST_IMAGE_KEY"
+api_key_path = "image.key"
+[image_gen.gemini]
+model = "gemini-3.1-flash-image"
+api_key_env = "QWORK_TEST_IMAGE_KEY"
+`, "image.key", "sk-image-from-file\r\n")
+
+	cfg, _, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := cfg.ImageGen.Providers["openai"]
+	if ip.Key != "sk-image-from-file" {
+		t.Fatalf("image key = %q, want the api_key_path file beside qwork.toml (env must not win)", ip.Key)
+	}
+	if ip.APIKeyPath != "image.key" || ip.KeyEnv != "QWORK_TEST_IMAGE_KEY" {
+		t.Fatalf("image provider path=%q env=%q, want both preserved", ip.APIKeyPath, ip.KeyEnv)
+	}
+	if ip.Key == "sk-env-must-not-win" {
+		t.Fatal("env key won over api_key_path")
+	}
+	// Without a path, the gemini block still resolves from the env var.
+	if got := cfg.ImageGen.Providers["gemini"].Key; got != "sk-env-must-not-win" {
+		t.Fatalf("env fallback key = %q, want env value", got)
+	}
+	if !strings.Contains(strings.Join(cfg.ProviderSecrets(), ","), "sk-image-from-file") {
+		t.Fatal("ProviderSecrets should mask the image api_key_path key")
+	}
+}
+
+func TestImageAPIKeyPathMissingFileFails(t *testing.T) {
+	t.Setenv("QWORK_TEST_IMAGE_KEY", "sk-env-must-not-fall-back")
+	p := writePair(t, t.TempDir(), `
+[image_gen]
+provider = "gemini"
+[image_gen.gemini]
+model = "gemini-3.1-flash-image"
+api_key_env = "QWORK_TEST_IMAGE_KEY"
+api_key_path = "nope-image.key"
+`, "", "")
+
+	_, _, err := Load(p)
+	if err == nil {
+		t.Fatal("missing image api_key_path should fail startup, not fall back to env")
+	}
+	for _, want := range []string{"image_gen.gemini", "nope-image.key"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "sk-env-must-not-fall-back") {
+		t.Fatalf("error leaks a key value: %q", err)
+	}
+}
+
 func TestAPIKeyPathExpansionErrors(t *testing.T) {
 	if err := os.Unsetenv("QWORK_DEFINITELY_UNSET_VAR"); err != nil {
 		t.Fatal(err)

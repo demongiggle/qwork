@@ -100,7 +100,7 @@ func main() {
 	}
 	// Child tools must not inherit image credentials.
 	for _, p := range cfg.ImageGen.Providers {
-		if p.Key != "" {
+		if p.Key != "" && p.KeyEnv != "" {
 			os.Unsetenv(p.KeyEnv)
 		}
 	}

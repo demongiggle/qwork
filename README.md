@@ -96,7 +96,8 @@ generation stays off until you choose another option. Keys stay on the server.
 
 Enable the optional `[image_gen]` section and the matching provider block in
 [qwork.toml.example](qwork.toml.example). Use a dedicated environment variable
-for each key and restart qwork. The **Image generation enabled** label below
+for each key (or an `api_key_path` key file, as with chat providers) and
+restart qwork. The **Image generation enabled** label below
 the composer means a supported model and nonempty key are configured. Hover
 to see the image provider and model. Credentials are checked on the first call.
 
