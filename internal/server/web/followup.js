@@ -4,6 +4,8 @@ function createFollowUps(api) {
   const panels = document.getElementById("follow-panels");
   const popup = document.getElementById("follow-prompt");
   const question = popup.querySelector("textarea");
+  const sendIcon = document.getElementById("btn-send").innerHTML;
+  const cancelIcon = document.getElementById("btn-cancel").innerHTML;
   const tabs = new Set();
   let current, selected, source;
 
@@ -102,7 +104,10 @@ function createFollowUps(api) {
     panel.innerHTML = `<details class="follow-source"><summary>Original reply</summary><div></div></details>
       <div class="follow-messages" aria-live="polite"></div>
       <form><textarea aria-label="Continue follow-up" rows="2" placeholder="Continue this follow-up…"></textarea>
-      <button type="submit">Send</button></form>`;
+      <div class="composer-actions">
+        <button type="button" class="btn-cancel" aria-label="Stop" title="Stop" disabled>${cancelIcon}</button>
+        <button type="submit" class="btn-send" aria-label="Send" title="Send (Enter)">${sendIcon}</button>
+      </div></form>`;
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
@@ -172,14 +177,15 @@ function createFollowUps(api) {
   async function ask(tab, prompt) {
     const {panel, id, input} = tab;
     const messages = panel.querySelector(".follow-messages");
-    const submit = input.form.querySelector("button");
+    const send = input.form.querySelector(".btn-send");
+    const cancel = input.form.querySelector(".btn-cancel");
     const {answer, body} = appendTurn(messages, prompt);
     body.textContent = "Thinking…";
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
-    submit.textContent = "Stop";
-    submit.type = "button";
-    submit.onclick = () => tab.controller?.abort();
+    send.disabled = true;
+    cancel.disabled = false;
+    cancel.onclick = () => tab.controller?.abort();
     let text = "", buffer = "";
     try {
       const res = await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up", {
@@ -221,9 +227,9 @@ function createFollowUps(api) {
       if (!input.value) input.value = prompt;
     } finally {
       tab.controller = null;
-      submit.onclick = null;
-      submit.type = "submit";
-      submit.textContent = "Send";
+      cancel.onclick = null;
+      cancel.disabled = true;
+      send.disabled = false;
     }
   }
 
