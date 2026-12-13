@@ -36,6 +36,11 @@ func (a *Agent) executeTool(ctx context.Context, tc llm.ToolCall) (llm.ToolResul
 		if len(args) > 128<<10 || !json.Valid(args) || !strings.HasPrefix(strings.TrimSpace(string(args)), "{") {
 			return llm.ToolResult{}, fmt.Errorf("tool blocked: arguments cannot be safely reviewed")
 		}
+		if validator, ok := a.tools.(interface{ ValidateProposal(llm.ToolCall) error }); ok {
+			if err := validator.ValidateProposal(tc); err != nil {
+				return llm.ToolResult{}, err
+			}
+		}
 		if a.approveTool == nil || !a.approveTool(ctx, tc) {
 			return llm.ToolResult{}, errToolDenied
 		}

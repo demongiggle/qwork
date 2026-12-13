@@ -16,6 +16,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
 type modelChoice struct {
@@ -30,6 +31,7 @@ type selection struct {
 
 type selectionState struct {
 	selection
+	Image   string        `json:"image_choice,omitempty"`
 	Recents []modelChoice `json:"recents"`
 }
 
@@ -96,7 +98,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		settings.providers = append(settings.providers, providerEntry{name, model, level, levels, client})
 	}
 	first := settings.providers[0]
-	settings.state = selectionState{selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, []modelChoice{}}
+	settings.state = selectionState{selection: selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, Recents: []modelChoice{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return settings, nil
@@ -111,6 +113,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	if settings.validateSettings(saved.selection) == nil {
 		settings.state.selection = saved.selection
 	}
+	settings.state.Image = saved.Image
 	for _, item := range saved.Recents {
 		entry := settings.entry(item.Provider)
 		if entry != nil && strings.TrimSpace(item.Model) != "" && (entry.Name != "echo" || item.Model == entry.DefaultModel) && !slices.Contains(settings.state.Recents, item) {
@@ -214,10 +217,13 @@ func (w *webSettings) snapshot() selectionState {
 }
 
 // Call after validating the provider, model, and effort.
-func (w *webSettings) save(s selection) (selectionState, error) {
+func (w *webSettings) save(s selection, image *string) (selectionState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	next := selectionState{s, []modelChoice{s.modelChoice}}
+	next := selectionState{selection: s, Recents: []modelChoice{s.modelChoice}, Image: w.state.Image}
+	if image != nil {
+		next.Image = *image
+	}
 	for _, old := range w.state.Recents {
 		if old != s.modelChoice {
 			next.Recents = append(next.Recents, old)
@@ -258,9 +264,17 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		state = s.settings.snapshot()
 	case http.MethodPut:
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-		var choice selection
-		if err != nil || json.Unmarshal(data, &choice) != nil {
+		var request struct {
+			selection
+			Image *string `json:"image_choice"`
+		}
+		if err != nil || json.Unmarshal(data, &request) != nil {
 			writeErr(w, 400, fmt.Errorf("expected a JSON selection"))
+			return
+		}
+		choice := request.selection
+		if v := request.Image; v != nil && *v != "" && *v != "off" && !slices.Contains(s.imageOptions(), *v) {
+			writeErr(w, 400, fmt.Errorf("image model unavailable"))
 			return
 		}
 		if err := s.settings.validateSettings(choice); err != nil {
@@ -279,7 +293,7 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		state, err = s.settings.save(choice)
+		state, err = s.settings.save(choice, request.Image)
 		if err != nil {
 			s.log.Storef("save web selection: %v", err)
 			writeErr(w, 500, fmt.Errorf("could not save the web selection"))
@@ -292,8 +306,44 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, struct {
 		selectionState
-		Listen    string          `json:"listen"`
-		MaxSteps  int             `json:"max_steps"`
-		Providers []providerEntry `json:"providers"`
-	}{state, s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
+		ImageOptions []string        `json:"image_options"`
+		ImageDefault string          `json:"image_default"`
+		ImageActive  string          `json:"image_active"`
+		Listen       string          `json:"listen"`
+		MaxSteps     int             `json:"max_steps"`
+		Providers    []providerEntry `json:"providers"`
+	}{state, s.imageOptions(), s.tools.ImageModel(), s.activeImage(state.Image), s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
+}
+
+// Offer only configured, supported pairs. Credentials stay in the server.
+func (s *Server) imageOptions() []string {
+	options := []string{}
+	cfg := s.cfg.ImageGen
+	for name := range cfg.Providers {
+		cfg.Provider = name
+		var reg tools.Registry
+		reg.ConfigureImages(cfg)
+		if model := reg.ImageModel(); model != "" {
+			options = append(options, model)
+		}
+	}
+	slices.Sort(options)
+	return options
+}
+
+func (s *Server) activeImage(choice string) string {
+	if choice == "" {
+		return s.tools.ImageModel()
+	}
+	if slices.Contains(s.imageOptions(), choice) {
+		return choice
+	}
+	// A removed or changed provider must never redirect a paid call.
+	return ""
+}
+
+func (s *Server) applyImageChoice(reg *tools.Registry, choice string) {
+	cfg := s.cfg.ImageGen
+	cfg.Provider, _, _ = strings.Cut(s.activeImage(choice), "/")
+	reg.ConfigureImages(cfg)
 }

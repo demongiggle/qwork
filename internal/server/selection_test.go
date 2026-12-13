@@ -296,3 +296,57 @@ func TestEmptyModelCatalogIsCached(t *testing.T) {
 		t.Fatalf("upstream calls = %d", calls.Load())
 	}
 }
+
+func TestWorkspaceImageChoice(t *testing.T) {
+	cfg := testConfig()
+	cfg.ImageGen = config.ImageGen{Provider: "openai", Providers: map[string]config.ImageProvider{
+		"openai": {Model: "gpt-image-1.5", Key: "private-test-key"},
+		"gemini": {Model: "gemini-3.1-flash-image", Key: "private-test-key"},
+	}}
+	root := t.TempDir()
+	start := func() *Server {
+		s, err := New(cfg, root, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	check := func(want string) {
+		t.Helper()
+		w := configRequest(s, "GET", "")
+		if w.Code != 200 || strings.Contains(w.Body.String(), "private-test-key") || !strings.Contains(w.Body.String(), `"image_active":"`+want+`"`) {
+			t.Fatal(w.Body)
+		}
+		reg, err := s.tools.ForSession("settings")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.applyImageChoice(reg, s.settings.snapshot().Image)
+		if reg.ImageModel() != want {
+			t.Fatal(reg.ImageModel())
+		}
+	}
+	put := func(extra string, code int) {
+		t.Helper()
+		w := configRequest(s, "PUT", `{"provider":"echo","model":"echo"`+extra+`}`)
+		if w.Code != code {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	check("openai/gpt-image-1.5")
+	put(`,"image_choice":"off"`, 200)
+	put("", 200)
+	s = start()
+	check("")
+	put(`,"image_choice":"unconfigured"`, 400)
+	check("")
+	put(`,"image_choice":"gemini/gemini-3.1-flash-image"`, 200)
+	s = start()
+	check("gemini/gemini-3.1-flash-image")
+	delete(cfg.ImageGen.Providers, "gemini")
+	s = start()
+	check("")
+	put(`,"image_choice":""`, 200)
+	check("openai/gpt-image-1.5")
+}

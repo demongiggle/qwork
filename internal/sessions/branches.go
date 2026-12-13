@@ -1,0 +1,113 @@
+package sessions
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"time"
+)
+
+// ParentID is empty for a fork of the main conversation. Index is the
+// zero-based message in main or the turn in ParentID. Both are append-only.
+type Branch struct {
+	ID        string       `json:"id"`
+	ParentID  string       `json:"parent_id"`
+	Index     int          `json:"index"`
+	CreatedAt time.Time    `json:"created_at"`
+	Turns     []BranchTurn `json:"turns"`
+}
+
+type BranchTurn struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
+var ErrBranchChanged = errors.New("follow-up changed; reload before continuing")
+
+// Sidecars keep branches out of the sidebar and independent of main chat saves.
+func (s *Store) readBranches(path string) ([]Branch, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path + ".branches")
+	if os.IsNotExist(err) {
+		return []Branch{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var branches []Branch
+	if err := json.Unmarshal(data, &branches); err != nil {
+		return nil, err
+	}
+	return branches, nil
+}
+
+func (s *Store) Branches(id string) ([]Branch, error) {
+	path, err := s.path(id)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.readBranches(path)
+}
+
+// BeginBranchTurn persists the question before streaming. A missing answer
+// records an interrupted turn and never triggers an automatic resubmission.
+func (s *Store) BeginBranchTurn(id string, b Branch, prompt string) (Branch, error) {
+	path, err := s.path(id)
+	if err != nil {
+		return Branch{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.readBranches(path)
+	if err != nil {
+		return Branch{}, err
+	}
+	if b.ID == "" {
+		b.ID = newID()
+		b.CreatedAt = time.Now().UTC()
+		all = append(all, b)
+	}
+	for i := range all {
+		if all[i].ID != b.ID {
+			continue
+		}
+		if len(all[i].Turns) != len(b.Turns) {
+			return Branch{}, ErrBranchChanged
+		}
+		all[i].Turns = append(all[i].Turns, BranchTurn{Question: prompt})
+		return all[i], s.writeBranches(path, all)
+	}
+	return Branch{}, ErrBranchChanged
+}
+
+func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.readBranches(path)
+	if err != nil {
+		return err
+	}
+	for _, b := range all {
+		if b.ID == branchID && index >= 0 && index < len(b.Turns) && b.Turns[index].Answer == "" {
+			b.Turns[index].Answer = answer
+			return s.writeBranches(path, all)
+		}
+	}
+	return ErrBranchChanged
+}
+
+func (s *Store) writeBranches(path string, all []Branch) error {
+	data, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	return s.writeAtomic(path+".branches", data)
+}

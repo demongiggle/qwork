@@ -54,3 +54,16 @@ thinking_level = ""
 # api_key_path = ""
 # base_url = ""
 # thinking_level = ""
+
+# Optional image generation. Uncomment the selector and one provider block.
+# Set the corresponding environment variable before starting qwork.
+# [image_gen]
+# provider = "openai" # or "gemini"
+#
+# [image_gen.openai]
+# model = "gpt-image-1.5" # or "gpt-image-1-mini"
+# api_key_env = "QWORK_IMAGE_OPENAI_KEY"
+#
+# [image_gen.gemini]
+# model = "gemini-3.1-flash-image"
+# api_key_env = "QWORK_IMAGE_GEMINI_KEY"

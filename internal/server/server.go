@@ -116,6 +116,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if err != nil {
 		return nil, err
 	}
+	reg.ConfigureImages(cfg.ImageGen)
 	store, err := sessions.NewStore(workRoot)
 	if err != nil {
 		return nil, err
@@ -316,6 +317,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
@@ -371,7 +373,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	choice := s.settings.snapshot()
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "version": s.version,
+		"ok": true, "version": s.version, "image_generation": s.activeImage(choice.Image),
 		"provider": choice.Provider, "model": choice.Model,
 		"thinking_level": choice.ThinkingLevel,
 		"time":           time.Now().Format(time.RFC3339),
@@ -433,6 +435,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case sub == "tool-approval":
 			s.handleToolApproval(w, r, id)
+		case sub == "follow-up":
+			s.handleFollowUp(w, r, id)
 		case sub == "chat":
 			if r.Method != http.MethodPost {
 				writeErr(w, 405, fmt.Errorf("method not allowed"))
@@ -551,6 +555,12 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	choice := s.settings.snapshot()
+	reg, err := s.tools.ForSession(id)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	s.applyImageChoice(reg, choice.Image)
 	view := sess.PublicView()
 	w.Header().Set("Content-Disposition", "attachment; filename=\"qwork-"+id+"-raw.json\"")
 	s.log.Sessionf("raw id=%s title=%q msgs=%d provider=%s model=%s thinking=%q", id, qlog.Preview(sess.Title, 80), len(view.Messages), choice.Provider, choice.Model, choice.ThinkingLevel)
@@ -563,7 +573,7 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, id string) {
 		"max_steps":      s.cfg.Agent.MaxSteps,
 		"system_prompt":  webSystem,
 		"session":        view,
-		"tools":          s.tools.EnabledSchemas(),
+		"tools":          reg.EnabledSchemas(),
 	})
 }
 
@@ -627,7 +637,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
-	choice := s.settings.snapshot().selection
+	choice := s.settings.snapshot()
+	s.applyImageChoice(sessionTools, choice.Image)
 	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -656,6 +667,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 
 	cleanup(true)
+	sessionTools.BindImageReferences(message.Attachments)
 	stream := "json"
 	if wantsSSE(r) {
 		stream = "sse"
@@ -689,7 +701,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	ag.SetCacheSessionID(sess.CacheSessionID)
 
 	if wantsSSE(r) {
-		s.runChatSSE(w, sess, ag, chatStart, ctx)
+		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools.ImageModel())
 		return
 	}
 	final, runErr := s.runAgent(ctx, sess, ag)
@@ -798,7 +810,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context) {
+func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, imageModel string) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -865,7 +877,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	userMessage := sess.Messages[len(sess.Messages)-1]
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
-			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments)})
+			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": imageModel})
 		},
 		func(tc llm.ToolCall, res llm.ToolResult) {
 			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content})

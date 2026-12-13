@@ -56,6 +56,7 @@ type Provider struct {
 
 // Config is the whole qwork.toml.
 type Config struct {
+	ImageGen  ImageGen
 	Server    Server
 	Agent     Agent
 	Provider  Provider
@@ -74,6 +75,9 @@ func Defaults() Config {
 // ProviderSecrets returns the known credentials for model-bound filtering.
 func (cfg Config) ProviderSecrets() []string {
 	secrets := []string{cfg.Provider.APIKey}
+	for _, p := range cfg.ImageGen.Providers {
+		secrets = append(secrets, p.Key)
+	}
 	for _, p := range cfg.Providers {
 		secrets = append(secrets, p.APIKey)
 	}
@@ -131,11 +135,17 @@ func Load(path string) (Config, string, error) {
 // applyKeySources resolves each provider's API key: api_key_path (read
 // from its file, relative to configDir) beats the environment, an inline
 // api_key is used as-is, and setting api_key together with api_key_path
-// is an error. configDir is the directory holding qwork.toml ("." for the
-// default ./qwork.toml, "." also when no config file was found).
+// is an error. It also fills each image generation provider's Key from
+// its configured environment variable. configDir is the directory
+// holding qwork.toml ("." for the default ./qwork.toml, "." also when
+// no config file was found).
 func applyKeySources(cfg *Config, configDir string) error {
 	if configDir == "" {
 		configDir = "."
+	}
+	for name, p := range cfg.ImageGen.Providers {
+		p.Key = strings.TrimSpace(os.Getenv(p.KeyEnv))
+		cfg.ImageGen.Providers[name] = p
 	}
 	if err := resolveProviderKey(&cfg.Provider, configDir); err != nil {
 		return err
@@ -451,7 +461,9 @@ func parseInto(cfg *Config, data string) error {
 			return fmt.Errorf("line %d: want key = value, got %q", lineno+1, raw)
 		}
 		var err error
-		if section == "provider" || strings.HasPrefix(section, "providers.") {
+		if section == "image_gen" || strings.HasPrefix(section, "image_gen.") {
+			err = cfg.ImageGen.set(section, key, val, lineno+1)
+		} else if section == "provider" || strings.HasPrefix(section, "providers.") {
 			err = applyProviderKey(current, section, key, val, lineno+1)
 		} else {
 			err = applyKey(cfg, section, key, val, lineno+1)
@@ -651,4 +663,44 @@ func stripComment(line string) string {
 		}
 	}
 	return line
+}
+
+// ImageGen is independent of the active chat provider.
+type ImageGen struct {
+	Provider  string
+	Providers map[string]ImageProvider
+}
+
+type ImageProvider struct {
+	Model, KeyEnv string
+	Key           string `json:"-"`
+}
+
+func (g *ImageGen) set(section, key, val string, line int) error {
+	value, err := parseString(val, line)
+	if err != nil {
+		return fmt.Errorf("line %d: invalid image setting", line)
+	}
+	if section == "image_gen" && key == "provider" {
+		g.Provider = value
+		return nil
+	}
+	name := strings.TrimPrefix(section, "image_gen.")
+	if name != "openai" && name != "gemini" {
+		return fmt.Errorf("line %d: unknown image setting", line)
+	}
+	if g.Providers == nil {
+		g.Providers = make(map[string]ImageProvider)
+	}
+	p := g.Providers[name]
+	switch key {
+	case "model":
+		p.Model = value
+	case "api_key_env":
+		p.KeyEnv = value
+	default:
+		return fmt.Errorf("line %d: use model or api_key_env", line)
+	}
+	g.Providers[name] = p
+	return nil
 }

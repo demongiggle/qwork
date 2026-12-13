@@ -61,6 +61,55 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
+## Follow-up tabs
+
+Click the speech bubble with a plus below an assistant reply. Type a question
+and press Enter to open a saved tab above the conversation. Shift+Enter
+adds a line. Continue in that tab, branch again from a reply, or choose
+**Main chat** to return to your draft.
+
+Each tab uses the conversation text through the selected reply and its own
+follow-ups. It cannot run tools or access files. Questions and completed
+answers survive reloads and restarts. The × hides a tab in this browser.
+Use **Reopen…** to bring it back. Deleting the main chat deletes its branches.
+
+The server stores branches in `.qwork/sessions/<session-id>.json.branches`.
+Each branch has an ID, creation time, parent branch ID and zero-based fork
+index. An empty parent points to a message in the main chat. Otherwise the
+index identifies a turn in the parent branch. Only new turns are stored.
+Branches never appear as separate sidebar sessions.
+
+## Settings
+
+Open **Settings** at the bottom of the sidebar or visit `/#settings`. Choose
+the chat provider, model and thinking level, then select **Save changes**.
+The workspace remembers these choices in `.qwork/selection.json`. Messages
+already running keep their original settings.
+
+For image generation, choose a configured provider and model, **Off**, or
+**Use config** to follow `qwork.toml`. If a pinned model becomes unavailable,
+generation stays off until you choose another option. Keys stay on the server.
+
+## Image generation
+
+Enable the optional `[image_gen]` section and the matching provider block in
+[qwork.toml.example](qwork.toml.example). Use a dedicated environment variable
+for each key and restart qwork. The **Image generation enabled** label below
+the composer means a supported model and nonempty key are configured. Hover
+to see the image provider and model. Credentials are checked on the first call.
+
+Ask “Draw a tortoiseshell cat” or attach a PNG, JPEG or WebP (up to 20 MiB)
+and ask “Change the background to pale blue.” For edits, attach the source
+again in the current message. Review the proposed prompt and optional single
+reference before choosing **Allow once**. Only the listed reference goes to
+the image provider. The Web UI displays the saved result with a download link.
+
+OpenAI supports 1:1, 3:2 and 2:3 here. Gemini also supports 16:9, 9:16,
+4:3 and 3:4. The selected provider receives at most one submission per turn.
+A timeout may still incur a charge. qwork never retries or switches providers.
+Non-streaming chat cannot approve calls. CLI generation requires
+`-approve-tools` and an interactive terminal.
+
 ## Security
 
 Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and shared tools directory. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.
