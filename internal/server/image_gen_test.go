@@ -26,7 +26,7 @@ func (f imageTransport) RoundTrip(r *http.Request) (*http.Response, error) { ret
 
 func TestImageGenerationSession(t *testing.T) {
 	cfg := testConfig()
-	cfg.ImageGen = config.ImageGen{Provider: "openai", Providers: map[string]config.ImageProvider{"openai": {Model: "gpt-image-1.5", Key: "fixture-secret"}}}
+	cfg.ImageGen = config.ImageGen{Provider: "openai", Providers: map[string]config.ImageProvider{"openai": {Model: "future-openai-image", Key: "fixture-secret"}}}
 	s, err := New(cfg, t.TempDir(), "test")
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +68,8 @@ func TestImageGenerationSession(t *testing.T) {
 		}
 		defer f.Close()
 		b, err := io.ReadAll(f)
-		if err != nil || !bytes.Equal(b, data.Bytes()) || r.FormValue("size") != "1536x1024" {
-			t.Fatal("wrong reference or size")
+		if err != nil || !bytes.Equal(b, data.Bytes()) || r.FormValue("size") != "1536x1024" || r.FormValue("model") != "future-openai-image" {
+			t.Fatal("wrong reference, size or model")
 		}
 		body := fmt.Sprintf(`{"data":[{"b64_json":"%s"}]}`, base64.StdEncoding.EncodeToString(data.Bytes()))
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -106,6 +106,10 @@ func TestImageGenerationSession(t *testing.T) {
 		if r.URL.Path != "/v1/images/generations" {
 			t.Fatal(r.URL.Path)
 		}
+		var payload struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "future-openai-image" {
+			t.Fatal("wrong generation model")
+		}
 		return nil, io.ErrUnexpectedEOF
 	})
 	for range 2 {
@@ -120,7 +124,12 @@ func TestImageGenerationSession(t *testing.T) {
 
 func TestImageGenerationDisabled(t *testing.T) {
 	cfg := testConfig()
-	for _, g := range []config.ImageGen{{}, {Provider: "openai", Providers: map[string]config.ImageProvider{"openai": {Model: "gpt-image-1.5"}}}} {
+	for _, g := range []config.ImageGen{
+		{},
+		{Provider: "openai", Providers: map[string]config.ImageProvider{"openai": {Model: "gpt-image-1.5"}}},
+		{Provider: "gemini", Providers: map[string]config.ImageProvider{"gemini": {Key: "fixture-key"}}},
+		{Provider: "other", Providers: map[string]config.ImageProvider{"other": {Model: "future-model", Key: "fixture-key"}}},
+	} {
 		cfg.ImageGen = g
 		s, err := New(cfg, t.TempDir(), "test")
 		if err != nil {
@@ -139,7 +148,7 @@ func TestImageGenerationDisabled(t *testing.T) {
 
 func TestGeminiGeneration(t *testing.T) {
 	cfg := testConfig()
-	cfg.ImageGen = config.ImageGen{Provider: "gemini", Providers: map[string]config.ImageProvider{"gemini": {Model: "gemini-3.1-flash-image", Key: "fixture-key"}}}
+	cfg.ImageGen = config.ImageGen{Provider: "gemini", Providers: map[string]config.ImageProvider{"gemini": {Model: "future/image?test#1", Key: "fixture-key"}}}
 	s, err := New(cfg, t.TempDir(), "test")
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +160,7 @@ func TestGeminiGeneration(t *testing.T) {
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	http.DefaultTransport = imageTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent" || r.Header.Get("x-goog-api-key") != "fixture-key" {
+		if r.URL.String() != "https://generativelanguage.googleapis.com/v1beta/models/future%2Fimage%3Ftest%231:generateContent" || r.Header.Get("x-goog-api-key") != "fixture-key" {
 			t.Fatal("wrong Gemini request")
 		}
 		var in struct {

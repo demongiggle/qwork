@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/llm"
@@ -136,7 +137,7 @@ func (g *imageGenerator) geminiRequest(ctx context.Context, prompt, ratio string
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://generativelanguage.googleapis.com/v1beta/models/"+g.model+":generateContent", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://generativelanguage.googleapis.com/v1beta/models/"+url.PathEscape(g.model)+":generateContent", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}

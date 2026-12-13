@@ -21,19 +21,20 @@ type imageGenerator struct {
 	submitted            atomic.Bool
 }
 
-// ConfigureImages runs before the registry is shared. Only supported pairs
-// get a schema, and each chat request receives a new submission guard.
+// ConfigureImages selects the provider's request format and aspect ratios.
+// The provider checks model availability on the first approved request.
 func (r *Registry) ConfigureImages(cfg config.ImageGen) {
 	p := cfg.Providers[cfg.Provider]
 	r.generator = nil
-	if p.Key == "" {
+	model := strings.TrimSpace(p.Model)
+	if model == "" || strings.TrimSpace(p.Key) == "" {
 		return
 	}
-	g := &imageGenerator{provider: cfg.Provider, model: p.Model, key: p.Key}
-	switch cfg.Provider + "/" + p.Model {
-	case "openai/gpt-image-1.5", "openai/gpt-image-1-mini":
+	g := &imageGenerator{provider: cfg.Provider, model: model, key: p.Key}
+	switch cfg.Provider {
+	case "openai":
 		g.ratios = []string{"1:1", "3:2", "2:3"}
-	case "gemini/gemini-3.1-flash-image":
+	case "gemini":
 		g.ratios = []string{"1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4"}
 	default:
 		return

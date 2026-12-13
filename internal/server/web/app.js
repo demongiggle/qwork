@@ -959,7 +959,7 @@ function setupSettings(api, picker, version) {
   const field = name => document.getElementById("settings-" + name);
   const page = field("page"), provider = field("provider"), model = field("model");
   const thinking = field("thinking"), image = field("image"), save = field("save");
-  const names = {openai: "OpenAI", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
+  const names = {openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
   let config, loading = 0, saving = false;
 
   async function loadProvider() {
@@ -1012,16 +1012,24 @@ function setupSettings(api, picker, version) {
       field("debug").checked = document.documentElement.classList.contains("tool-debug");
       provider.replaceChildren(...config.providers.map(p => new Option(names[p.name] || p.name, p.name)));
       provider.value = config.provider;
-      const fallback = config.image_default || "Off";
-      image.replaceChildren(new Option("Use config (" + fallback + ")", ""), new Option("Off", "off"),
-        ...config.image_options.map(id => new Option(id, id)));
-      if (config.image_choice && config.image_choice !== "off" && !config.image_options.includes(config.image_choice)) {
-        image.add(new Option("Unavailable (off)", config.image_choice));
+      image.replaceChildren(new Option("Off", "off"), ...config.image_options.map(id => {
+        const split = id.indexOf("/");
+        const name = id.slice(0, split);
+        const label = (names[name] || name) + " / " + id.slice(split + 1);
+        return new Option(label + (id === config.image_default ? " (Default)" : ""), id);
+      }));
+      image.value = config.image_active || "off";
+      const notes = [];
+      if (config.image_choice && config.image_choice !== "off" && !config.image_active) {
+        notes.push("Your saved image model is unavailable. Image generation is off.");
       }
-      image.value = config.image_choice || "";
-      field("image-note").textContent = config.image_options.length
-        ? "Each image request asks for approval before sending."
-        : "To add a provider, configure [image_gen] in qwork.toml, set its API key environment variable and restart qwork.";
+      if (config.image_warning) notes.push(config.image_warning + " Restart qwork after editing the config.");
+      if (config.image_options.length) {
+        notes.push("Each image request asks for approval before sending.");
+      } else if (!config.image_warning) {
+        notes.push("To add a provider, configure [image_gen] with api_key_path or api_key_env and restart qwork.");
+      }
+      field("image-note").textContent = notes.join(" ");
       field("steps").textContent = config.max_steps;
       field("version").textContent = version();
       field("fields").disabled = save.disabled = false;
@@ -1043,7 +1051,7 @@ function setupSettings(api, picker, version) {
     e.preventDefault();
     if (save.disabled) return;
     const next = {provider: provider.value, model: model.value, thinking_level: thinking.value};
-    if (image.value !== (config.image_choice || "")) next.image_choice = image.value;
+    if (image.value !== (config.image_active || "off")) next.image_choice = image.value;
     saving = field("fields").disabled = save.disabled = true;
     field("error").textContent = "";
     try {

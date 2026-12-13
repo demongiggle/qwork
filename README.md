@@ -88,9 +88,10 @@ the chat provider, model and thinking level, then select **Save changes**.
 The workspace remembers these choices in `.qwork/selection.json`. Messages
 already running keep their original settings.
 
-For image generation, choose a configured provider and model, **Off**, or
-**Use config** to follow `qwork.toml`. If a pinned model becomes unavailable,
-generation stays off until you choose another option. Keys stay on the server.
+Image generation starts with the model marked **(Default)** in Settings,
+as configured in `qwork.toml`. Choose **Off** or a different model and save
+to remember your choice across restarts. If a saved model becomes unavailable,
+Settings shows **Off** and explains why. Keys stay on the server.
 
 ## Image generation
 
@@ -98,8 +99,9 @@ Enable the optional `[image_gen]` section and the matching provider block in
 [qwork.toml.example](qwork.toml.example). Use a dedicated environment variable
 for each key (or an `api_key_path` key file, as with chat providers) and
 restart qwork. The **Image generation enabled** label below
-the composer means a supported model and nonempty key are configured. Hover
-to see the image provider and model. Credentials are checked on the first call.
+the composer means a provider, model name and key are configured. Hover
+to see the image provider and model. You can use any compatible model ID.
+The provider checks credentials and model access on the first approved request.
 
 Ask “Draw a tortoiseshell cat” or attach a PNG, JPEG or WebP (up to 20 MiB)
 and ask “Change the background to pale blue.” For edits, attach the source
@@ -107,8 +109,8 @@ again in the current message. Review the proposed prompt and optional single
 reference before choosing **Allow once**. Only the listed reference goes to
 the image provider. The Web UI displays the saved result with a download link.
 
-OpenAI supports 1:1, 3:2 and 2:3 here. Gemini also supports 16:9, 9:16,
-4:3 and 3:4. The selected provider receives at most one submission per turn.
+qwork offers 1:1, 3:2 and 2:3 for OpenAI and Gemini. Gemini also offers
+16:9, 9:16, 4:3 and 3:4. Individual models may reject some ratios. The selected provider receives at most one submission per turn.
 A timeout may still incur a charge. qwork never retries or switches providers.
 Non-streaming chat cannot approve calls. CLI generation requires
 `-approve-tools` and an interactive terminal.

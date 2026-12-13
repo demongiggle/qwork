@@ -350,3 +350,57 @@ func TestWorkspaceImageChoice(t *testing.T) {
 	put(`,"image_choice":""`, 200)
 	check("openai/gpt-image-1.5")
 }
+
+func TestImageConfigWithKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "private.key"), []byte("fixture-secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"gpt-image-2.6-flare", "future-image-model", "   "} {
+		t.Run(model, func(t *testing.T) {
+			path := filepath.Join(dir, "qwork.toml")
+			data := fmt.Sprintf(`[image_gen]
+provider = "openai"
+[image_gen.openai]
+model = %q
+api_key_path = "private.key"
+`, model)
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, _, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := testConfig()
+			cfg.ImageGen = loaded.ImageGen
+			s, err := New(cfg, t.TempDir(), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := configRequest(s, "GET", "")
+			if w.Code != 200 || strings.Contains(w.Body.String(), "fixture-secret") || strings.Contains(w.Body.String(), "private.key") {
+				t.Fatal("config request failed or exposed private key details")
+			}
+			var got struct {
+				Options []string `json:"image_options"`
+				Default string   `json:"image_default"`
+				Active  string   `json:"image_active"`
+				Warning string   `json:"image_warning"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(model) == "" {
+				if len(got.Options) != 0 || got.Default != "" || got.Active != "" || !strings.Contains(got.Warning, "needs a model") {
+					t.Fatalf("unexpected unavailable config %+v", got)
+				}
+				return
+			}
+			want := "openai/" + model
+			if !reflect.DeepEqual(got.Options, []string{want}) || got.Default != want || got.Active != want || got.Warning != "" {
+				t.Fatalf("unexpected image config %+v", got)
+			}
+		})
+	}
+}

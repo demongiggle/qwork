@@ -308,14 +308,34 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		selectionState
 		ImageOptions []string        `json:"image_options"`
 		ImageDefault string          `json:"image_default"`
+		ImageWarning string          `json:"image_warning,omitempty"`
 		ImageActive  string          `json:"image_active"`
 		Listen       string          `json:"listen"`
 		MaxSteps     int             `json:"max_steps"`
 		Providers    []providerEntry `json:"providers"`
-	}{state, s.imageOptions(), s.tools.ImageModel(), s.activeImage(state.Image), s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
+	}{state, s.imageOptions(), s.tools.ImageModel(), s.imageWarning(), s.activeImage(state.Image), s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
 }
 
-// Offer only configured, supported pairs. Credentials stay in the server.
+// Keep raw configuration values out of the public diagnostic.
+func (s *Server) imageWarning() string {
+	cfg := s.cfg.ImageGen
+	if cfg.Provider == "" || s.tools.ImageModel() != "" {
+		return ""
+	}
+	p, ok := cfg.Providers[cfg.Provider]
+	switch {
+	case !ok:
+		return "The default image provider has no matching configuration block."
+	case strings.TrimSpace(p.Model) == "":
+		return "The default image provider needs a model."
+	case strings.TrimSpace(p.Key) == "":
+		return "The default image provider needs a key. Check api_key_path or api_key_env."
+	default:
+		return "Choose openai or gemini as the default image provider."
+	}
+}
+
+// Offer configured models for supported providers. Credentials stay in the server.
 func (s *Server) imageOptions() []string {
 	options := []string{}
 	cfg := s.cfg.ImageGen

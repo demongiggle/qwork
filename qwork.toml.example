@@ -56,6 +56,7 @@ thinking_level = ""
 # thinking_level = ""
 
 # Optional image generation. Uncomment the selector and one provider block.
+# Model names below are examples. Use any compatible image model ID.
 # Set the corresponding environment variable before starting qwork, or set
 # api_key_path instead (one-line key file beside qwork.toml; same rules as
 # [provider] above, and the file wins over api_key_env when both are set).
@@ -63,7 +64,7 @@ thinking_level = ""
 # provider = "openai" # or "gemini"
 #
 # [image_gen.openai]
-# model = "gpt-image-1.5" # or "gpt-image-1-mini"
+# model = "gpt-image-2.6-flare"
 # api_key_env = "QWORK_IMAGE_OPENAI_KEY"
 # api_key_path = ""
 #
