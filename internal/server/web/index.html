@@ -15,6 +15,10 @@
     </div>
     <div id="session-list" aria-label="Chat list"></div>
     <div class="side-foot">
+      <button id="btn-settings" aria-haspopup="dialog" aria-controls="settings-page">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+        Settings
+      </button>
       <span id="backend-info" title="Backend info">…</span>
     </div>
   </aside>
@@ -74,6 +78,35 @@
     <div id="hint"><span id="image-state" hidden>Image generation enabled</span>Put inputs in workspace/ and find results there. Scratch files go in tmp/. Reusable scripts live in tools/.</div>
   </main>
 </div>
+<dialog id="settings-page" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <header><h1 id="settings-title">Settings</h1><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
+    <div class="settings-content">
+      <p>Changes apply to new messages across this workspace.</p>
+      <fieldset id="settings-fields" disabled>
+        <section>
+          <h2>Chat</h2>
+          <label>Provider<select id="settings-provider"></select></label>
+          <label>Model<select id="settings-model"></select></label>
+          <p id="settings-discovery" role="status"></p>
+          <label>Thinking level<select id="settings-thinking"></select></label>
+        </section>
+        <section>
+          <h2>Image generation</h2>
+          <label>Provider and model<select id="settings-image"></select></label>
+          <p id="settings-image-note"></p>
+        </section>
+      </fieldset>
+      <section>
+        <h2>Workspace</h2>
+        <div>Max steps per message <strong id="settings-steps"></strong></div>
+        <div>Version <strong id="settings-version"></strong></div>
+      </section>
+      <p id="settings-error" role="alert"></p>
+    </div>
+    <footer><button type="button" id="settings-cancel">Cancel</button><button id="settings-save" disabled>Save changes</button></footer>
+  </form>
+</dialog>
 <script src="/markdown-it-15.0.3.min.js"></script>
 <script src="/rich.js"></script>
 <script src="/picker.js"></script>

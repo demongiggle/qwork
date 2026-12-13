@@ -162,8 +162,10 @@
     return r;
   }
 
-  let version = "", imageModel = "";
+  let version = "";
   const selectionPicker = createComposerPicker(api, (config) => {
+    $("image-state").hidden = !config.image_active;
+    $("image-state").title = config.image_active || "";
     backendInfo.textContent = [config.provider + "/" + config.model, version].filter(Boolean).join(" · ");
   });
 
@@ -171,9 +173,6 @@
     try {
       const h = await (await api("/api/health")).json();
       version = h.version;
-      imageModel = h.image_generation || "";
-      $("image-state").hidden = !imageModel;
-      $("image-state").title = imageModel;
       await selectionPicker.refresh();
     } catch (e) {
       backendInfo.textContent = "offline";
@@ -699,6 +698,7 @@
               tool._argsDet = det;
               tool._resultSlot = slot;
               tool._toolName = nm;
+              tool._imageModel = payload.image_model;
               tool._toolId = payload.id;
             }
             view.appendChild(tool);
@@ -709,7 +709,7 @@
             card.className = "tool-approval";
             const note = document.createElement("p");
             note.textContent = cur._toolName === "generate_image"
-              ? `Send the prompt and any listed reference image to ${imageModel} for one image? Charges may apply.`
+              ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply.`
               : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
             card.appendChild(note);
             cur._approval = card;
@@ -862,7 +862,7 @@
   cancelBtn.onclick = cancelChat;
   // Escape also cancels while sending (same rule: only after Send).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sending && !$("selection-picker").open) cancelChat();
+    if (e.key === "Escape" && sending && !$("selection-picker").open && !$("settings-page").open) cancelChat();
   });
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
@@ -926,7 +926,7 @@
     else { renderMessages([]); updateHeader(); }
   };
 
-  refreshBackend();
+  refreshBackend().then(() => setupSettings(api, selectionPicker, () => version));
   window.addEventListener("focus", () => {
     selectionPicker.refresh().catch(e => { status.textContent = e.message; });
   });
@@ -939,3 +939,105 @@
   });
 })();
 
+
+function setupSettings(api, picker, version) {
+  const field = name => document.getElementById("settings-" + name);
+  const page = field("page"), provider = field("provider"), model = field("model");
+  const thinking = field("thinking"), image = field("image"), save = field("save");
+  const names = {openai: "OpenAI", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
+  let config, loading = 0, saving = false;
+
+  async function loadProvider() {
+    const ticket = ++loading;
+    const p = config.providers.find(item => item.name === provider.value);
+    const current = p.name === config.provider;
+    const selected = current ? config.model : p.default_model;
+    thinking.replaceChildren(...p.thinking_levels.map(level =>
+      new Option(level ? level[0].toUpperCase() + level.slice(1) : "Default", level)));
+    thinking.value = current ? config.thinking_level : p.default_thinking;
+    thinking.disabled = p.thinking_levels.length < 2;
+    model.replaceChildren(...[...new Set([selected, p.default_model])].map(id => new Option(id, id)));
+    const hint = field("discovery");
+    hint.textContent = "";
+    if (p.name === "echo") return;
+    hint.textContent = "Loading available models…";
+    try {
+      const ids = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models")).json();
+      if (ticket !== loading) return;
+      const known = new Set([selected, p.default_model]);
+      for (const id of new Set(ids)) if (!known.has(id)) model.add(new Option(id, id));
+      hint.textContent = "";
+    } catch (e) {
+      if (ticket === loading) hint.textContent = "Could not load additional models. " + e.message;
+    }
+  }
+
+  provider.onchange = loadProvider;
+  const button = document.getElementById("btn-settings");
+  button.onclick = () => { location.hash = "settings"; };
+  async function syncPage() {
+    if (location.hash !== "#settings") {
+      if (page.open) page.close();
+      return;
+    }
+    if (page.open) return;
+    if (!await picker.readyToSend()) {
+      history.replaceState(null, "", location.pathname + location.search);
+      return;
+    }
+    if (location.hash !== "#settings") return;
+    const ticket = ++loading;
+    field("error").textContent = "";
+    field("fields").disabled = save.disabled = true;
+    page.showModal();
+    try {
+      const next = await (await api("/api/config")).json();
+      if (ticket !== loading) return;
+      config = next;
+      provider.replaceChildren(...config.providers.map(p => new Option(names[p.name] || p.name, p.name)));
+      provider.value = config.provider;
+      const fallback = config.image_default || "Off";
+      image.replaceChildren(new Option("Use config (" + fallback + ")", ""), new Option("Off", "off"),
+        ...config.image_options.map(id => new Option(id, id)));
+      if (config.image_choice && config.image_choice !== "off" && !config.image_options.includes(config.image_choice)) {
+        image.add(new Option("Unavailable (off)", config.image_choice));
+      }
+      image.value = config.image_choice || "";
+      field("image-note").textContent = config.image_options.length
+        ? "Each image request asks for approval before sending."
+        : "To add a provider, configure [image_gen] in qwork.toml, set its API key environment variable and restart qwork.";
+      field("steps").textContent = config.max_steps;
+      field("version").textContent = version();
+      field("fields").disabled = save.disabled = false;
+      loadProvider();
+    } catch (e) {
+      if (ticket === loading) field("error").textContent = e.message;
+    }
+  }
+  page.onclose = () => {
+    ++loading;
+    if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
+    button.focus();
+  };
+  window.addEventListener("hashchange", syncPage);
+  syncPage();
+  page.oncancel = e => { if (saving) e.preventDefault(); };
+  field("cancel").onclick = field("close").onclick = () => { if (!saving) page.close(); };
+  field("form").onsubmit = async e => {
+    e.preventDefault();
+    if (save.disabled) return;
+    const next = {provider: provider.value, model: model.value, thinking_level: thinking.value};
+    if (image.value !== (config.image_choice || "")) next.image_choice = image.value;
+    saving = field("fields").disabled = save.disabled = true;
+    field("error").textContent = "";
+    try {
+      await api("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)});
+      await picker.refresh();
+      page.close();
+    } catch (e) {
+      field("error").textContent = e.message;
+    } finally {
+      saving = field("fields").disabled = save.disabled = false;
+    }
+  };
+}
