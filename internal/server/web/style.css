@@ -493,3 +493,19 @@ body {
 .markdown-body table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown-body :is(th, td) { border: 1px solid var(--border); padding: .3em .6em; }
 .markdown-body a.file-download { font-weight: 600; }
+
+#image-state:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 14px;
+  color: #166534;
+  white-space: nowrap;
+}
+#image-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #15803d;
+}

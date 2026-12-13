@@ -116,6 +116,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if err != nil {
 		return nil, err
 	}
+	reg.ConfigureImages(cfg.ImageGen)
 	store, err := sessions.NewStore(workRoot)
 	if err != nil {
 		return nil, err
@@ -371,7 +372,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	choice := s.settings.snapshot()
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "version": s.version,
+		"ok": true, "version": s.version, "image_generation": s.tools.ImageModel(),
 		"provider": choice.Provider, "model": choice.Model,
 		"thinking_level": choice.ThinkingLevel,
 		"time":           time.Now().Format(time.RFC3339),
@@ -656,6 +657,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 
 	cleanup(true)
+	sessionTools.BindImageReferences(message.Attachments)
 	stream := "json"
 	if wantsSSE(r) {
 		stream = "sse"

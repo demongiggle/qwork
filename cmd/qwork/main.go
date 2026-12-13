@@ -98,6 +98,12 @@ func main() {
 	if strings.TrimSpace(*provFlag) != "" {
 		cfg.SelectProvider(*provFlag)
 	}
+	// Child tools must not inherit image credentials.
+	for _, p := range cfg.ImageGen.Providers {
+		if p.Key != "" {
+			os.Unsetenv(p.KeyEnv)
+		}
+	}
 	provName := cfg.Provider.Name
 	model := cfg.Provider.Model
 	if strings.TrimSpace(*modelFlag) != "" {
@@ -175,6 +181,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "(no qwork.toml: using echo provider; copy qwork.toml.example to get started)")
 	}
 
+	reg.ConfigureImages(cfg.ImageGen)
 	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
 	ag.SetSensitiveValues(cfg.ProviderSecrets())
 	if *approveTools {
