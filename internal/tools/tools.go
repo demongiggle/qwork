@@ -39,14 +39,16 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
-	sessionID string
-	workspace toolDirectory
-	tmp       toolDirectory
-	tools     toolDirectory
-	web       *webTools
-	mu        sync.RWMutex
-	fileMu    *sync.Mutex
-	disabled  map[string]bool
+	generator  *imageGenerator
+	references map[string]llm.Image
+	sessionID  string
+	workspace  toolDirectory
+	tmp        toolDirectory
+	tools      toolDirectory
+	web        *webTools
+	mu         sync.RWMutex
+	fileMu     *sync.Mutex
+	disabled   map[string]bool
 }
 
 var validSessionDir = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
@@ -161,6 +163,7 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 
 	return &Registry{
 		sessionID: sessionID,
+		generator: r.generator.forTurn(),
 		workspace: ws,
 		tmp:       tmp,
 		tools:     r.tools,
@@ -242,7 +245,11 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	return []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	if r.generator != nil {
+		names = append(names, "generate_image")
+	}
+	return names
 }
 
 func (r *Registry) ToggleTool(name string, enabled bool) {
@@ -273,7 +280,7 @@ func strArrayParam(desc string) map[string]any {
 }
 
 func (r *Registry) Schemas() []llm.Tool {
-	return []llm.Tool{
+	schemas := []llm.Tool{
 		{Name: "read", Description: "Read a file in the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -356,6 +363,10 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
+	if r.generator != nil {
+		schemas = append(schemas, r.generator.schema())
+	}
+	return schemas
 }
 
 func (r *Registry) EnabledSchemas() []llm.Tool {
@@ -428,6 +439,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.webFetch(ctx, str("url"))
 	case "web_search":
 		content, err = r.webSearch(ctx, str("query"), num("max_results", 0))
+	case "generate_image":
+		content, err = r.generateImage(ctx, args)
 	case "view_image":
 		content, images, err = r.viewImage(str("path"))
 	case "preview_html":

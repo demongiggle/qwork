@@ -61,6 +61,26 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
+## Image generation
+
+Enable the optional `[image_gen]` section and the matching provider block in
+[qwork.toml.example](qwork.toml.example). Use a dedicated environment variable
+for each key and restart qwork. The **Image generation enabled** label below
+the composer means a supported model and nonempty key are configured. Hover
+to see the image provider and model. Credentials are checked on the first call.
+
+Ask “Draw a tortoiseshell cat” or attach a PNG, JPEG or WebP (up to 20 MiB)
+and ask “Change the background to pale blue.” For edits, attach the source
+again in the current message. Review the proposed prompt and optional single
+reference before choosing **Allow once**. Only the listed reference goes to
+the image provider. The Web UI displays the saved result with a download link.
+
+OpenAI supports 1:1, 3:2 and 2:3 here. Gemini also supports 16:9, 9:16,
+4:3 and 3:4. The selected provider receives at most one submission per turn.
+A timeout may still incur a charge. qwork never retries or switches providers.
+Non-streaming chat cannot approve calls. CLI generation requires
+`-approve-tools` and an interactive terminal.
+
 ## Security
 
 Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and shared tools directory. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.

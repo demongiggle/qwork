@@ -162,7 +162,7 @@
     return r;
   }
 
-  let version = "";
+  let version = "", imageModel = "";
   const selectionPicker = createComposerPicker(api, (config) => {
     backendInfo.textContent = [config.provider + "/" + config.model, version].filter(Boolean).join(" · ");
   });
@@ -171,6 +171,9 @@
     try {
       const h = await (await api("/api/health")).json();
       version = h.version;
+      imageModel = h.image_generation || "";
+      $("image-state").hidden = !imageModel;
+      $("image-state").title = imageModel;
       await selectionPicker.refresh();
     } catch (e) {
       backendInfo.textContent = "offline";
@@ -238,6 +241,9 @@
       const parts = String(p).replace(/\\/g, "/").split("/");
       return parts[parts.length - 1] || String(p);
     };
+    if (nm === "generate_image") {
+      return { cat: "write", title: args.reference ? "Editing image" : "Generating image", doneTitle: args.reference ? "Edited image" : "Generated image" };
+    }
     if (nm === "read") {
       const f = fileBase(args.path);
       return { cat: "read", title: f ? `Reading ${f}` : "Reading file", doneTitle: f ? `Read ${f}` : "Read file" };
@@ -380,6 +386,7 @@
         body.innerHTML = renderLite(m.content);
         det.append(sum, body);
         div.append(head, det);
+        showGeneratedImage(div, m.name || matched?.name, m.content, sessionId);
       } else {
         div.className = "msg assistant";
         let inner = `<div class="role">assistant</div><div class="body"></div>`;
@@ -397,6 +404,19 @@
       msgsEl.appendChild(div);
     }
     msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+
+  function showGeneratedImage(container, name, filename, sessionId) {
+    if (name !== "generate_image" || !/^image-[A-Za-z0-9]+[.](png|jpg|webp)$/.test(filename)) return;
+    const body = document.createElement("div");
+    body.className = "body";
+    container.appendChild(body);
+    renderAssistant(body, `![Generated image](${filename})`, { sessionId });
+    const link = document.createElement("a");
+    link.href = "/api/sessions/" + encodeURIComponent(sessionId) + "/files/" + filename;
+    link.download = filename;
+    link.textContent = "Download image";
+    body.appendChild(link);
   }
 
   function shortArgs(args) {
@@ -688,7 +708,9 @@
             const card = document.createElement("div");
             card.className = "tool-approval";
             const note = document.createElement("p");
-            note.textContent = "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
+            note.textContent = cur._toolName === "generate_image"
+              ? `Send the prompt and any listed reference image to ${imageModel} for one image? Charges may apply.`
+              : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
             card.appendChild(note);
             cur._approval = card;
             const buttons = [];
@@ -733,6 +755,7 @@
               det.append(sum, body);
               if (cur._resultSlot) cur._resultSlot.replaceWith(det);
               else cur.appendChild(det);
+              if (payload.ok) showGeneratedImage(cur, cur._toolName, content, id);
             }
             view.appendChild(thinking);
             if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
