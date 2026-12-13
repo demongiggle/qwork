@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
 // ParentID is empty for a fork of the main conversation. Index is the
@@ -18,8 +20,9 @@ type Branch struct {
 }
 
 type BranchTurn struct {
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
+	Question string        `json:"question"`
+	Answer   string        `json:"answer"`
+	Messages []llm.Message `json:"messages,omitempty"`
 }
 
 var ErrBranchChanged = errors.New("follow-up changed; reload before continuing")
@@ -84,7 +87,7 @@ func (s *Store) BeginBranchTurn(id string, b Branch, prompt string) (Branch, err
 	return Branch{}, ErrBranchChanged
 }
 
-func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string) error {
+func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string, messages []llm.Message) error {
 	path, err := s.path(id)
 	if err != nil {
 		return err
@@ -95,9 +98,12 @@ func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string) 
 	if err != nil {
 		return err
 	}
-	for _, b := range all {
-		if b.ID == branchID && index >= 0 && index < len(b.Turns) && b.Turns[index].Answer == "" {
-			b.Turns[index].Answer = answer
+	for i := range all {
+		if all[i].ID == branchID && index >= 0 && index < len(all[i].Turns) && all[i].Turns[index].Answer == "" {
+			all[i].Turns[index].Answer = answer
+			if len(messages) > 0 {
+				all[i].Turns[index].Messages = append([]llm.Message(nil), messages...)
+			}
 			return s.writeBranches(path, all)
 		}
 	}

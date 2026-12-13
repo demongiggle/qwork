@@ -5,24 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DemonGiggle/qwork/internal/sessions"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/DemonGiggle/qwork/internal/agent"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/qlog"
+	"github.com/DemonGiggle/qwork/internal/sessions"
 )
-
-// Follow-ups answer questions without side effects in the parent workspace.
-type noFollowUpTools struct{}
-
-func (noFollowUpTools) Schemas() []llm.Tool        { return nil }
-func (noFollowUpTools) EnabledSchemas() []llm.Tool { return nil }
-func (noFollowUpTools) ExecuteDetailed(context.Context, llm.ToolCall) (llm.ToolResult, error) {
-	return llm.ToolResult{}, errors.New("tools are unavailable in follow-ups")
-}
 
 type followUpRequest struct {
 	BranchID string `json:"branch_id"`
@@ -68,14 +62,24 @@ func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpReq
 	}
 	var history []llm.Message
 	for _, m := range messages[:cursor.Index+1] {
-		if (m.Role == "user" || m.Role == "assistant") && len(m.ToolCalls) == 0 && m.Content != "" {
-			history = append(history, llm.Message{Role: m.Role, Content: m.Content})
+		if m.Role == "system" {
+			continue
 		}
+		history = append(history, m)
 	}
 	slices.Reverse(parts)
 	for _, turns := range parts {
 		for _, turn := range turns {
-			if turn.Answer != "" {
+			if turn.Answer == "" {
+				continue
+			}
+			if len(turn.Messages) > 0 {
+				for _, m := range turn.Messages {
+					if m.Role != "system" {
+						history = append(history, m)
+					}
+				}
+			} else {
 				history = append(history, llm.Message{Role: "user", Content: turn.Question}, llm.Message{Role: "assistant", Content: turn.Answer})
 			}
 		}
@@ -109,6 +113,12 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, 400, errors.New("enter a question"))
 		return
 	}
+	if !s.beginFollowUp(id) {
+		writeErr(w, 409, errors.New("session is being deleted"))
+		return
+	}
+	defer s.endFollowUp(id)
+
 	sess, err := s.store.Get(id)
 	if err != nil {
 		writeErr(w, 404, errors.New("original chat unavailable"))
@@ -123,6 +133,14 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		}
 		return
 	}
+	sessionTools, err := s.tools.ForSession(sess.ID)
+	if err != nil {
+		writeErr(w, 500, errors.New("could not prepare session tools"))
+		return
+	}
+	choice := s.settings.snapshot()
+	s.applyImageChoice(sessionTools, choice.Image)
+
 	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
 	if err != nil {
 		if errors.Is(err, sessions.ErrBranchChanged) {
@@ -132,28 +150,92 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		}
 		return
 	}
-	choice := s.settings.snapshot()
-	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, noFollowUpTools{}, nil, 1, "Answer the follow-up using the preceding conversation. You have text context only and cannot run tools or change files.")
+	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
+	baseLen := len(ag.Messages())
 	ag.SetThinkingLevel(choice.ThinkingLevel)
 	ag.SetSensitiveValues(s.cfg.ProviderSecrets())
+	ag.SetLogger(s.log)
+
+	start := time.Now()
+	s.log.Chatf("followup start session=%s branch=%s prompt=%q history=%d provider=%s model=%s thinking=%q",
+		id, branch.ID, qlog.Preview(in.Prompt, 120), len(history), choice.Provider, choice.Model, choice.ThinkingLevel)
+
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	enc := json.NewEncoder(w)
-	send := func(key, value string) {
-		if err := enc.Encode(map[string]string{key: value}); err == nil {
-			http.NewResponseController(w).Flush()
+	var writeMu sync.Mutex
+	sendObj := func(v any) bool {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if err := enc.Encode(v); err != nil {
+			return false
 		}
+		_ = http.NewResponseController(w).Flush()
+		return true
+	}
+	send := func(key, value string) {
+		sendObj(map[string]string{key: value})
 	}
 	send("branch_id", branch.ID)
-	answer, err := ag.RunStreaming(r.Context(), in.Prompt, func(delta string) { send("delta", delta) })
-	if err != nil || strings.TrimSpace(answer) == "" {
+
+	imageModel := sessionTools.ImageModel()
+	ag.SetToolObserver(
+		func(tc llm.ToolCall) {
+			sendObj(map[string]any{"tool_start": map[string]any{
+				"name":        tc.Name,
+				"id":          tc.ID,
+				"args":        string(tc.Arguments),
+				"image_model": imageModel,
+			}})
+		},
+		func(tc llm.ToolCall, res llm.ToolResult) {
+			sendObj(map[string]any{"tool_end": map[string]any{
+				"name":    tc.Name,
+				"id":      tc.ID,
+				"ok":      !res.IsError,
+				"content": res.Content,
+			}})
+		},
+	)
+	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
+		return s.waitScopedToolApproval(ctx, id, id+"/"+branch.ID, tc, func(event string, payload any) bool {
+			return sendObj(map[string]any{event: payload})
+		})
+	})
+
+	answer, err := ag.RunStreaming(r.Context(), in.Prompt, func(delta string) {
+		if r.Context().Err() != nil {
+			return
+		}
+		send("delta", delta)
+	})
+	turnIdx := len(branch.Turns) - 1
+	turnMsgs := ag.Messages()[baseLen:]
+	if err != nil {
+		if len(turnMsgs) > 1 {
+			_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs)
+		}
+		if r.Context().Err() != nil || isCancelErr(err) {
+			s.log.Chatf("followup cancelled session=%s branch=%s took=%s err=%v", id, branch.ID, time.Since(start).Round(time.Millisecond), err)
+			return
+		}
+		s.log.Chatf("followup error session=%s branch=%s took=%s err=%v", id, branch.ID, time.Since(start).Round(time.Millisecond), err)
+		send("error", err.Error())
+		return
+	}
+	if strings.TrimSpace(answer) == "" {
+		if len(turnMsgs) > 1 {
+			_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs)
+		}
 		send("error", fmt.Sprintf("No answer from %s. Please try again.", choice.Provider))
 		return
 	}
-	if err := s.store.FinishBranchTurn(id, branch.ID, len(branch.Turns)-1, answer); err != nil {
+	if err := s.store.FinishBranchTurn(id, branch.ID, turnIdx, answer, turnMsgs); err != nil {
 		send("error", "Could not save this answer.")
 		return
 	}
+	s.log.Chatf("followup done session=%s branch=%s answer=%dchars msgs=%d took=%s",
+		id, branch.ID, len(answer), len(turnMsgs), time.Since(start).Round(time.Millisecond))
 	send("answer", answer)
 }

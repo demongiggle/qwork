@@ -33,7 +33,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api);
+  const followUps = createFollowUps(api, { renderToolMessage, startToolCard, attachToolApproval, finishToolCard });
   const drafts = new Map();
   let draft = { text: "", files: [] };
   let submitting = null;
@@ -387,15 +387,8 @@ function setToolDebug(enabled) {
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
         showSentFiles(div, m.attachments, sessionId);
       } else if (m.role === "tool") {
-        const isErr = typeof m.content === "string" && m.content.startsWith("error:");
-        div.className = "msg tool " + (isErr ? "failed" : "done");
-        const matched = m.tool_call_id ? callById.get(m.tool_call_id) : null;
-        const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
-        setToolBadge(badge, isErr ? "failed" : "done");
-        div.append(head);
-        if (matched) div.append(toolDetails("Arguments", matched.arguments));
-        div.append(toolDetails("Result", m.content));
-        showGeneratedImage(div, m.name || matched?.name, m.content, sessionId);
+        msgsEl.appendChild(renderToolMessage(m, callById, sessionId));
+        continue;
       } else {
         div.className = "msg assistant";
         if (m.tool_calls?.length && !m.content?.trim()) continue;
@@ -408,6 +401,107 @@ function setToolDebug(enabled) {
       msgsEl.appendChild(div);
     }
     msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+
+  function renderToolMessage(m, callById, sessionId) {
+    const div = document.createElement("div");
+    const isErr = typeof m.content === "string" && m.content.startsWith("error:");
+    div.className = "msg tool " + (isErr ? "failed" : "done");
+    const matched = m.tool_call_id ? callById.get(m.tool_call_id) : null;
+    const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
+    setToolBadge(badge, isErr ? "failed" : "done");
+    div.append(head);
+    if (matched) div.append(toolDetails("Arguments", matched.arguments));
+    div.append(toolDetails("Result", m.content));
+    showGeneratedImage(div, m.name || matched?.name, m.content, sessionId);
+    return div;
+  }
+
+  function startToolCard(payload) {
+    const tool = document.createElement("div");
+    tool.className = "msg tool running";
+    const nm = payload.name || "tool";
+    const argsText = typeof payload.args === "string" ? payload.args : JSON.stringify(payload.args ?? {});
+    const { head, title, badge, info } = buildToolHeader(nm, payload.id, argsText, "running");
+    const startedAt = Date.now();
+    setToolBadge(badge, "running", 0);
+    const timer = setInterval(() => {
+      setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    const det = toolDetails("Arguments", argsText);
+    tool.append(head, det);
+    tool._titleEl = title;
+    tool._badgeEl = badge;
+    tool._info = info;
+    tool._startedAt = startedAt;
+    tool._timer = timer;
+    tool._argsDet = det;
+    tool._toolName = nm;
+    tool._imageModel = payload.image_model;
+    tool._toolId = payload.id;
+    return tool;
+  }
+
+  function attachToolApproval(cur, sessionId, payload) {
+    if (!cur || cur._toolId !== payload.id) return false;
+    const card = document.createElement("div");
+    card.className = "tool-approval";
+    const note = document.createElement("p");
+    note.textContent = cur._toolName === "generate_image"
+      ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply.`
+      : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
+    // Keep the exact proposal visible for informed consent, even outside debug mode.
+    const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
+    card.append(proposal, note);
+    cur._approval = card;
+    const buttons = [];
+    for (const [allow, label] of [[false, "Deny"], [true, "Allow once"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = async (event) => {
+        if (!event.isTrusted) return;
+        buttons.forEach(b => { b.disabled = true; });
+        try {
+          const reply = await fetch("/api/sessions/" + encodeURIComponent(sessionId) + "/tool-approval", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Qwork-Approval": "1" },
+            body: JSON.stringify({ nonce: payload.nonce, allow }),
+          });
+          if (!reply.ok) throw new Error("approval not accepted");
+          card.remove();
+        } catch {
+          note.textContent = "Approval was not accepted. The tool will not run without a valid approval.";
+          buttons.forEach(b => { b.disabled = false; });
+        }
+      };
+      buttons.push(button);
+      card.appendChild(button);
+    }
+    cur.appendChild(card);
+    return true;
+  }
+
+  function finishToolCard(cur, state, payload = null, sessionId = "") {
+    if (!cur) return;
+    cur._approval?.remove();
+    if (cur._timer) {
+      clearInterval(cur._timer);
+      cur._timer = null;
+    }
+    const sec = cur._startedAt ? Math.max(0, Math.floor((Date.now() - cur._startedAt) / 1000)) : undefined;
+    cur.classList.remove("running");
+    if (state) {
+      cur.classList.add(state);
+      if (cur._titleEl && cur._info) cur._titleEl.textContent = cur._info.doneTitle;
+      setToolBadge(cur._badgeEl, state, sec);
+    }
+    if (payload) {
+      if (cur._argsDet) cur._argsDet.open = false;
+      const content = typeof payload.content === "string" ? payload.content : "";
+      cur.append(toolDetails("Result", content));
+      if (payload.ok && sessionId) showGeneratedImage(cur, cur._toolName, content, sessionId);
+    }
   }
 
   function showGeneratedImage(container, name, filename, sessionId) {
@@ -573,22 +667,11 @@ function setToolDebug(enabled) {
     let text = "";
     let frame = 0;
     let tool = null;
-    function stopActiveTool(state) {
+    function stopActiveTool(state, payload = null) {
       if (!tool) return;
       const cur = tool;
       tool = null;
-      cur._approval?.remove();
-      if (cur._timer) {
-        clearInterval(cur._timer);
-        cur._timer = null;
-      }
-      const sec = cur._startedAt ? Math.max(0, Math.floor((Date.now() - cur._startedAt) / 1000)) : undefined;
-      cur.classList.remove("running");
-      if (state) {
-        cur.classList.add(state);
-        if (cur._titleEl && cur._info) cur._titleEl.textContent = cur._info.doneTitle;
-        setToolBadge(cur._badgeEl, state, sec);
-      }
+      finishToolCard(cur, state, payload, id);
     }
     function paint() {
       frame = 0;
@@ -679,79 +762,15 @@ function setToolDebug(enabled) {
             finishBubble();
             stopActiveTool("done");
             try { thinking.remove(); } catch {}
-            tool = document.createElement("div");
-            tool.className = "msg tool running";
-            {
-              const nm = payload.name || "tool";
-              const argsText = typeof payload.args === "string" ? payload.args : JSON.stringify(payload.args ?? {});
-              const { head, title, badge, info } = buildToolHeader(nm, payload.id, argsText, "running");
-              const startedAt = Date.now();
-              setToolBadge(badge, "running", 0);
-              const timer = setInterval(() => {
-                setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-              }, 1000);
-              const det = toolDetails("Arguments", argsText);
-              tool.append(head, det);
-              tool._titleEl = title;
-              tool._badgeEl = badge;
-              tool._info = info;
-              tool._startedAt = startedAt;
-              tool._timer = timer;
-              tool._argsDet = det;
-              tool._toolName = nm;
-              tool._imageModel = payload.image_model;
-              tool._toolId = payload.id;
-            }
+            tool = startToolCard(payload);
             view.appendChild(tool);
             if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
-          } else if (ev === "tool_approval" && tool && tool._toolId === payload.id) {
-            const cur = tool;
-            const card = document.createElement("div");
-            card.className = "tool-approval";
-            const note = document.createElement("p");
-            note.textContent = cur._toolName === "generate_image"
-              ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply.`
-              : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
-            // Keep the exact proposal visible for informed consent, even outside debug mode.
-            const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
-            card.append(proposal, note);
-            cur._approval = card;
-            const buttons = [];
-            for (const [allow, label] of [[false, "Deny"], [true, "Allow once"]]) {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.textContent = label;
-              button.onclick = async (event) => {
-                if (!event.isTrusted) return;
-                buttons.forEach(b => { b.disabled = true; });
-                try {
-                  const reply = await fetch("/api/sessions/" + encodeURIComponent(id) + "/tool-approval", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "X-Qwork-Approval": "1" },
-                    body: JSON.stringify({ nonce: payload.nonce, allow }),
-                  });
-                  if (!reply.ok) throw new Error("approval not accepted");
-                  card.remove();
-                } catch {
-                  note.textContent = "Approval was not accepted. The tool will not run without a valid approval.";
-                  buttons.forEach(b => { b.disabled = false; });
-                }
-              };
-              buttons.push(button);
-              card.appendChild(button);
+          } else if (ev === "tool_approval") {
+            if (attachToolApproval(tool, id, payload) && view.isConnected) {
+              msgsEl.scrollTop = msgsEl.scrollHeight;
             }
-            cur.appendChild(card);
-            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
           } else if (ev === "tool_end" && tool) {
-            const cur = tool;
-            const state = payload.ok ? "done" : "failed";
-            stopActiveTool(state);
-            if (cur._argsDet) cur._argsDet.open = false;
-            {
-              const content = typeof payload.content === "string" ? payload.content : "";
-              cur.append(toolDetails("Result", content));
-              if (payload.ok) showGeneratedImage(cur, cur._toolName, content, id);
-            }
+            stopActiveTool(payload.ok ? "done" : "failed", payload);
             view.appendChild(thinking);
             if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
           } else if (ev === "done") {

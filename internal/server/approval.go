@@ -19,34 +19,45 @@ import (
 const approvalTimeout = 90 * time.Second
 
 type toolApproval struct {
-	nonce    string
-	decision chan bool
-	ctx      context.Context
-	expires  time.Time
+	sessionID string
+	nonce     string
+	decision  chan bool
+	ctx       context.Context
+	expires   time.Time
 }
 
-// waitToolApproval registers only one proposal per active session. Neither the
+// waitToolApproval registers only one proposal per active run. Neither the
 // nonce nor the decision is added to the model context or persisted.
 func (s *Server) waitToolApproval(ctx context.Context, sessionID string, tc llm.ToolCall, send func(string, any) bool) bool {
+	return s.waitScopedToolApproval(ctx, sessionID, sessionID, tc, send)
+}
+
+func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, send func(string, any) bool) bool {
 	var random [24]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return false
 	}
-	pending := &toolApproval{nonce: hex.EncodeToString(random[:]), decision: make(chan bool, 1), ctx: ctx, expires: time.Now().Add(approvalTimeout)}
+	pending := &toolApproval{
+		sessionID: sessionID,
+		nonce:     hex.EncodeToString(random[:]),
+		decision:  make(chan bool, 1),
+		ctx:       ctx,
+		expires:   time.Now().Add(approvalTimeout),
+	}
 	s.mu.Lock()
 	if s.approvals == nil {
 		s.approvals = make(map[string]*toolApproval)
 	}
-	if s.approvals[sessionID] != nil {
+	if s.approvals[scope] != nil {
 		s.mu.Unlock()
 		return false
 	}
-	s.approvals[sessionID] = pending
+	s.approvals[scope] = pending
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		if s.approvals[sessionID] == pending {
-			delete(s.approvals, sessionID)
+		if s.approvals[scope] == pending {
+			delete(s.approvals, scope)
 		}
 		s.mu.Unlock()
 	}()
@@ -108,13 +119,23 @@ func (s *Server) handleToolApproval(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	s.mu.Lock()
-	pending := s.approvals[sessionID]
-	if pending == nil || pending.nonce != choice.Nonce || pending.ctx.Err() != nil || !time.Now().Before(pending.expires) {
+	var (
+		pending *toolApproval
+		key     string
+	)
+	for k, p := range s.approvals {
+		if p.sessionID == sessionID && p.nonce == choice.Nonce {
+			pending = p
+			key = k
+			break
+		}
+	}
+	if pending == nil || pending.ctx.Err() != nil || !time.Now().Before(pending.expires) {
 		s.mu.Unlock()
 		writeErr(w, http.StatusConflict, fmt.Errorf("approval expired or already answered"))
 		return
 	}
-	delete(s.approvals, sessionID)
+	delete(s.approvals, key)
 	pending.decision <- *choice.Allow
 	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)

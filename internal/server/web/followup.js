@@ -1,5 +1,5 @@
 // Branch content lives on the server. Only collapsed tabs are browser-local.
-function createFollowUps(api) {
+function createFollowUps(api, toolUI = {}) {
   const bar = document.getElementById("follow-tabs");
   const panels = document.getElementById("follow-panels");
   const popup = document.getElementById("follow-prompt");
@@ -132,6 +132,72 @@ function createFollowUps(api) {
     return tab;
   }
 
+  function appendUser(messages, text) {
+    const user = document.createElement("div");
+    user.className = "msg user";
+    user.textContent = text;
+    messages.append(user);
+    return user;
+  }
+
+  function appendAssistant(messages) {
+    const answer = document.createElement("div");
+    answer.className = "msg assistant";
+    const body = document.createElement("div");
+    body.className = "body";
+    answer.append(body);
+    messages.append(answer);
+    return {answer, body};
+  }
+
+  function renderSavedTurn(list, id, branchID, index, turn) {
+    if (turn.messages?.length) {
+      const callById = new Map();
+      for (const m of turn.messages) {
+        if (m.tool_calls) {
+          for (const tc of m.tool_calls) {
+            if (tc.id) callById.set(tc.id, tc);
+          }
+        }
+      }
+      let lastAssistant = null;
+      for (const m of turn.messages) {
+        if (m.role === "system") continue;
+        if (m.role === "user") {
+          appendUser(list, m.content || "");
+        } else if (m.role === "tool" && toolUI.renderToolMessage) {
+          list.append(toolUI.renderToolMessage(m, callById, id));
+        } else if (m.role === "assistant") {
+          if (m.tool_calls?.length && !m.content?.trim()) continue;
+          const {answer, body} = appendAssistant(list);
+          renderAssistant(body, m.content || "", {sessionId: id});
+          lastAssistant = answer;
+        }
+      }
+      if (turn.answer) {
+        if (!lastAssistant) {
+          const {answer, body} = appendAssistant(list);
+          renderAssistant(body, turn.answer, {sessionId: id});
+          lastAssistant = answer;
+        }
+        attach(lastAssistant, id, index, turn.answer, branchID);
+        return false;
+      }
+      const {body} = appendAssistant(list);
+      body.textContent = "No saved answer.";
+      return true;
+    }
+    appendUser(list, turn.question);
+    const {answer, body} = appendAssistant(list);
+    if (turn.answer) {
+      renderAssistant(body, turn.answer, {sessionId: id});
+      attach(answer, id, index, turn.answer, branchID);
+      return false;
+    }
+    body.textContent = "No saved answer.";
+    return true;
+  }
+
   async function restore(id, messages) {
     const rows = await (await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up")).json();
     if (current !== id) return;
@@ -148,12 +214,7 @@ function createFollowUps(api) {
       tab.revision = row.turns.length;
       tab.interrupted = false;
       row.turns.forEach((turn, index) => {
-        const {answer, body} = appendTurn(list, turn.question);
-        if (turn.answer) {
-          renderAssistant(body, turn.answer, {sessionId: id});
-          attach(answer, id, index, turn.answer, row.id);
-        } else {
-          body.textContent = "No saved answer.";
+        if (renderSavedTurn(list, id, row.id, index, turn)) {
           tab.interrupted = true;
         }
       });
@@ -161,32 +222,52 @@ function createFollowUps(api) {
     select(id, selected);
   }
 
-  function appendTurn(messages, prompt) {
-    const user = document.createElement("div");
-    user.className = "msg user";
-    user.textContent = prompt;
-    const answer = document.createElement("div");
-    answer.className = "msg assistant";
-    const body = document.createElement("div");
-    body.className = "body";
-    answer.append(body);
-    messages.append(user, answer);
-    return {answer, body};
-  }
-
   async function ask(tab, prompt) {
     const {panel, id, input} = tab;
     const messages = panel.querySelector(".follow-messages");
     const send = input.form.querySelector(".btn-send");
     const cancel = input.form.querySelector(".btn-cancel");
-    const {answer, body} = appendTurn(messages, prompt);
-    body.textContent = "Thinking…";
+    appendUser(messages, prompt);
+    const thinking = document.createElement("div");
+    thinking.className = "msg assistant thinking";
+    thinking.textContent = "Thinking…";
+    messages.append(thinking);
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
     send.disabled = true;
     cancel.disabled = false;
     cancel.onclick = () => tab.controller?.abort();
-    let text = "", buffer = "";
+
+    let live = null;
+    let text = "";
+    let frame = 0;
+    let tool = null;
+    let buffer = "";
+
+    const isPinned = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
+    function stopTool(state, payload = null) {
+      if (!tool) return;
+      const cur = tool;
+      tool = null;
+      toolUI.finishToolCard?.(cur, state, payload, id);
+    }
+    function paint() {
+      frame = 0;
+      if (live) {
+        const pinned = isPinned();
+        renderAssistant(live.body, text, {streaming: true, sessionId: id});
+        if (pinned) messages.scrollTop = messages.scrollHeight;
+      }
+    }
+    function finishBubble() {
+      if (!live) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      renderAssistant(live.body, text, {sessionId: id});
+      live = null;
+      text = "";
+    }
+
     try {
       const res = await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up", {
         method: "POST", headers: {"Content-Type": "application/json"},
@@ -200,6 +281,7 @@ function createFollowUps(api) {
         const lines = (buffer + value).split("\n");
         buffer = lines.pop();
         for (const line of lines) {
+          if (!line.trim()) continue;
           const part = JSON.parse(line);
           if (part.branch_id) {
             tab.branchID = part.branch_id;
@@ -208,24 +290,71 @@ function createFollowUps(api) {
             continue;
           }
           if (part.error) throw new Error(part.error);
-          const pinned = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
+          const pinned = isPinned();
+          if (part.tool_start) {
+            finishBubble();
+            stopTool("done");
+            thinking.remove();
+            if (toolUI.startToolCard) {
+              tool = toolUI.startToolCard(part.tool_start);
+              messages.append(tool);
+            }
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+            continue;
+          }
+          if (part.tool_approval) {
+            if (toolUI.attachToolApproval?.(tool, id, part.tool_approval) && pinned) {
+              messages.scrollTop = messages.scrollHeight;
+            }
+            continue;
+          }
+          if (part.tool_end) {
+            stopTool(part.tool_end.ok ? "done" : "failed", part.tool_end);
+            messages.append(thinking);
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+            continue;
+          }
           if (part.answer) {
-            renderAssistant(body, part.answer, {sessionId: id});
-            attach(answer, id, tab.revision - 1, part.answer, tab.branchID);
+            thinking.remove();
+            stopTool("done");
+            cancelAnimationFrame(frame);
+            frame = 0;
+            if (!live) live = appendAssistant(messages);
+            renderAssistant(live.body, part.answer, {sessionId: id});
+            attach(live.answer, id, tab.revision - 1, part.answer, tab.branchID);
+            live = null;
+            text = "";
             if (pinned) messages.scrollTop = messages.scrollHeight;
             return;
           }
-          text += part.delta || "";
-          body.textContent = text;
-          if (pinned) messages.scrollTop = messages.scrollHeight;
+          if (part.delta) {
+            if (!live) {
+              thinking.remove();
+              live = appendAssistant(messages);
+            }
+            text += part.delta;
+            if (!frame) frame = requestAnimationFrame(paint);
+          }
         }
       }
     } catch (err) {
       tab.interrupted = true;
-      answer.classList.add("error");
+      cancelAnimationFrame(frame);
+      frame = 0;
+      thinking.remove();
+      if (live) {
+        if (text) renderAssistant(live.body, text, {sessionId: id});
+        else live.answer.remove();
+        live = null;
+      }
+      stopTool(err.name === "AbortError" ? "cancelled" : "failed");
+      const {answer, body} = appendAssistant(messages);
+      answer.classList.add(err.name === "AbortError" ? "cancelled" : "error");
       body.textContent = err.name === "AbortError" ? "Stopped." : err.message;
       if (!input.value) input.value = prompt;
     } finally {
+      cancelAnimationFrame(frame);
+      stopTool("cancelled");
       tab.controller = null;
       cancel.onclick = null;
       cancel.disabled = true;

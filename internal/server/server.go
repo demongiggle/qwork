@@ -86,8 +86,10 @@ type Server struct {
 	locks map[string]*sync.Mutex
 	// active tracks the cancel func of the in-flight chat per session.
 	// Only one run per session at a time; a second POST /chat gets 409.
-	active    map[string]context.CancelFunc
-	approvals map[string]*toolApproval
+	active          map[string]context.CancelFunc
+	activeFollowUps map[string]int
+	deleting        map[string]bool
+	approvals       map[string]*toolApproval
 
 	mux *http.ServeMux
 }
@@ -133,10 +135,12 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	s := &Server{
 		cfg: cfg, workRoot: workRoot, version: version,
 		settings: settings, tools: reg, store: store,
-		log:    log,
-		locks:  map[string]*sync.Mutex{},
-		active: map[string]context.CancelFunc{},
-		mux:    http.NewServeMux(),
+		log:             log,
+		locks:           map[string]*sync.Mutex{},
+		active:          map[string]context.CancelFunc{},
+		activeFollowUps: map[string]int{},
+		deleting:        map[string]bool{},
+		mux:             http.NewServeMux(),
 	}
 	s.routes()
 	current := settings.snapshot()
@@ -299,6 +303,48 @@ func (s *Server) cancelRun(id string) bool {
 	}
 	cancel()
 	return true
+}
+
+func (s *Server) beginFollowUp(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleting[id] {
+		return false
+	}
+	if s.activeFollowUps == nil {
+		s.activeFollowUps = map[string]int{}
+	}
+	s.activeFollowUps[id]++
+	return true
+}
+
+func (s *Server) endFollowUp(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeFollowUps[id] <= 1 {
+		delete(s.activeFollowUps, id)
+		return
+	}
+	s.activeFollowUps[id]--
+}
+
+func (s *Server) beginDelete(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeFollowUps[id] > 0 || s.deleting[id] {
+		return false
+	}
+	if s.deleting == nil {
+		s.deleting = map[string]bool{}
+	}
+	s.deleting[id] = true
+	return true
+}
+
+func (s *Server) endDelete(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.deleting, id)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -494,6 +540,12 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer lk.Unlock()
+		if !s.beginDelete(id) {
+			s.log.Sessionf("delete id=%s followup-busy", id)
+			writeErr(w, 409, fmt.Errorf("follow-up is running for session %q; stop it first", id))
+			return
+		}
+		defer s.endDelete(id)
 		if _, err := s.store.Get(id); err != nil {
 			s.log.Sessionf("delete id=%s missing err=%v", id, err)
 			writeErr(w, 404, err)

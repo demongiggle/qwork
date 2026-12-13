@@ -68,10 +68,12 @@ and press Enter to open a saved tab above the conversation. Shift+Enter
 adds a line. Continue in that tab, branch again from a reply, or choose
 **Main chat** to return to your draft.
 
-Each tab uses the conversation text through the selected reply and its own
-follow-ups. It cannot run tools or access files. Questions and completed
-answers survive reloads and restarts. The × hides a tab in this browser.
-Use **Reopen…** to bring it back. Deleting the main chat deletes its branches.
+Each tab uses the conversation context through the selected reply (including
+prior tool calls and attachments) plus its own follow-ups, and can run the
+session's tools with the same approval flow as the main chat. Questions, tool
+calls, and completed answers survive reloads and restarts. The × hides a tab in
+this browser. Use **Reopen…** to bring it back. Deleting the main chat deletes
+its branches.
 
 The server stores branches in `.qwork/sessions/<session-id>.json.branches`.
 Each branch has an ID, creation time, parent branch ID and zero-based fork
