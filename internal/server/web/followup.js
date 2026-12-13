@@ -70,21 +70,11 @@ function createFollowUps(api) {
     } catch { /* The server still retains the branch. */ }
   }
 
-  function place() {
-    if (!popup.open) return;
-    const r = source.icon.getBoundingClientRect();
-    const space = innerHeight - popup.offsetHeight - 8;
-    popup.style.left = Math.max(8, Math.min(r.left, innerWidth - popup.offsetWidth - 8)) + "px";
-    popup.style.top = Math.max(8, Math.min(space, r.bottom + 6 <= space
-      ? r.bottom + 6 : r.top - popup.offsetHeight - 6)) + "px";
-  }
-
   function attach(div, id, index, reply, parentID = "") {
     const icon = button("", "Ask a follow-up", () => {
-      source = {icon, id, index, reply, parentID};
+      source = {id, index, reply, parentID};
       question.value = "";
       popup.showModal();
-      place();
       question.focus();
     });
     icon.className = "follow-icon";
@@ -93,7 +83,6 @@ function createFollowUps(api) {
   }
 
   popup.addEventListener("close", () => { source = null; });
-  window.addEventListener("resize", place);
   popup.querySelector("button").onclick = () => popup.close();
   question.onkeydown = enterToSend;
   popup.querySelector("form").onsubmit = event => {
@@ -165,7 +154,6 @@ function createFollowUps(api) {
       });
     }
     select(id, selected);
-    if (popup.open) place();
   }
 
   function appendTurn(messages, prompt) {
