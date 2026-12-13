@@ -45,11 +45,21 @@ api_key = ""      # empty = env fallback
 api_key_path = "" # one-line key file (beats env; conflicts with api_key)
 base_url = ""     # empty = provider default
 thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
+# [image_gen]
+# provider = "openai" # or "gemini"
+# [image_gen.openai]
+# model = "gpt-image-1.5"
+# api_key_env = "QWORK_IMAGE_OPENAI_KEY"
+# [image_gen.gemini]
+# model = "gemini-3.1-flash-image"
+# api_key_env = "QWORK_IMAGE_GEMINI_KEY"
 ```
 
 Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
 
 `api_key_path` (in `[provider]` and `[providers.<name>]`) points at a plain-text/UTF-8 file holding a single line with the API key. The file is read once at startup, so `qwork.toml` itself then holds no secret: relative paths resolve against the `qwork.toml` directory (for the default `./qwork.toml` that is the launch directory), `~`, `$VAR`/`${VAR}` and `%VAR%` are expanded, and absolute paths are allowed on Linux and Windows (constitution Article 5 exception; qwork only reads the file, it never writes state there). Precedence per provider: `api_key_path` file > provider env vars (`OPENAI_API_KEY`, `OPENCODE_API_KEY`/`QWORK_API_KEY`, `OLLAMA_API_KEY`); setting both `api_key` and `api_key_path` is a config error, and a missing, unreadable or empty key file fails startup with the path named (never the contents) instead of falling back. All configured providers' key files are read at startup, even ones not selected this run. Unset/empty expansion variables, `~user` forms, and Windows drive-relative or drive-less rooted paths are errors rather than guesses. On Windows always use a single-quoted literal path such as `'%USERPROFILE%\.qwork\openai.key'` (double-quoted values process `\n`/`\t` escapes and can mangle backslashes); on Linux `'~/keys/openai.key'` works. Add the key file to `.gitignore` — only `./qwork.toml` is ignored by default — and keep it out of shared directories.
+
+Optional `[image_gen]` selects an independent image provider (`openai` or `gemini`), and `[image_gen.<name>]` blocks set that provider's `model` and `api_key_env`. Image keys are env-only — there is no `api_key` or `api_key_path` for image providers — read once at startup from the named environment variable (trimmed; unset or empty means no key is configured). Unknown `[image_gen]` sections or keys fail like other unknown keys. Image keys stay on the server and never appear in `/api/config`.
 
 The web composer uses the `[provider]` entry as its initial choice. Add a section such as `[providers.ollama]` to offer another connection. The picker fetches each provider’s model list on first use and shares it across chats until qwork exits. The `model` setting chooses the default. See [qwork.toml.example](../qwork.toml.example).
 
