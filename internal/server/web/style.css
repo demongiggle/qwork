@@ -207,16 +207,9 @@ body {
   display: inline-block;
   animation: qwork-spin .75s linear infinite;
 }
-.tool-call-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-}
-.tool-call-row svg {
-  flex-shrink: 0;
-  color: var(--muted);
-}
+:root:not(.tool-debug) .debug-only { display: none; }
+.tool-sub:not(.debug-only) { white-space: normal; overflow-wrap: anywhere; }
+.tool-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes qwork-spin {
   to { transform: rotate(360deg); }
 }

@@ -1,6 +1,14 @@
 // qwork web client — vanilla JS, no CDN, works offline.
 // Talks to the local server only (same origin, localhost).
+function setToolDebug(enabled) {
+  document.documentElement.classList.toggle("tool-debug", enabled);
+  try { localStorage.setItem("qwork.toolDebug", String(enabled)); } catch {}
+}
+
 (() => {
+  try {
+    document.documentElement.classList.toggle("tool-debug", localStorage.getItem("qwork.toolDebug") === "true");
+  } catch {}
   const $ = (id) => document.getElementById(id);
   const listEl = $("session-list");
   const msgsEl = $("messages");
@@ -128,23 +136,6 @@
     }[c]));
   }
 
-  // Tiny markdown-lite: ``` blocks, `inline`, line breaks. No deps.
-  function renderLite(s) {
-    const text = String(s ?? "");
-    const parts = text.split("```");
-    let out = "";
-    for (let i = 0; i < parts.length; i++) {
-      if (i % 2 === 1) {
-        out += "<pre><code>" + esc(parts[i].replace(/^\n/, "")) + "</code></pre>";
-      } else {
-        let t = esc(parts[i]);
-        t = t.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-        t = t.replace(/\n/g, "<br>");
-        out += t;
-      }
-    }
-    return out;
-  }
 
   function fmtTime(iso) {
     try {
@@ -241,8 +232,21 @@
       const parts = String(p).replace(/\\/g, "/").split("/");
       return parts[parts.length - 1] || String(p);
     };
+    if (nm === "web_search") {
+      return { cat: "search", title: "Searching the web", doneTitle: "Web search", detail: typeof args.query === "string" ? args.query : "" };
+    }
+    if (nm === "web_fetch") {
+      let site = "";
+      try { site = new URL(args.url).hostname; } catch {}
+      return { cat: "download", title: "Reading web page", doneTitle: "Read web page", detail: site };
+    }
+    if (nm === "view_image" || nm === "preview_html") {
+      const image = nm === "view_image";
+      return { cat: "read", title: image ? "Viewing image" : "Previewing page",
+        doneTitle: image ? "Viewed image" : "Previewed page", detail: fileBase(args.path) };
+    }
     if (nm === "generate_image") {
-      return { cat: "write", title: args.reference ? "Editing image" : "Generating image", doneTitle: args.reference ? "Edited image" : "Generated image" };
+      return { cat: "write", detail: fileBase(args.reference) || args.aspect_ratio, title: args.reference ? "Editing image" : "Generating image", doneTitle: args.reference ? "Edited image" : "Generated image" };
     }
     if (nm === "read") {
       const f = fileBase(args.path);
@@ -291,7 +295,9 @@
       }
       return { cat: "shell", title: "Running command", doneTitle: "Shell command" };
     }
-    return { cat: "tool", title: `Running ${name || "tool"}`, doneTitle: name || "Tool" };
+    const label = nm.replace(/[_-]+/g, " ").trim() || "tool";
+    return { cat: "tool", title: `Running ${label}`, doneTitle: label[0].toUpperCase() + label.slice(1) };
+
   }
 
   function fmtElapsed(sec) {
@@ -313,10 +319,17 @@
     const title = document.createElement("div");
     title.className = "tool-title";
     title.textContent = state === "running" ? info.title : info.doneTitle;
+    meta.append(title);
+    if (info.detail) {
+      const detail = document.createElement("div");
+      detail.className = "tool-sub";
+      detail.textContent = info.detail;
+      meta.append(detail);
+    }
     const sub = document.createElement("div");
-    sub.className = "tool-sub";
+    sub.className = "tool-sub debug-only";
     sub.textContent = id ? `${name || "tool"} · ${id}` : (name || "tool");
-    meta.append(title, sub);
+    meta.append(sub);
     head.append(icon, meta);
     let badge = null;
     if (state) {
@@ -379,27 +392,14 @@
         const matched = m.tool_call_id ? callById.get(m.tool_call_id) : null;
         const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
         setToolBadge(badge, isErr ? "failed" : "done");
-        const det = document.createElement("details");
-        const sum = document.createElement("summary");
-        sum.textContent = `Result (${(m.content || "").length} chars)`;
-        const body = document.createElement("div");
-        body.className = "body";
-        body.innerHTML = renderLite(m.content);
-        det.append(sum, body);
-        div.append(head, det);
+        div.append(head);
+        if (matched) div.append(toolDetails("Arguments", matched.arguments));
+        div.append(toolDetails("Result", m.content));
         showGeneratedImage(div, m.name || matched?.name, m.content, sessionId);
       } else {
         div.className = "msg assistant";
-        let inner = `<div class="role">assistant</div><div class="body"></div>`;
-        if (m.tool_calls && m.tool_calls.length) {
-          inner += `<details><summary>Tool calls ×${m.tool_calls.length}</summary><div class="body">` +
-            m.tool_calls.map((tc) => {
-              const info = classifyTool(tc.name, tc.arguments);
-              return `<div class="tool-call-row">${TOOL_ICONS[info.cat] || TOOL_ICONS.tool}<span>${esc(`${tc.name} ${shortArgs(tc.arguments)}`)}</span></div>`;
-            }).join("") +
-            `</div></details>`;
-        }
-        div.innerHTML = inner;
+        if (m.tool_calls?.length && !m.content?.trim()) continue;
+        div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
         renderAssistant(div.querySelector(".body"), m.content, { sessionId });
         if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
           followUps.attach(div, sessionId, index, m.content);
@@ -423,11 +423,17 @@
     body.appendChild(link);
   }
 
-  function shortArgs(args) {
-    try {
-      const s = typeof args === "string" ? args : JSON.stringify(args);
-      return s.length > 160 ? s.slice(0, 160) + "…" : s;
-    } catch { return ""; }
+  function toolDetails(label, value) {
+    const det = document.createElement("details");
+    det.className = "debug-only";
+    const sum = document.createElement("summary");
+    sum.textContent = label;
+    const pre = document.createElement("pre");
+    const raw = typeof value === "string" ? value : JSON.stringify(value ?? {});
+    pre.textContent = raw.replace(/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu,
+      c => "\\u" + c.codePointAt(0).toString(16).padStart(4, "0"));
+    det.append(sum, pre);
+    return det;
   }
 
   async function loadSessions(selectFirst) {
@@ -684,29 +690,14 @@
               const timer = setInterval(() => {
                 setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
               }, 1000);
-              const det = document.createElement("details");
-              det.open = true;
-              const sum = document.createElement("summary");
-              sum.textContent = `Arguments — click to collapse`;
-              const body = document.createElement("div");
-              body.className = "body";
-              const pre = document.createElement("pre");
-              const code = document.createElement("code");
-              code.textContent = argsText.replace(/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, c =>
-                "\\u" + c.codePointAt(0).toString(16).padStart(4, "0"));
-              pre.appendChild(code);
-              body.appendChild(pre);
-              det.append(sum, body);
-              const slot = document.createElement("div");
-              slot.className = "tool-result";
-              tool.append(head, det, slot);
+              const det = toolDetails("Arguments", argsText);
+              tool.append(head, det);
               tool._titleEl = title;
               tool._badgeEl = badge;
               tool._info = info;
               tool._startedAt = startedAt;
               tool._timer = timer;
               tool._argsDet = det;
-              tool._resultSlot = slot;
               tool._toolName = nm;
               tool._imageModel = payload.image_model;
               tool._toolId = payload.id;
@@ -721,7 +712,9 @@
             note.textContent = cur._toolName === "generate_image"
               ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply.`
               : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
-            card.appendChild(note);
+            // Keep the exact proposal visible for informed consent, even outside debug mode.
+            const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
+            card.append(proposal, note);
             cur._approval = card;
             const buttons = [];
             for (const [allow, label] of [[false, "Deny"], [true, "Allow once"]]) {
@@ -756,15 +749,7 @@
             if (cur._argsDet) cur._argsDet.open = false;
             {
               const content = typeof payload.content === "string" ? payload.content : "";
-              const det = document.createElement("details");
-              const sum = document.createElement("summary");
-              sum.textContent = `Result (${content.length} chars) — click to expand`;
-              const body = document.createElement("div");
-              body.className = "body";
-              body.innerHTML = renderLite(content);
-              det.append(sum, body);
-              if (cur._resultSlot) cur._resultSlot.replaceWith(det);
-              else cur.appendChild(det);
+              cur.append(toolDetails("Result", content));
               if (payload.ok) showGeneratedImage(cur, cur._toolName, content, id);
             }
             view.appendChild(thinking);
@@ -1005,6 +990,7 @@ function setupSettings(api, picker, version) {
       const next = await (await api("/api/config")).json();
       if (ticket !== loading) return;
       config = next;
+      field("debug").checked = document.documentElement.classList.contains("tool-debug");
       provider.replaceChildren(...config.providers.map(p => new Option(names[p.name] || p.name, p.name)));
       provider.value = config.provider;
       const fallback = config.image_default || "Off";
@@ -1043,6 +1029,7 @@ function setupSettings(api, picker, version) {
     field("error").textContent = "";
     try {
       await api("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)});
+      setToolDebug(field("debug").checked);
       await picker.refresh();
       page.close();
     } catch (e) {

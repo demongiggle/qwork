@@ -27,7 +27,7 @@
       <div id="chat-title">Select or start a new chat</div>
       <div class="header-actions">
         <button id="btn-rename" title="Rename" disabled>Rename</button>
-        <button id="btn-raw" title="Download raw debug JSON (prompts, thinking level, tool calls)" disabled>Raw</button>
+        <button id="btn-raw" class="debug-only" title="Download raw debug JSON (prompts, thinking level, tool calls)" disabled>Raw</button>
         <button id="btn-delete" title="Delete" disabled>Delete</button>
       </div>
     </header>
@@ -104,6 +104,11 @@
           <h2>Image generation</h2>
           <label>Provider and model<select id="settings-image"></select></label>
           <p id="settings-image-note"></p>
+        </section>
+        <section>
+          <h2>Developer</h2>
+          <label>Debug mode<input type="checkbox" id="settings-debug"></label>
+          <p>Show tool names, call IDs, arguments and results in this browser.</p>
         </section>
       </fieldset>
       <section>
