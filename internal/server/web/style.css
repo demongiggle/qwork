@@ -509,3 +509,46 @@ body {
   border-radius: 50%;
   background: #15803d;
 }
+
+#btn-settings {
+  display: flex; align-items: center; gap: 9px; width: 100%; margin: 0 0 5px;
+  background: transparent; color: var(--text); border: 0; border-radius: 8px;
+  padding: 9px 6px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+#btn-settings:hover { background: #dededc; }
+#settings-page {
+  width: min(600px, 96vw); max-width: none; max-height: none;
+  padding: 0; border: 0; border-radius: 16px; color: var(--text);
+  background: var(--panel); box-shadow: 0 18px 70px #1c19172b;
+}
+#settings-page::backdrop { background: #1c19175c; }
+#settings-form { display: flex; flex-direction: column; max-height: 92dvh; }
+#settings-form header, #settings-form footer, #settings-form section div,
+#settings-form label { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#settings-form header, #settings-form footer { padding: 16px 24px; }
+#settings-form header { border-bottom: 1px solid var(--border); }
+#settings-form footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+#settings-form h1 { margin: 0; font-size: 21px; }
+#settings-form h2 { margin: 0 0 14px; font-size: 16px; }
+.settings-content { overflow: auto; padding: 18px 24px; font-size: 14px; }
+#settings-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#settings-form section { margin-top: 20px; }
+#settings-form section + section, #settings-fields + section { padding-top: 18px; border-top: 1px solid var(--border); }
+#settings-form label, #settings-form section div { margin: 10px 0; }
+#settings-form strong { font-weight: 500; overflow-wrap: anywhere; }
+#settings-form p { margin: 0; font-size: 13px; color: #57534e; line-height: 1.5; }
+#settings-form #settings-error:not(:empty) { margin-top: 12px; color: #b91c1c; }
+#settings-form button, #settings-form select {
+  border: 1px solid #d6d3d1; border-radius: 8px; background: white;
+  padding: 9px 12px; color: inherit; font: inherit; cursor: pointer;
+}
+#settings-form select { width: 58%; min-width: 0; text-overflow: ellipsis; }
+#settings-form #settings-close { border: none; font-size: 22px; padding: 1px 7px; }
+#settings-form #settings-save { background: var(--accent); border-color: var(--accent); color: white; }
+#settings-form :disabled { cursor: default; opacity: .6; }
+@media (max-width: 530px) {
+  #settings-form label { align-items: stretch; flex-direction: column; gap: 6px; }
+  #settings-form select { width: 100%; }
+  #settings-page { width: 100vw; border-radius: 0; }
+  #settings-form { max-height: 100dvh; }
+}

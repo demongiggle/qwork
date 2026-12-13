@@ -61,6 +61,17 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
+## Settings
+
+Open **Settings** at the bottom of the sidebar or visit `/#settings`. Choose
+the chat provider, model and thinking level, then select **Save changes**.
+The workspace remembers these choices in `.qwork/selection.json`. Messages
+already running keep their original settings.
+
+For image generation, choose a configured provider and model, **Off**, or
+**Use config** to follow `qwork.toml`. If a pinned model becomes unavailable,
+generation stays off until you choose another option. Keys stay on the server.
+
 ## Image generation
 
 Enable the optional `[image_gen]` section and the matching provider block in
