@@ -61,6 +61,24 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
+## Follow-up tabs
+
+Click the speech bubble with a plus below an assistant reply. Type a question
+and press Enter to open a saved tab above the conversation. Shift+Enter
+adds a line. Continue in that tab, branch again from a reply, or choose
+**Main chat** to return to your draft.
+
+Each tab uses the conversation text through the selected reply and its own
+follow-ups. It cannot run tools or access files. Questions and completed
+answers survive reloads and restarts. The × hides a tab in this browser.
+Use **Reopen…** to bring it back. Deleting the main chat deletes its branches.
+
+The server stores branches in `.qwork/sessions/<session-id>.json.branches`.
+Each branch has an ID, creation time, parent branch ID and zero-based fork
+index. An empty parent points to a message in the main chat. Otherwise the
+index identifies a turn in the parent branch. Only new turns are stored.
+Branches never appear as separate sidebar sessions.
+
 ## Settings
 
 Open **Settings** at the bottom of the sidebar or visit `/#settings`. Choose

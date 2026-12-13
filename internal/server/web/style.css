@@ -552,3 +552,48 @@ body {
   #settings-page { width: 100vw; border-radius: 0; }
   #settings-form { max-height: 100dvh; }
 }
+
+/* Follow-up branches share the chat palette but own their scroll containers. */
+#main.in-follow-up :is(#messages, #composer, #hint, .header-actions),
+#follow-tabs[hidden], .follow-panel[hidden], #main:not(.in-follow-up) #follow-panels { display: none; }
+#follow-tabs {
+  display: flex; gap: 6px; padding: 8px 16px 0; overflow-x: auto; flex: none;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+#follow-tabs > div { display: flex; flex: none; }
+#follow-tabs button, .follow-icon, #follow-prompt button, .follow-panel form button {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #57534e; background: transparent; border: none; border-radius: 7px;
+  padding: 7px; cursor: pointer; font: inherit;
+}
+#follow-tabs button { display: block; flex: none; max-width: min(220px, 40vw);
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px;
+  border-radius: 6px 6px 0 0; padding: 9px; }
+#follow-tabs button:hover, .follow-icon:hover, #follow-prompt button:hover { background: var(--bg); color: var(--text); }
+#follow-tabs button[aria-pressed=true] { color: var(--text); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+.follow-icon { margin: 5px 0 -5px -5px; vertical-align: middle; }
+#follow-prompt {
+  position: fixed; inset: 0; margin: auto; padding: 12px 14px; width: min(410px, 96vw);
+  max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); color: var(--text);
+  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 34px #1c191724;
+}
+#follow-prompt::backdrop { background: #1c19170a; }
+.follow-heading, .follow-submit, .follow-panel form { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.follow-heading { font-size: 14px; }
+.follow-submit small { color: var(--muted); }
+#follow-prompt textarea, .follow-panel textarea {
+  font: inherit; line-height: 1.5; color: inherit; width: 100%; resize: vertical;
+  max-height: 25dvh; border: none; outline: none; padding: 8px 0; min-width: 0;
+}
+#follow-prompt button[type=submit], .follow-panel form button { background: var(--accent); color: white; font-size: 14px; padding: 8px 14px; }
+#follow-panels, .follow-panel, .follow-messages { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.follow-source { margin: 12px 16px 0; font-size: 13px; color: #57534e; overflow: auto; max-height: 30vh; }
+.follow-source summary { cursor: pointer; }
+.follow-source div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-left: 2px solid #a8a29e; }
+.follow-messages { padding: 16px; gap: 12px; overflow: auto; }
+.follow-panel form { background: var(--panel); padding: 8px 12px; border: 1px solid #d6d3d1; margin: 0 16px 16px; border-radius: 12px; }
+.follow-panel form:focus-within, #follow-prompt:focus-within { border-color: #a8a29e; }
+#follow-tabs select {
+  max-width: 170px; margin: 3px 0 5px auto; padding: 4px 8px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+}

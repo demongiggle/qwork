@@ -31,6 +31,8 @@
         <button id="btn-delete" title="Delete" disabled>Delete</button>
       </div>
     </header>
+    <nav id="follow-tabs" aria-label="Conversation tabs" hidden></nav>
+    <div id="follow-panels"></div>
     <div id="messages" aria-live="polite"></div>
     <footer id="composer">
       <div id="attachment-list" aria-label="Selected files"></div>
@@ -78,6 +80,13 @@
     <div id="hint"><span id="image-state" hidden>Image generation enabled</span>Put inputs in workspace/ and find results there. Scratch files go in tmp/. Reusable scripts live in tools/.</div>
   </main>
 </div>
+<dialog id="follow-prompt" aria-labelledby="follow-heading">
+  <form>
+    <div class="follow-heading"><strong id="follow-heading">Ask a follow-up</strong><button type="button" aria-label="Dismiss">×</button></div>
+    <textarea rows="3" aria-label="Follow-up question" placeholder="Ask about this reply…" autofocus required></textarea>
+    <div class="follow-submit"><small>Opens in a saved tab</small><button type="submit">Ask</button></div>
+  </form>
+</dialog>
 <dialog id="settings-page" aria-labelledby="settings-title">
   <form id="settings-form">
     <header><h1 id="settings-title">Settings</h1><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
@@ -110,6 +119,7 @@
 <script src="/markdown-it-15.0.3.min.js"></script>
 <script src="/rich.js"></script>
 <script src="/picker.js"></script>
+<script src="/followup.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

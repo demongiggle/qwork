@@ -180,7 +180,11 @@ func (s *Store) Save(sess *Session) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, sess.ID+".*.tmp")
+	return s.writeAtomic(p, data)
+}
+
+func (s *Store) writeAtomic(p string, data []byte) error {
+	tmp, err := os.CreateTemp(s.dir, filepath.Base(p)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -276,6 +280,9 @@ func (s *Store) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.Remove(p + ".branches"); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}
