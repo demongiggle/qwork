@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DemonGiggle/qwork/internal/sessions"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/DemonGiggle/qwork/internal/agent"
@@ -23,20 +25,78 @@ func (noFollowUpTools) ExecuteDetailed(context.Context, llm.ToolCall) (llm.ToolR
 }
 
 type followUpRequest struct {
-	Index  int    `json:"index"`
-	Prompt string `json:"prompt"`
-	Turns  []struct {
-		Question string `json:"question"`
-		Answer   string `json:"answer"`
-	} `json:"turns"`
+	BranchID string `json:"branch_id"`
+	ParentID string `json:"parent_id"`
+	Index    int    `json:"index"`
+	Revision int    `json:"revision"`
+	Prompt   string `json:"prompt"`
 }
 
-// The client holds only its own tab's turns. Resolve the original branch
-// point from the stored transcript, without saving or touching the session.
+// Walk up to the main reply, then replay only the selected prefix of
+// each ancestor. Later answers and sibling branches never enter context.
+func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpRequest) (sessions.Branch, []llm.Message, error) {
+	byID := make(map[string]sessions.Branch, len(all))
+	for _, b := range all {
+		byID[b.ID] = b
+	}
+	branch := sessions.Branch{ParentID: in.ParentID, Index: in.Index}
+	if in.BranchID != "" {
+		var ok bool
+		branch, ok = byID[in.BranchID]
+		if !ok || len(branch.Turns) != in.Revision {
+			return branch, nil, sessions.ErrBranchChanged
+		}
+	}
+	invalid := errors.New("select a completed assistant reply")
+	parts := [][]sessions.BranchTurn{branch.Turns}
+	cursor := branch
+	for cursor.ParentID != "" {
+		parent, ok := byID[cursor.ParentID]
+		i := cursor.Index
+		if !ok || i < 0 || i >= len(parent.Turns) || parent.Turns[i].Answer == "" || len(parts) > len(all) {
+			return branch, nil, invalid
+		}
+		parts = append(parts, parent.Turns[:i+1])
+		cursor = parent
+	}
+	if cursor.Index < 0 || cursor.Index >= len(messages) {
+		return branch, nil, invalid
+	}
+	anchor := messages[cursor.Index]
+	if anchor.Role != "assistant" || len(anchor.ToolCalls) > 0 || strings.TrimSpace(anchor.Content) == "" {
+		return branch, nil, invalid
+	}
+	var history []llm.Message
+	for _, m := range messages[:cursor.Index+1] {
+		if (m.Role == "user" || m.Role == "assistant") && len(m.ToolCalls) == 0 && m.Content != "" {
+			history = append(history, llm.Message{Role: m.Role, Content: m.Content})
+		}
+	}
+	slices.Reverse(parts)
+	for _, turns := range parts {
+		for _, turn := range turns {
+			if turn.Answer != "" {
+				history = append(history, llm.Message{Role: "user", Content: turn.Question}, llm.Message{Role: "assistant", Content: turn.Answer})
+			}
+		}
+	}
+	return branch, history, nil
+}
+
 func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		writeErr(w, 405, errors.New("POST required"))
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET, POST")
+		writeErr(w, 405, errors.New("method not allowed"))
+		return
+	}
+	all, err := s.store.Branches(id)
+	if err != nil {
+		writeErr(w, 404, errors.New("could not load follow-ups"))
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, 200, all)
 		return
 	}
 	var in followUpRequest
@@ -54,23 +114,23 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, 404, errors.New("original chat unavailable"))
 		return
 	}
-	if in.Index < 0 || in.Index >= len(sess.Messages) {
-		writeErr(w, 400, errors.New("unknown reply"))
-		return
-	}
-	anchor := sess.Messages[in.Index]
-	if anchor.Role != "assistant" || len(anchor.ToolCalls) > 0 || strings.TrimSpace(anchor.Content) == "" {
-		writeErr(w, 400, errors.New("select a completed assistant reply"))
-		return
-	}
-	var history []llm.Message
-	for _, m := range sess.Messages[:in.Index+1] {
-		if (m.Role == "user" || m.Role == "assistant") && len(m.ToolCalls) == 0 && m.Content != "" {
-			history = append(history, llm.Message{Role: m.Role, Content: m.Content})
+	branch, history, err := branchHistory(sess.Messages, all, in)
+	if err != nil {
+		if errors.Is(err, sessions.ErrBranchChanged) {
+			writeErr(w, 409, err)
+		} else {
+			writeErr(w, 400, err)
 		}
+		return
 	}
-	for _, turn := range in.Turns {
-		history = append(history, llm.Message{Role: "user", Content: turn.Question}, llm.Message{Role: "assistant", Content: turn.Answer})
+	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
+	if err != nil {
+		if errors.Is(err, sessions.ErrBranchChanged) {
+			writeErr(w, 409, err)
+		} else {
+			writeErr(w, 500, errors.New("could not save question"))
+		}
+		return
 	}
 	choice := s.settings.snapshot()
 	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, noFollowUpTools{}, nil, 1, "Answer the follow-up using the preceding conversation. You have text context only and cannot run tools or change files.")
@@ -85,9 +145,14 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			http.NewResponseController(w).Flush()
 		}
 	}
+	send("branch_id", branch.ID)
 	answer, err := ag.RunStreaming(r.Context(), in.Prompt, func(delta string) { send("delta", delta) })
 	if err != nil || strings.TrimSpace(answer) == "" {
 		send("error", fmt.Sprintf("No answer from %s. Please try again.", choice.Provider))
+		return
+	}
+	if err := s.store.FinishBranchTurn(id, branch.ID, len(branch.Turns)-1, answer); err != nil {
+		send("error", "Could not save this answer.")
 		return
 	}
 	send("answer", answer)

@@ -1,5 +1,4 @@
-// Temporary branches live only in this page. Each owns its input, scroll
-// position and fetch, independent of the main chat's streaming lifecycle.
+// Branch content lives on the server. Only collapsed tabs are browser-local.
 function createFollowUps(api) {
   const bar = document.getElementById("follow-tabs");
   const panels = document.getElementById("follow-panels");
@@ -32,11 +31,27 @@ function createFollowUps(api) {
     const home = button("Main chat", "Main chat", () => select(id));
     home.setAttribute("aria-pressed", String(!tab));
     bar.replaceChildren(home);
+    const hidden = document.createElement("select");
+    hidden.setAttribute("aria-label", "Reopen follow-up");
+    hidden.add(new Option("Reopen…", ""));
+    const folded = [];
     for (const item of tabs) {
       item.panel.hidden = item !== tab;
       if (item.id !== id) continue;
+      if (item.folded) {
+        folded.push(item);
+        hidden.add(new Option(item.open.title, String(folded.length)));
+        continue;
+      }
       item.open.setAttribute("aria-pressed", String(item === tab));
       bar.append(item.group);
+    }
+    if (folded.length) {
+      hidden.onchange = () => {
+        const item = folded[Number(hidden.value) - 1];
+        if (item) { fold(item, false); select(id, item); }
+      };
+      bar.append(hidden);
     }
     bar.hidden = bar.children.length === 1;
     if (tab) {
@@ -45,12 +60,14 @@ function createFollowUps(api) {
     }
   }
 
-  function close(tab) {
-    tab.controller?.abort();
-    tabs.delete(tab);
-    tab.panel.remove();
-    tab.group.remove();
-    if (current === tab.id) select(current, selected === tab ? null : selected);
+  function fold(tab, value) {
+    tab.folded = value;
+    if (!tab.branchID) return;
+    const key = "qwork.fold." + tab.branchID;
+    try {
+      if (value) localStorage.setItem(key, "1");
+      else localStorage.removeItem(key);
+    } catch { /* The server still retains the branch. */ }
   }
 
   function place() {
@@ -62,10 +79,9 @@ function createFollowUps(api) {
       ? r.bottom + 6 : r.top - popup.offsetHeight - 6)) + "px";
   }
 
-  function attach(div, id, index, reply, turns = []) {
-    const count = turns.length;
+  function attach(div, id, index, reply, parentID = "") {
     const icon = button("", "Ask a follow-up", () => {
-      source = {icon, id, index, reply, turns: turns.slice(0, count)};
+      source = {icon, id, index, reply, parentID};
       question.value = "";
       popup.showModal();
       place();
@@ -84,8 +100,14 @@ function createFollowUps(api) {
     event.preventDefault();
     const prompt = question.value.trim();
     if (!prompt) return;
-    const {id, index, reply, turns} = source;
+    const {id, index, reply, parentID} = source;
     popup.close();
+    const tab = createTab(id, index, reply, parentID, prompt);
+    select(id, tab);
+    ask(tab, prompt);
+  };
+
+  function createTab(id, index, reply, parentID, prompt, branchID = "") {
     const panel = document.createElement("section");
     panel.className = "follow-panel";
     panel.innerHTML = `<details class="follow-source"><summary>Original reply</summary><div></div></details>
@@ -95,9 +117,13 @@ function createFollowUps(api) {
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
-    const tab = {id, index, group, panel, input, turns};
+    const tab = {id, index, group, panel, input, parentID, branchID, revision: 0};
+    try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
     tab.open = button(prompt, prompt, () => select(id, tab));
-    group.append(tab.open, button("×", "Close follow-up: " + prompt, () => close(tab)));
+    group.append(tab.open, button("×", "Hide follow-up: " + prompt, () => {
+      fold(tab, true);
+      select(id, selected === tab ? null : selected);
+    }));
     input.onkeydown = enterToSend;
     input.form.onsubmit = event => {
       event.preventDefault();
@@ -109,14 +135,40 @@ function createFollowUps(api) {
     };
     tabs.add(tab);
     panels.append(panel);
-    select(id, tab);
-    ask(tab, prompt);
-  };
+    return tab;
+  }
 
-  async function ask(tab, prompt) {
-    const {panel, id, input} = tab;
-    const messages = panel.querySelector(".follow-messages");
-    const submit = input.form.querySelector("button");
+  async function restore(id, messages) {
+    const rows = await (await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up")).json();
+    if (current !== id) return;
+    const byID = new Map(rows.map(row => [row.id, row]));
+    for (const row of rows) {
+      const reply = row.parent_id ? byID.get(row.parent_id)?.turns[row.index]?.answer : messages[row.index]?.content;
+      if (!row.turns.length || !reply) continue;
+      let tab = [...tabs].find(t => t.id === id && t.branchID === row.id);
+      if (tab?.controller) continue;
+      if (!tab) tab = createTab(id, row.index, reply, row.parent_id, row.turns[0].question, row.id);
+      if (tab.revision === row.turns.length && !tab.interrupted) continue;
+      const list = tab.panel.querySelector(".follow-messages");
+      list.replaceChildren();
+      tab.revision = row.turns.length;
+      tab.interrupted = false;
+      row.turns.forEach((turn, index) => {
+        const {answer, body} = appendTurn(list, turn.question);
+        if (turn.answer) {
+          renderAssistant(body, turn.answer, {sessionId: id});
+          attach(answer, id, index, turn.answer, row.id);
+        } else {
+          body.textContent = "No saved answer.";
+          tab.interrupted = true;
+        }
+      });
+    }
+    select(id, selected);
+    if (popup.open) place();
+  }
+
+  function appendTurn(messages, prompt) {
     const user = document.createElement("div");
     user.className = "msg user";
     user.textContent = prompt;
@@ -124,9 +176,17 @@ function createFollowUps(api) {
     answer.className = "msg assistant";
     const body = document.createElement("div");
     body.className = "body";
-    body.textContent = "Thinking…";
     answer.append(body);
     messages.append(user, answer);
+    return {answer, body};
+  }
+
+  async function ask(tab, prompt) {
+    const {panel, id, input} = tab;
+    const messages = panel.querySelector(".follow-messages");
+    const submit = input.form.querySelector("button");
+    const {answer, body} = appendTurn(messages, prompt);
+    body.textContent = "Thinking…";
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
     submit.textContent = "Stop";
@@ -136,7 +196,7 @@ function createFollowUps(api) {
     try {
       const res = await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({index: tab.index, prompt, turns: tab.turns}),
+        body: JSON.stringify({index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision}),
         signal: tab.controller.signal
       });
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -147,12 +207,17 @@ function createFollowUps(api) {
         buffer = lines.pop();
         for (const line of lines) {
           const part = JSON.parse(line);
+          if (part.branch_id) {
+            tab.branchID = part.branch_id;
+            tab.revision++;
+            if (tab.folded) fold(tab, true);
+            continue;
+          }
           if (part.error) throw new Error(part.error);
           const pinned = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
           if (part.answer) {
             renderAssistant(body, part.answer, {sessionId: id});
-            tab.turns.push({question: prompt, answer: part.answer});
-            attach(answer, id, tab.index, part.answer, tab.turns);
+            attach(answer, id, tab.revision - 1, part.answer, tab.branchID);
             if (pinned) messages.scrollTop = messages.scrollHeight;
             return;
           }
@@ -162,6 +227,7 @@ function createFollowUps(api) {
         }
       }
     } catch (err) {
+      tab.interrupted = true;
       answer.classList.add("error");
       body.textContent = err.name === "AbortError" ? "Stopped." : err.message;
       if (!input.value) input.value = prompt;
@@ -173,7 +239,13 @@ function createFollowUps(api) {
     }
   }
 
-  return {attach, select, active: () => Boolean(selected), remove(id) {
-    for (const tab of tabs) if (tab.id === id) close(tab);
+  return {attach, select, restore, active: () => Boolean(selected), remove(id) {
+    for (const tab of tabs) if (tab.id === id) {
+      tab.controller?.abort();
+      fold(tab, false);
+      tabs.delete(tab);
+      tab.panel.remove();
+    }
+    select(null);
   }};
 }

@@ -469,6 +469,9 @@
     if (currentId !== id || activeChat?.id === id) return;
     titleEl.textContent = full.title || "(untitled)";
     renderMessages(full.messages);
+    followUps.restore(id, full.messages || []).catch(e => {
+      if (currentId === id) status.textContent = e.message;
+    });
   }
 
   async function newChat() {
@@ -913,7 +916,7 @@
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;
-    if (!confirm("Delete this chat and its workspace files?")) return;
+    if (!confirm("Delete this chat, all its follow-ups and its workspace files?")) return;
     try {
       await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
     } catch (e) {
