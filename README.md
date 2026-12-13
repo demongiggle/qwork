@@ -61,6 +61,18 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 
 Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
+## Follow-up tabs
+
+Click the speech bubble with a plus below an assistant reply. Type a question
+and press Enter to open a temporary tab above the conversation. Shift+Enter
+adds a line. Continue in that tab, branch again from a reply, or choose
+**Main chat** to return to your draft.
+
+Each tab uses the conversation text through the selected reply and its own
+follow-ups. It cannot run tools or access files. Switching sidebar chats
+keeps tabs in memory. Closing a tab or reloading the page discards its
+contents. No new sidebar session is created.
+
 ## Settings
 
 Open **Settings** at the bottom of the sidebar or visit `/#settings`. Choose

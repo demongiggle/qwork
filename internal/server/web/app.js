@@ -25,6 +25,7 @@
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
+  const followUps = createFollowUps(api);
   const drafts = new Map();
   let draft = { text: "", files: [] };
   let submitting = null;
@@ -364,7 +365,8 @@
         }
       }
     }
-    for (const m of appendTurn ? msgs.slice(history.length) : msgs) {
+    for (let index = appendTurn ? history.length : 0; index < msgs.length; index++) {
+      const m = msgs[index];
       if (m.role === "system") continue;
       const div = document.createElement("div");
       if (m.role === "user") {
@@ -399,6 +401,9 @@
         }
         div.innerHTML = inner;
         renderAssistant(div.querySelector(".body"), m.content, { sessionId });
+        if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
+          followUps.attach(div, sessionId, index, m.content);
+        }
       }
       msgsEl.appendChild(div);
     }
@@ -445,6 +450,7 @@
   }
 
   async function selectSession(id) {
+    followUps.select(id);
     if (id !== currentId) useDraft(id);
     currentId = id;
     renderList();
@@ -471,6 +477,7 @@
     sessions.unshift({ id: s.id, title: s.title, created_at: s.created_at, updated_at: s.updated_at, message_count: 0 });
     useDraft(s.id, !currentId);
     currentId = s.id;
+    followUps.select(s.id);
     renderList();
     updateHeader();
     renderMessages([]);
@@ -862,7 +869,7 @@
   cancelBtn.onclick = cancelChat;
   // Escape also cancels while sending (same rule: only after Send).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sending && !$("selection-picker").open && !$("settings-page").open) cancelChat();
+    if (e.key === "Escape" && sending && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
   });
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
@@ -916,6 +923,7 @@
     for (const entry of draft.files) {
       if (entry.url) URL.revokeObjectURL(entry.url);
     }
+    followUps.remove(currentId);
     drafts.delete(currentId);
     currentId = null;
     draft = { text: "", files: [] };

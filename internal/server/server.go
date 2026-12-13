@@ -317,6 +317,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
@@ -434,6 +435,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case sub == "tool-approval":
 			s.handleToolApproval(w, r, id)
+		case sub == "follow-up":
+			s.handleFollowUp(w, r, id)
 		case sub == "chat":
 			if r.Method != http.MethodPost {
 				writeErr(w, 405, fmt.Errorf("method not allowed"))
