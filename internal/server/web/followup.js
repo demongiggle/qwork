@@ -151,6 +151,7 @@ function createFollowUps(api, toolUI = {}) {
   }
 
   function renderSavedTurn(list, id, branchID, index, turn) {
+    const shownImages = new Set();
     if (turn.messages?.length) {
       const callById = new Map();
       for (const m of turn.messages) {
@@ -166,18 +167,18 @@ function createFollowUps(api, toolUI = {}) {
         if (m.role === "user") {
           appendUser(list, m.content || "");
         } else if (m.role === "tool" && toolUI.renderToolMessage) {
-          list.append(toolUI.renderToolMessage(m, callById, id));
+          list.append(toolUI.renderToolMessage(m, callById, id, shownImages));
         } else if (m.role === "assistant") {
           if (m.tool_calls?.length && !m.content?.trim()) continue;
           const {answer, body} = appendAssistant(list);
-          renderAssistant(body, m.content || "", {sessionId: id});
+          renderAssistant(body, m.content || "", {sessionId: id, shownImages});
           lastAssistant = answer;
         }
       }
       if (turn.answer) {
         if (!lastAssistant) {
           const {answer, body} = appendAssistant(list);
-          renderAssistant(body, turn.answer, {sessionId: id});
+          renderAssistant(body, turn.answer, {sessionId: id, shownImages});
           lastAssistant = answer;
         }
         attach(lastAssistant, id, index, turn.answer, branchID);
@@ -190,7 +191,7 @@ function createFollowUps(api, toolUI = {}) {
     appendUser(list, turn.question);
     const {answer, body} = appendAssistant(list);
     if (turn.answer) {
-      renderAssistant(body, turn.answer, {sessionId: id});
+      renderAssistant(body, turn.answer, {sessionId: id, shownImages});
       attach(answer, id, index, turn.answer, branchID);
       return false;
     }
@@ -245,17 +246,18 @@ function createFollowUps(api, toolUI = {}) {
     let buffer = "";
 
     const isPinned = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
+    const shownImages = new Set();
     function stopTool(state, payload = null) {
       if (!tool) return;
       const cur = tool;
       tool = null;
-      toolUI.finishToolCard?.(cur, state, payload, id);
+      toolUI.finishToolCard?.(cur, state, payload, id, shownImages);
     }
     function paint() {
       frame = 0;
       if (live) {
         const pinned = isPinned();
-        renderAssistant(live.body, text, {streaming: true, sessionId: id});
+        renderAssistant(live.body, text, {streaming: true, sessionId: id, shownImages});
         if (pinned) messages.scrollTop = messages.scrollHeight;
       }
     }
@@ -263,7 +265,7 @@ function createFollowUps(api, toolUI = {}) {
       if (!live) return;
       cancelAnimationFrame(frame);
       frame = 0;
-      renderAssistant(live.body, text, {sessionId: id});
+      renderAssistant(live.body, text, {sessionId: id, shownImages});
       live = null;
       text = "";
     }
@@ -320,7 +322,7 @@ function createFollowUps(api, toolUI = {}) {
             cancelAnimationFrame(frame);
             frame = 0;
             if (!live) live = appendAssistant(messages);
-            renderAssistant(live.body, part.answer, {sessionId: id});
+            renderAssistant(live.body, part.answer, {sessionId: id, shownImages});
             attach(live.answer, id, tab.revision - 1, part.answer, tab.branchID);
             live = null;
             text = "";
@@ -343,7 +345,7 @@ function createFollowUps(api, toolUI = {}) {
       frame = 0;
       thinking.remove();
       if (live) {
-        if (text) renderAssistant(live.body, text, {sessionId: id});
+        if (text) renderAssistant(live.body, text, {sessionId: id, shownImages});
         else live.answer.remove();
         live = null;
       }

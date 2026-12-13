@@ -80,7 +80,7 @@ func (g *imageGenerator) request(ctx context.Context, prompt, ratio string, ref 
 
 func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string, ref llm.Image) (*http.Request, error) {
 	endpoint := "https://api.openai.com/v1/images/"
-	fields := map[string]string{"model": g.model, "prompt": prompt}
+	fields := map[string]any{"model": g.model, "prompt": prompt, "n": 1}
 	if ratio != "" {
 		fields["size"] = map[string]string{"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536"}[ratio]
 	}
@@ -95,7 +95,7 @@ func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string
 		endpoint += "edits"
 		w := multipart.NewWriter(&buf)
 		for k, v := range fields {
-			if err := w.WriteField(k, v); err != nil {
+			if err := w.WriteField(k, fmt.Sprint(v)); err != nil {
 				return nil, err
 			}
 		}
@@ -129,7 +129,7 @@ func (g *imageGenerator) geminiRequest(ctx context.Context, prompt, ratio string
 	if ref.Data != nil {
 		parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": ref.MediaType, "data": ref.Data}})
 	}
-	options := map[string]any{"responseModalities": []string{"IMAGE"}}
+	options := map[string]any{"responseModalities": []string{"IMAGE"}, "candidateCount": 1}
 	if ratio != "" {
 		options["imageConfig"] = map[string]string{"aspectRatio": ratio}
 	}

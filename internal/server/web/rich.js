@@ -169,8 +169,10 @@ window.renderAssistant = (() => {
     const token = tokens[index];
     const label = renderer.renderInlineAsText(token.children, options, env);
     const target = token.attrGet("src");
-    if (env.streaming) return markdown.utils.escapeHtml(label || target);
     const path = workspacePath(target, env.sessionId);
+    // The generation card already displays this file and its download link.
+    if (env.shownImages?.has(path)) return markdown.utils.escapeHtml(label);
+    if (env.streaming) return markdown.utils.escapeHtml(label || target);
     // Image syntax on a non-media file is a download link, not a broken <img>.
     if (path && !mediaExt.test(path)) return downloadLink(label, target, env.sessionId) || markdown.utils.escapeHtml(label || target);
     return slot(env, () => media(label, target, env.sessionId) || document.createTextNode(label || target));
@@ -213,8 +215,8 @@ window.renderAssistant = (() => {
     return codeFence(tokens, index, options, env, renderer);
   };
 
-  return function renderAssistant(body, content, { streaming = false, sessionId = "" } = {}) {
-    const env = { streaming, sessionId, embeds: [] };
+  return function renderAssistant(body, content, { streaming = false, sessionId = "", shownImages } = {}) {
+    const env = { streaming, sessionId, shownImages, embeds: [] };
     body.classList.add("markdown-body");
     body.innerHTML = markdown.render(content || "", env);
     for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {

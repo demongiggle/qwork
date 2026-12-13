@@ -378,22 +378,24 @@ function setToolDebug(enabled) {
         }
       }
     }
+    const shownImages = new Set();
     for (let index = appendTurn ? history.length : 0; index < msgs.length; index++) {
       const m = msgs[index];
       if (m.role === "system") continue;
       const div = document.createElement("div");
       if (m.role === "user") {
+        shownImages.clear();
         div.className = "msg user";
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
         showSentFiles(div, m.attachments, sessionId);
       } else if (m.role === "tool") {
-        msgsEl.appendChild(renderToolMessage(m, callById, sessionId));
+        msgsEl.appendChild(renderToolMessage(m, callById, sessionId, shownImages));
         continue;
       } else {
         div.className = "msg assistant";
         if (m.tool_calls?.length && !m.content?.trim()) continue;
         div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
-        renderAssistant(div.querySelector(".body"), m.content, { sessionId });
+        renderAssistant(div.querySelector(".body"), m.content, { sessionId, shownImages });
         if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
           followUps.attach(div, sessionId, index, m.content);
         }
@@ -403,7 +405,7 @@ function setToolDebug(enabled) {
     msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
-  function renderToolMessage(m, callById, sessionId) {
+  function renderToolMessage(m, callById, sessionId, shownImages) {
     const div = document.createElement("div");
     const isErr = typeof m.content === "string" && m.content.startsWith("error:");
     div.className = "msg tool " + (isErr ? "failed" : "done");
@@ -413,7 +415,7 @@ function setToolDebug(enabled) {
     div.append(head);
     if (matched) div.append(toolDetails("Arguments", matched.arguments));
     div.append(toolDetails("Result", m.content));
-    showGeneratedImage(div, m.name || matched?.name, m.content, sessionId);
+    showGeneratedImage(div, m.name || matched?.name, m.content, sessionId, shownImages);
     return div;
   }
 
@@ -482,7 +484,7 @@ function setToolDebug(enabled) {
     return true;
   }
 
-  function finishToolCard(cur, state, payload = null, sessionId = "") {
+  function finishToolCard(cur, state, payload = null, sessionId = "", shownImages) {
     if (!cur) return;
     cur._approval?.remove();
     if (cur._timer) {
@@ -500,12 +502,14 @@ function setToolDebug(enabled) {
       if (cur._argsDet) cur._argsDet.open = false;
       const content = typeof payload.content === "string" ? payload.content : "";
       cur.append(toolDetails("Result", content));
-      if (payload.ok && sessionId) showGeneratedImage(cur, cur._toolName, content, sessionId);
+      if (payload.ok && sessionId) showGeneratedImage(cur, cur._toolName, content, sessionId, shownImages);
     }
   }
 
-  function showGeneratedImage(container, name, filename, sessionId) {
+  function showGeneratedImage(container, name, filename, sessionId, shownImages) {
     if (name !== "generate_image" || !/^image-[A-Za-z0-9]+[.](png|jpg|webp)$/.test(filename)) return;
+    if (shownImages.has(filename)) return;
+    shownImages.add(filename);
     const body = document.createElement("div");
     body.className = "body";
     container.appendChild(body);
@@ -667,15 +671,16 @@ function setToolDebug(enabled) {
     let text = "";
     let frame = 0;
     let tool = null;
+    const shownImages = new Set();
     function stopActiveTool(state, payload = null) {
       if (!tool) return;
       const cur = tool;
       tool = null;
-      finishToolCard(cur, state, payload, id);
+      finishToolCard(cur, state, payload, id, shownImages);
     }
     function paint() {
       frame = 0;
-      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true, sessionId: id });
+      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true, sessionId: id, shownImages });
       if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
     }
     function finishBubble() {

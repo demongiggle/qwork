@@ -68,7 +68,7 @@ func TestImageGenerationSession(t *testing.T) {
 		}
 		defer f.Close()
 		b, err := io.ReadAll(f)
-		if err != nil || !bytes.Equal(b, data.Bytes()) || r.FormValue("size") != "1536x1024" || r.FormValue("model") != "future-openai-image" {
+		if err != nil || !bytes.Equal(b, data.Bytes()) || r.FormValue("n") != "1" || r.FormValue("size") != "1536x1024" || r.FormValue("model") != "future-openai-image" {
 			t.Fatal("wrong reference, size or model")
 		}
 		body := fmt.Sprintf(`{"data":[{"b64_json":"%s"}]}`, base64.StdEncoding.EncodeToString(data.Bytes()))
@@ -106,8 +106,11 @@ func TestImageGenerationSession(t *testing.T) {
 		if r.URL.Path != "/v1/images/generations" {
 			t.Fatal(r.URL.Path)
 		}
-		var payload struct{ Model string }
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "future-openai-image" {
+		var payload struct {
+			Model string
+			N     int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "future-openai-image" || payload.N != 1 {
 			t.Fatal("wrong generation model")
 		}
 		return nil, io.ErrUnexpectedEOF
@@ -165,9 +168,12 @@ func TestGeminiGeneration(t *testing.T) {
 		}
 		var in struct {
 			Contents         []struct{ Parts []struct{ Text string } }
-			GenerationConfig struct{ ImageConfig struct{ AspectRatio string } }
+			GenerationConfig struct {
+				CandidateCount int
+				ImageConfig    struct{ AspectRatio string }
+			}
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Contents) != 1 || len(in.Contents[0].Parts) != 1 || in.Contents[0].Parts[0].Text != "Draw a tortoiseshell cat" || in.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Contents) != 1 || len(in.Contents[0].Parts) != 1 || in.Contents[0].Parts[0].Text != "Draw a tortoiseshell cat" || in.GenerationConfig.CandidateCount != 1 || in.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
 			t.Fatal("wrong generation parameters")
 		}
 		var data bytes.Buffer
