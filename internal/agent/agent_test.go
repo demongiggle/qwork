@@ -182,7 +182,7 @@ func TestRunCarriesToolImagesToNextModelTurn(t *testing.T) {
 			carried = &p.last.Messages[i]
 		}
 	}
-	if carried == nil || carried.Content != "Image data loaded by the requested tool calls." || carried.Images[0].MediaType != "image/png" {
+	if carried == nil || !carried.Internal || carried.Content != "Image data loaded by the requested tool calls." || carried.Images[0].MediaType != "image/png" {
 		t.Fatalf("request did not carry image: %+v", p.last.Messages)
 	}
 

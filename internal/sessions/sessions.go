@@ -224,7 +224,19 @@ func (s *Store) Get(id string) (*Session, error) {
 	if sess.Messages == nil {
 		sess.Messages = []llm.Message{}
 	}
+	markLegacyToolImages(sess.Messages)
 	return &sess, nil
+}
+
+// Older transcripts lack the internal flag and omit image bytes. Only infer
+// the marker directly after tool results, never from prompt text alone.
+func markLegacyToolImages(messages []llm.Message) {
+	for i, m := range messages {
+		if i > 0 && messages[i-1].Role == "tool" && m.Role == "user" &&
+			m.Content == llm.ToolImagePrompt && len(m.Attachments) == 0 {
+			messages[i].Internal = true
+		}
+	}
 }
 
 // List returns summaries newest-first. Missing dir => empty list, no error.

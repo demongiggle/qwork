@@ -163,7 +163,7 @@ function createFollowUps(api, toolUI = {}) {
       }
       let lastAssistant = null;
       for (const m of turn.messages) {
-        if (m.role === "system") continue;
+        if (m.internal || m.role === "system") continue;
         if (m.role === "user") {
           appendUser(list, m.content || "");
         } else if (m.role === "tool" && toolUI.renderToolMessage) {

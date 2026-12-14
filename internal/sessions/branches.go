@@ -43,6 +43,11 @@ func (s *Store) readBranches(path string) ([]Branch, error) {
 	if err := json.Unmarshal(data, &branches); err != nil {
 		return nil, err
 	}
+	for _, branch := range branches {
+		for _, turn := range branch.Turns {
+			markLegacyToolImages(turn.Messages)
+		}
+	}
 	return branches, nil
 }
 

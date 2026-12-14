@@ -290,9 +290,10 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 		// providers, so attach them as a user turn before the next model round.
 		if len(pendingImages) > 0 {
 			a.messages = append(a.messages, llm.Message{
-				Role:    "user",
-				Content: "Image data loaded by the requested tool calls.",
-				Images:  pendingImages,
+				Role:     "user",
+				Internal: true,
+				Content:  llm.ToolImagePrompt,
+				Images:   pendingImages,
 			})
 		}
 	}

@@ -23,10 +23,14 @@ type Image struct {
 	Data      []byte
 }
 
+// ToolImagePrompt accompanies tool images sent under the provider's user role.
+const ToolImagePrompt = "Image data loaded by the requested tool calls."
+
 // Message is a single conversation turn. ToolCallID/ToolCalls follow the
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
+	Internal    bool       `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.
 	Role        string     `json:"role"`
 	Attachments []string   `json:"attachments,omitempty"`
 	Content     string     `json:"content,omitempty"`

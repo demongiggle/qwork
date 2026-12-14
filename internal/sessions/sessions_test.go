@@ -186,3 +186,32 @@ func TestCreateMintsCacheSessionID(t *testing.T) {
 		t.Fatal("PublicView mutated the source session")
 	}
 }
+
+func TestInternalImageHistory(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Create("images")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Messages = []llm.Message{
+		{Role: "user", Content: llm.ToolImagePrompt},
+		{Role: "tool", Content: "image.png"},
+		{Role: "user", Content: llm.ToolImagePrompt},
+		{Role: "assistant", Content: "done"},
+		{Role: "user", Content: "explicit marker", Internal: true},
+	}
+	if err := store.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Get(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := saved.PublicView().Messages
+	if len(msgs) != 5 || msgs[0].Internal || !msgs[2].Internal || !msgs[4].Internal || msgs[3].Content != "done" {
+		t.Fatalf("unexpected transcript: %+v", msgs)
+	}
+}

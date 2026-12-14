@@ -411,7 +411,7 @@ function setToolDebug(enabled) {
     const shownImages = new Set();
     for (let index = appendTurn ? history.length : 0; index < msgs.length; index++) {
       const m = msgs[index];
-      if (m.role === "system") continue;
+      if (m.internal || m.role === "system") continue;
       const div = document.createElement("div");
       if (m.role === "user") {
         shownImages.clear();
