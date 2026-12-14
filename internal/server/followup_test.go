@@ -351,7 +351,7 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 	defer mainCancel()
 	mainNonceCh := make(chan string, 1)
 	go func() {
-		s.waitToolApproval(mainCtx, sess.ID, llm.ToolCall{ID: "main_gate"}, func(_ string, payload any) bool {
+		s.waitToolApproval(mainCtx, sess.ID, llm.ToolCall{ID: "main_gate"}, true, func(_ string, payload any) bool {
 			mainNonceCh <- payload.(map[string]string)["nonce"]
 			return true
 		})

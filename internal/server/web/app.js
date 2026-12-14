@@ -479,15 +479,18 @@ function setToolDebug(enabled) {
     const card = document.createElement("div");
     card.className = "tool-approval";
     const note = document.createElement("p");
-    note.textContent = cur._toolName === "generate_image"
-      ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply.`
+    const isImage = cur._toolName === "generate_image";
+    note.textContent = isImage
+      ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply. Session approval covers future image generation and edits in this chat and its follow-ups until qwork restarts.`
       : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
     // Keep the exact proposal visible for informed consent, even outside debug mode.
     const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
     card.append(proposal, note);
     cur._approval = card;
     const buttons = [];
-    for (const [allow, label] of [[false, "Deny"], [true, "Allow once"]]) {
+    const choices = [["Deny", {allow: false}], ["Allow once", {allow: true}]];
+    if (isImage) choices.push(["Allow this session", {allow: true, session: true}]);
+    for (const [label, decision] of choices) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
@@ -498,7 +501,7 @@ function setToolDebug(enabled) {
           const reply = await fetch("/api/sessions/" + encodeURIComponent(sessionId) + "/tool-approval", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-Qwork-Approval": "1" },
-            body: JSON.stringify({ nonce: payload.nonce, allow }),
+            body: JSON.stringify({ nonce: payload.nonce, ...decision }),
           });
           if (!reply.ok) throw new Error("approval not accepted");
           card.remove();
@@ -1054,14 +1057,13 @@ function setupSettings(api, picker, version) {
         return new Option(label + (id === config.image_default ? " (Default)" : ""), id);
       }));
       image.value = config.image_active || "off";
+      field("confirm-images").checked = config.confirm_images !== false;
       const notes = [];
       if (config.image_choice && config.image_choice !== "off" && !config.image_active) {
         notes.push("Your saved image model is unavailable. Image generation is off.");
       }
       if (config.image_warning) notes.push(config.image_warning + " Restart qwork after editing the config.");
-      if (config.image_options.length) {
-        notes.push("Each image request asks for approval before sending.");
-      } else if (!config.image_warning) {
+      if (!config.image_options.length && !config.image_warning) {
         notes.push("To add a provider, configure [image_gen] with api_key_path or api_key_env and restart qwork.");
       }
       field("image-note").textContent = notes.join(" ");
@@ -1087,10 +1089,16 @@ function setupSettings(api, picker, version) {
     if (save.disabled) return;
     const next = {provider: provider.value, model: model.value, thinking_level: thinking.value};
     if (image.value !== (config.image_active || "off")) next.image_choice = image.value;
+    const headers = {"Content-Type": "application/json"};
+    const confirmImages = field("confirm-images").checked;
+    if (confirmImages !== (config.confirm_images !== false)) {
+      next.confirm_images = confirmImages;
+      headers["X-Qwork-Approval"] = "1";
+    }
     saving = field("fields").disabled = save.disabled = true;
     field("error").textContent = "";
     try {
-      await api("/api/config", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)});
+      await api("/api/config", {method: "PUT", headers, body: JSON.stringify(next)});
       setToolDebug(field("debug").checked);
       await picker.refresh();
       page.close();

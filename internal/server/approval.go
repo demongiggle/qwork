@@ -20,6 +20,7 @@ const approvalTimeout = 90 * time.Second
 
 type toolApproval struct {
 	sessionID string
+	image     bool
 	nonce     string
 	decision  chan bool
 	ctx       context.Context
@@ -28,23 +29,28 @@ type toolApproval struct {
 
 // waitToolApproval registers only one proposal per active run. Neither the
 // nonce nor the decision is added to the model context or persisted.
-func (s *Server) waitToolApproval(ctx context.Context, sessionID string, tc llm.ToolCall, send func(string, any) bool) bool {
-	return s.waitScopedToolApproval(ctx, sessionID, sessionID, tc, send)
+func (s *Server) waitToolApproval(ctx context.Context, sessionID string, tc llm.ToolCall, localUI bool, send func(string, any) bool) bool {
+	return s.waitScopedToolApproval(ctx, sessionID, sessionID, tc, localUI, send)
 }
 
-func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, send func(string, any) bool) bool {
+func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, localUI bool, send func(string, any) bool) bool {
 	var random [24]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return false
 	}
 	pending := &toolApproval{
 		sessionID: sessionID,
+		image:     tc.Name == "generate_image",
 		nonce:     hex.EncodeToString(random[:]),
 		decision:  make(chan bool, 1),
 		ctx:       ctx,
 		expires:   time.Now().Add(approvalTimeout),
 	}
 	s.mu.Lock()
+	if pending.image && localUI && (s.imageGrants[sessionID] || !s.settings.snapshot().ConfirmImages) {
+		s.mu.Unlock()
+		return ctx.Err() == nil
+	}
 	if s.approvals == nil {
 		s.approvals = make(map[string]*toolApproval)
 	}
@@ -77,9 +83,10 @@ func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope st
 }
 
 func localApprovalRequest(r *http.Request) bool {
-	if r.Header.Get("X-Qwork-Approval") != "1" {
-		return false
-	}
+	return r.Header.Get("X-Qwork-Approval") == "1" && localUIRequest(r)
+}
+
+func localUIRequest(r *http.Request) bool {
 	o, err := url.Parse(r.Header.Get("Origin"))
 	if err != nil || o.User != nil || !strings.EqualFold(o.Host, r.Host) || o.Path != "" || o.RawQuery != "" || o.Fragment != "" {
 		return false
@@ -109,8 +116,9 @@ func (s *Server) handleToolApproval(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	var choice struct {
-		Nonce string `json:"nonce"`
-		Allow *bool  `json:"allow"`
+		Nonce   string `json:"nonce"`
+		Allow   *bool  `json:"allow"`
+		Session bool   `json:"session,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	dec.DisallowUnknownFields()
@@ -134,6 +142,17 @@ func (s *Server) handleToolApproval(w http.ResponseWriter, r *http.Request, sess
 		s.mu.Unlock()
 		writeErr(w, http.StatusConflict, fmt.Errorf("approval expired or already answered"))
 		return
+	}
+	if choice.Session {
+		if !pending.image || !*choice.Allow {
+			s.mu.Unlock()
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("session approval is only available for image requests"))
+			return
+		}
+		if s.imageGrants == nil {
+			s.imageGrants = make(map[string]bool)
+		}
+		s.imageGrants[sessionID] = true
 	}
 	delete(s.approvals, key)
 	pending.decision <- *choice.Allow

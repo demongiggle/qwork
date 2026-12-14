@@ -90,6 +90,7 @@ type Server struct {
 	activeFollowUps map[string]int
 	deleting        map[string]bool
 	approvals       map[string]*toolApproval
+	imageGrants     map[string]bool // In-memory per chat, shared with its follow-ups.
 
 	mux *http.ServeMux
 }
@@ -561,6 +562,9 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err)
 			return
 		}
+		s.mu.Lock()
+		delete(s.imageGrants, id)
+		s.mu.Unlock()
 		s.log.Sessionf("delete id=%s ok", id)
 		writeJSON(w, 200, map[string]string{"deleted": id})
 	default:
@@ -753,7 +757,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	ag.SetCacheSessionID(sess.CacheSessionID)
 
 	if wantsSSE(r) {
-		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools.ImageModel())
+		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools.ImageModel(), localUIRequest(r))
 		return
 	}
 	final, runErr := s.runAgent(ctx, sess, ag)
@@ -862,7 +866,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, imageModel string) {
+func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, imageModel string, localUI bool) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -937,7 +941,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	)
 
 	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
-		return s.waitToolApproval(ctx, sess.ID, tc, send)
+		return s.waitToolApproval(ctx, sess.ID, tc, localUI, send)
 	})
 
 	final, err := ag.RunMessage(ctx, userMessage, func(delta string) {

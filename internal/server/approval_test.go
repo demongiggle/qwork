@@ -19,7 +19,7 @@ func TestToolApprovalIsLocalSessionBoundAndOneUse(t *testing.T) {
 	nonce := make(chan string, 1)
 	done := make(chan bool, 1)
 	go func() {
-		done <- s.waitToolApproval(ctx, "s1", llm.ToolCall{ID: "write"}, func(event string, payload any) bool {
+		done <- s.waitToolApproval(ctx, "s1", llm.ToolCall{ID: "write"}, true, func(event string, payload any) bool {
 			if event != "tool_approval" {
 				return false
 			}
@@ -71,4 +71,85 @@ func TestToolApprovalIsLocalSessionBoundAndOneUse(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("approval did not unblock")
 	}
+}
+
+func TestImageApprovalScopes(t *testing.T) {
+	root := t.TempDir()
+	start := func() *Server {
+		s, err := NewWithLogger(testConfig(), root, "test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	local := func(method, path, body string) int {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://127.0.0.1:8765"+path, strings.NewReader(body))
+		r.Header.Set("Origin", "http://127.0.0.1:8765")
+		r.Header.Set("X-Qwork-Approval", "1")
+		r.RemoteAddr = "127.0.0.1:9000"
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	const image = "generate_image"
+	check := func(id, tool string, localUI bool, decision string, want bool) {
+		t.Helper()
+		asked := false
+		got := s.waitScopedToolApproval(context.Background(), id, id+"/branch", llm.ToolCall{Name: tool}, localUI, func(_ string, payload any) bool {
+			asked = true
+			if decision == "" {
+				return false
+			}
+			body := fmt.Sprintf(`{"nonce":%q,%s}`, payload.(map[string]string)["nonce"], decision)
+			code := local("POST", "/api/sessions/"+id+"/tool-approval", body)
+			if code == 400 && tool != image {
+				return false
+			}
+			if code != 204 {
+				t.Fatalf("approval HTTP %d", code)
+			}
+			return true
+		})
+		if got != want || asked != (decision != "") {
+			t.Fatalf("%s %s decision=%q: asked=%v allowed=%v", id, tool, decision, asked, got)
+		}
+	}
+	const once = `"allow":true`
+	const session = `"allow":true,"session":true`
+	const deny = `"allow":false`
+	check("one", image, true, once, true)
+	check("one", image, true, deny, false)
+	check("one", "delete_tool", true, session, false)
+	check("one", image, true, session, true)
+	check("one", image, true, "", true)
+	check("one", image, false, deny, false)
+	check("two", image, true, deny, false)
+	check("one", "delete_tool", true, deny, false)
+	if !s.waitToolApproval(context.Background(), "one", llm.ToolCall{Name: image}, true, func(string, any) bool { return false }) {
+		t.Fatal("main chat did not share the follow-up grant")
+	}
+	s = start()
+	check("one", image, true, deny, false)
+	const prefix = `{"provider":"echo","model":"echo","confirm_images":`
+	if configRequest(s, "PUT", prefix+"false}").Code != 403 {
+		t.Fatal("untrusted request disabled confirmation")
+	}
+	if local("PUT", "/api/config", prefix+"false}") != 200 || configRequest(s, "PUT", `{"provider":"echo","model":"echo"}`).Code != 200 {
+		t.Fatal("settings update failed")
+	}
+	s = start()
+	check("two", image, true, "", true)
+	check("two", "delete_tool", true, deny, false)
+	check("two", image, false, deny, false)
+	if local("PUT", "/api/config", prefix+"true}") != 200 {
+		t.Fatal("could not restore confirmation")
+	}
+	check("two", image, true, deny, false)
+	check("two", image, true, session, true)
+	if local("PUT", "/api/config", prefix+"false}") != 200 || local("PUT", "/api/config", prefix+"true}") != 200 {
+		t.Fatal("could not reset session approvals")
+	}
+	check("two", image, true, deny, false)
 }

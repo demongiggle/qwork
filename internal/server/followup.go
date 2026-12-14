@@ -199,7 +199,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		},
 	)
 	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
-		return s.waitScopedToolApproval(ctx, id, id+"/"+branch.ID, tc, func(event string, payload any) bool {
+		return s.waitScopedToolApproval(ctx, id, id+"/"+branch.ID, tc, localUIRequest(r), func(event string, payload any) bool {
 			return sendObj(map[string]any{event: payload})
 		})
 	})

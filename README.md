@@ -105,9 +105,17 @@ The provider checks credentials and model access on the first approved request.
 
 Ask “Draw a tortoiseshell cat” or attach a PNG, JPEG or WebP (up to 20 MiB)
 and ask “Change the background to pale blue.” For edits, attach the source
-again in the current message. Review the proposed prompt and optional single
-reference before choosing **Allow once**. Only the listed reference goes to
-the image provider. The Web UI displays the saved result with a download link.
+again in the current message. The Web UI displays the saved result with a download link.
+
+By default, qwork asks before sending an image prompt and optional reference.
+Choose **Deny**, **Allow once**, or **Allow this session**. Session approval
+covers image generation and edits in this chat and its follow-ups until you
+delete the chat or restart qwork.
+
+In **Settings → Image generation**, turn off **Ask before generating or editing
+images** to skip confirmation across the workspace. This preference persists
+across restarts. Requests can incur charges. Turning confirmation back on
+clears existing session approvals.
 
 qwork offers 1:1, 3:2 and 2:3 for OpenAI and Gemini. Gemini also offers
 16:9, 9:16, 4:3 and 3:4. Individual models may reject some ratios. The selected provider receives at most one submission per turn.

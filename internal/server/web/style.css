@@ -217,6 +217,7 @@ body {
 }
 :root:not(.tool-debug) .debug-only { display: none; }
 .tool-sub:not(.debug-only) { white-space: normal; overflow-wrap: anywhere; }
+.tool-approval button { margin: 0 6px 6px 0; padding: 5px 10px; cursor: pointer; }
 .tool-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes qwork-spin {
   to { transform: rotate(360deg); }

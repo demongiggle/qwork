@@ -30,6 +30,7 @@ type selection struct {
 }
 
 type selectionState struct {
+	ConfirmImages bool `json:"confirm_images"`
 	selection
 	Image   string        `json:"image_choice,omitempty"`
 	Recents []modelChoice `json:"recents"`
@@ -98,7 +99,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		settings.providers = append(settings.providers, providerEntry{name, model, level, levels, client})
 	}
 	first := settings.providers[0]
-	settings.state = selectionState{selection: selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, Recents: []modelChoice{}}
+	settings.state = selectionState{ConfirmImages: true, selection: selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, Recents: []modelChoice{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return settings, nil
@@ -106,7 +107,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	var saved selectionState
+	saved := selectionState{ConfirmImages: true}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return nil, fmt.Errorf("read web selection %s: %w", path, err)
 	}
@@ -114,6 +115,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		settings.state.selection = saved.selection
 	}
 	settings.state.Image = saved.Image
+	settings.state.ConfirmImages = saved.ConfirmImages
 	for _, item := range saved.Recents {
 		entry := settings.entry(item.Provider)
 		if entry != nil && strings.TrimSpace(item.Model) != "" && (entry.Name != "echo" || item.Model == entry.DefaultModel) && !slices.Contains(settings.state.Recents, item) {
@@ -217,10 +219,15 @@ func (w *webSettings) snapshot() selectionState {
 }
 
 // Call after validating the provider, model, and effort.
-func (w *webSettings) save(s selection, image *string) (selectionState, error) {
+func (w *webSettings) save(s selection, image *string, confirmImages *bool) (selectionState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	next := selectionState{selection: s, Recents: []modelChoice{s.modelChoice}, Image: w.state.Image}
+	next := w.state
+	next.selection = s
+	next.Recents = []modelChoice{s.modelChoice}
+	if confirmImages != nil {
+		next.ConfirmImages = *confirmImages
+	}
 	if image != nil {
 		next.Image = *image
 	}
@@ -266,10 +273,15 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		var request struct {
 			selection
-			Image *string `json:"image_choice"`
+			Image         *string `json:"image_choice"`
+			ConfirmImages *bool   `json:"confirm_images"`
 		}
 		if err != nil || json.Unmarshal(data, &request) != nil {
 			writeErr(w, 400, fmt.Errorf("expected a JSON selection"))
+			return
+		}
+		if request.ConfirmImages != nil && !*request.ConfirmImages && !localApprovalRequest(r) {
+			writeErr(w, http.StatusForbidden, fmt.Errorf("disabling image confirmation requires the local qwork UI"))
 			return
 		}
 		choice := request.selection
@@ -293,11 +305,16 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		state, err = s.settings.save(choice, request.Image)
+		state, err = s.settings.save(choice, request.Image, request.ConfirmImages)
 		if err != nil {
 			s.log.Storef("save web selection: %v", err)
 			writeErr(w, 500, fmt.Errorf("could not save the web selection"))
 			return
+		}
+		if request.ConfirmImages != nil && *request.ConfirmImages {
+			s.mu.Lock()
+			clear(s.imageGrants)
+			s.mu.Unlock()
 		}
 	default:
 		w.Header().Set("Allow", "GET, PUT")

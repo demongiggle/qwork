@@ -190,8 +190,11 @@ The runtime enforces approvals even if a model ignores those distinctions:
   HTML preview, deleting saved tools, and new tools still need approval
   of the exact call. Saving a script does not execute it.
 - The local Web UI shows the tool arguments and lets you allow once or deny.
-  Approval expires after 90 seconds and cannot carry over to another tool call
-  or chat. Switching sessions does not move the approval to the new session.
+  Pending requests expire after 90 seconds. For image generation and edits,
+  **Allow this session** also approves subsequent image requests in the same
+  chat and its follow-ups until the chat is deleted or the server restarts.
+  Workspace settings can disable image confirmation in the local Web UI.
+  Turning it back on clears session approvals.
 - CLI and non-streaming API calls deny gated tools by default. In an
   interactive terminal, use `qwork -approve-tools "your prompt"` to review each
   proposed tool call.
