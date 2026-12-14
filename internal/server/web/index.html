@@ -39,7 +39,16 @@
         </button>
       </div>
     </header>
-    <nav id="follow-tabs" aria-label="Conversation tabs" hidden></nav>
+    <nav id="follow-nav" aria-label="Conversation tabs" hidden>
+      <button type="button" id="show-tree" aria-haspopup="dialog" aria-controls="follow-tree" aria-label="Tree map" title="Tree map">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/>
+          <rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/>
+        </svg>
+        <span>Tree map</span>
+      </button>
+      <div id="follow-tabs"></div>
+    </nav>
     <div id="follow-panels"></div>
     <div id="messages" aria-live="polite"></div>
     <footer id="composer">
@@ -88,6 +97,13 @@
     <div id="hint"><span id="image-state" hidden>Image generation enabled</span>Put inputs in workspace/ and find results there. Scratch files go in tmp/. Reusable scripts live in tools/.</div>
   </main>
 </div>
+<dialog id="follow-tree" aria-labelledby="tree-heading">
+  <header>
+    <h2 id="tree-heading">Tree map</h2>
+    <form method="dialog"><button aria-label="Close tree map" title="Close">×</button></form>
+  </header>
+  <nav aria-label="Session tree"></nav>
+</dialog>
 <dialog id="follow-prompt" aria-labelledby="follow-heading">
   <form>
     <div class="follow-heading"><strong id="follow-heading">Ask a follow-up</strong><button type="button" aria-label="Dismiss">×</button></div>

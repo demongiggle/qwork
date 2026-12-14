@@ -1,6 +1,7 @@
 // Branch content lives on the server. Only collapsed tabs are browser-local.
 function createFollowUps(api, toolUI = {}) {
   const bar = document.getElementById("follow-tabs");
+  const tree = document.getElementById("follow-tree");
   const panels = document.getElementById("follow-panels");
   const popup = document.getElementById("follow-prompt");
   const question = popup.querySelector("textarea");
@@ -27,6 +28,7 @@ function createFollowUps(api, toolUI = {}) {
   }
 
   function select(id, tab = null) {
+    if (tab?.folded) fold(tab, false);
     current = id;
     selected = tab;
     panels.parentElement.classList.toggle("in-follow-up", Boolean(tab));
@@ -51,16 +53,69 @@ function createFollowUps(api, toolUI = {}) {
     if (folded.length) {
       hidden.onchange = () => {
         const item = folded[Number(hidden.value) - 1];
-        if (item) { fold(item, false); select(id, item); }
+        if (item) select(id, item);
       };
       bar.append(hidden);
     }
-    bar.hidden = bar.children.length === 1;
+    bar.parentElement.hidden = bar.children.length === 1;
     if (tab) {
       tab.group.scrollIntoView({block: "nearest", inline: "nearest"});
       tab.input.focus({preventScroll: true});
     }
   }
+
+  tree.onclose = () => tree.querySelector("nav").replaceChildren();
+  document.getElementById("show-tree").onclick = () => {
+    const id = current;
+    const nodes = new Map();
+    function node(tab) {
+      const item = document.createElement("li");
+      const label = tab ? tab.open.title : "Main chat";
+      const open = button("", label, () => {
+        tree.close();
+        select(id, tab);
+        if (!tab) document.getElementById("input").focus({preventScroll: true});
+      });
+      const text = document.createElement("span");
+      text.textContent = label;
+      open.append(text);
+      if (tab === selected) open.setAttribute("aria-current", "true");
+      if (tab?.folded || tab === selected) {
+        const status = document.createElement("small");
+        status.textContent = tab?.folded ? "Hidden" : "Current";
+        open.append(status);
+        open.setAttribute("aria-label", label + (tab?.folded ? " (reopen hidden tab)" : " (current)"));
+      }
+      item.append(open);
+      return item;
+    }
+
+    const root = node(null);
+    const list = document.createElement("ul");
+    list.append(root);
+    // Index first so restored children can precede their parents.
+    const parents = new Map();
+    for (const tab of tabs) {
+      if (tab.id !== id) continue;
+      const item = node(tab);
+      nodes.set(tab, item);
+      if (tab.branchID) parents.set(tab.branchID, item);
+    }
+    for (const [tab, item] of nodes) {
+      const parent = parents.get(tab.parentID) || root;
+      let children = parent.querySelector(":scope > ul");
+      if (!children) {
+        children = document.createElement("ul");
+        parent.append(children);
+      }
+      children.append(item);
+    }
+    tree.querySelector("nav").replaceChildren(list);
+    tree.showModal();
+    const active = tree.querySelector("[aria-current]");
+    active.focus({preventScroll: true});
+    active.scrollIntoView({block: "nearest", inline: "nearest"});
+  };
 
   function fold(tab, value) {
     tab.folded = value;

@@ -561,11 +561,55 @@ body {
 
 /* Follow-up branches share the chat palette but own their scroll containers. */
 #main.in-follow-up :is(#messages, #composer, #hint, #btn-rename, .header-actions),
-#follow-tabs[hidden], .follow-panel[hidden], #main:not(.in-follow-up) #follow-panels { display: none; }
-#follow-tabs {
-  display: flex; gap: 6px; padding: 8px 16px 0; overflow-x: auto; flex: none;
+#follow-nav[hidden], .follow-panel[hidden], #main:not(.in-follow-up) #follow-panels { display: none; }
+#follow-nav {
+  display: flex; flex: none; align-items: center; padding-left: 12px;
   background: var(--panel); border-bottom: 1px solid var(--border);
 }
+#follow-tabs { display: flex; gap: 6px; padding: 8px 16px 0 6px; overflow-x: auto; flex: 1; }
+#show-tree, #follow-tree button {
+  display: flex; align-items: center; gap: 7px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; cursor: pointer;
+}
+#show-tree { padding: 7px 9px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#show-tree:hover, #follow-tree button:hover { background: var(--bg); }
+@media (max-width: 720px) {
+  #show-tree span { display: none; }
+}
+#follow-tree {
+  width: min(610px, 94vw); max-width: 96vw; padding: 0; border: 0;
+  border-radius: 16px; color: var(--text); background: var(--panel);
+  box-shadow: 0 16px 60px #1c19172b;
+}
+#follow-tree::backdrop { background: #1c19175c; }
+#follow-tree header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 18px 12px 22px; border-bottom: 1px solid var(--border);
+}
+#tree-heading { margin: 0; font-size: 18px; }
+#follow-tree header button { padding: 3px 9px; font-size: 22px; }
+#follow-tree nav { max-height: min(66dvh, 640px); overflow: auto; padding: 18px 22px 22px; }
+#follow-tree ul { list-style: none; padding: 0; margin: 0; }
+#follow-tree ul ul { padding-left: 30px; }
+#follow-tree li li { position: relative; padding-top: 10px; }
+#follow-tree li li::before, #follow-tree li li::after {
+  content: ""; position: absolute; left: -15px; top: 0; border-left: 1px solid #c8c4bf;
+}
+#follow-tree li li:not(:last-child)::before { bottom: 0; }
+#follow-tree li li::after {
+  height: 31px; width: 15px; border-bottom: 1px solid #c8c4bf; border-bottom-left-radius: 7px;
+}
+#follow-tree nav button {
+  width: 100%; min-width: min(230px, 65vw); min-height: 42px; text-align: left;
+  padding: 10px 13px; border: 1px solid var(--border); font-size: 14px; line-height: 1.45;
+}
+#follow-tree nav span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+#follow-tree small { margin-left: auto; color: var(--muted); }
+#follow-tree button[aria-current] { background: var(--accent); color: var(--accent-text); }
+#follow-tree button[aria-current] small { color: inherit; }
 #follow-tabs > div { display: flex; flex: none; }
 #follow-tabs button, .follow-icon, #follow-prompt button {
   display: inline-flex; align-items: center; justify-content: center;

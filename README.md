@@ -71,9 +71,13 @@ adds a line. Continue in that tab, branch again from a reply, or choose
 Each tab uses the conversation context through the selected reply (including
 prior tool calls and attachments) plus its own follow-ups, and can run the
 session's tools with the same approval flow as the main chat. Questions, tool
-calls, and completed answers survive reloads and restarts. The × hides a tab in
-this browser. Use **Reopen…** to bring it back. Deleting the main chat deletes
-its branches.
+calls, and completed answers survive reloads and restarts.
+
+Choose **Tree map** beside the tabs to see how follow-ups branch from
+**Main chat**. Each node shows the tab's opening question. Select a node to
+switch to that tab. The × hides a tab in this browser. Selecting its node
+reopens it, even if its parent is hidden. You can also use **Reopen…**.
+Deleting the main chat deletes its branches.
 
 The server stores branches in `.qwork/sessions/<session-id>.json.branches`.
 Each branch has an ID, creation time, parent branch ID and zero-based fork
