@@ -112,6 +112,12 @@ function setToolDebug(enabled) {
   }
 
   inputEl.oninput = () => { draft.text = inputEl.value; };
+  inputEl.addEventListener("paste", event => {
+    const files = event.clipboardData?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    attachFiles([...files]);
+  });
   attachBtn.onclick = () => picker.click();
   picker.onchange = () => {
     const files = [...picker.files];

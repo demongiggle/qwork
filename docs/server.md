@@ -85,7 +85,7 @@ The server saves each choice immediately in `.qwork/selection.json` under the wo
 
 ## File attachments
 
-Drag one or more files anywhere onto the main chat panel, including the message history or prompt, or choose **+** in the composer. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
+Drag one or more files anywhere onto the main chat panel, including the message history or prompt, or choose **+** in the composer. You can also paste copied files or images into the prompt with **Ctrl+V** or **Cmd+V** when the browser provides them as files. Add more files, remove individual selections, and edit the accompanying prompt before sending. The composer accepts up to 16 files and 32 MiB combined per message. An attachment can also be sent on its own.
 
 On Send, the server saves each original file under `workspace/<session-id>/uploads/`. The transcript records workspace-relative paths so sessions remain portable. When running the agent, the harness informs the model of the live session workspace directory and each uploaded file's exact workspace-relative path, resolved full path, and size so the model can access uploads directly with local tools without searching. Image previews appear in the composer and in saved chats.
 
