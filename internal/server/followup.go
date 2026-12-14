@@ -140,6 +140,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	}
 	choice := s.settings.snapshot()
 	s.applyImageChoice(sessionTools, choice.Image)
+	sessionTools.BindImageHistory(history)
 
 	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
 	if err != nil {
@@ -199,7 +200,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		},
 	)
 	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
-		return s.waitScopedToolApproval(ctx, id, id+"/"+branch.ID, tc, localUIRequest(r), func(event string, payload any) bool {
+		return s.waitToolApproval(ctx, id, id+"/"+branch.ID, tc, localUIRequest(r), sessionTools.ImagePreviews(), func(event string, payload any) bool {
 			return sendObj(map[string]any{event: payload})
 		})
 	})

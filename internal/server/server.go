@@ -480,6 +480,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasSub {
 		switch {
+		case strings.HasPrefix(sub, "image-preview/"):
+			s.handleImagePreview(w, r, id, strings.TrimPrefix(sub, "image-preview/"))
 		case sub == "tool-approval":
 			s.handleToolApproval(w, r, id)
 		case sub == "follow-up":
@@ -723,6 +725,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 
 	cleanup(true)
+	sessionTools.BindImageHistory(sess.Messages[:len(sess.Messages)-1])
 	sessionTools.BindImageReferences(message.Attachments)
 	stream := "json"
 	if wantsSSE(r) {
@@ -757,7 +760,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	ag.SetCacheSessionID(sess.CacheSessionID)
 
 	if wantsSSE(r) {
-		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools.ImageModel(), localUIRequest(r))
+		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools, localUIRequest(r))
 		return
 	}
 	final, runErr := s.runAgent(ctx, sess, ag)
@@ -866,7 +869,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, imageModel string, localUI bool) {
+func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, sessionTools *tools.Registry, localUI bool) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -933,7 +936,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	userMessage := sess.Messages[len(sess.Messages)-1]
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
-			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": imageModel})
+			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": sessionTools.ImageModel()})
 		},
 		func(tc llm.ToolCall, res llm.ToolResult) {
 			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content})
@@ -941,7 +944,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	)
 
 	ag.SetToolApprover(func(ctx context.Context, tc llm.ToolCall) bool {
-		return s.waitToolApproval(ctx, sess.ID, tc, localUI, send)
+		return s.waitToolApproval(ctx, sess.ID, sess.ID, tc, localUI, sessionTools.ImagePreviews(), send)
 	})
 
 	final, err := ag.RunMessage(ctx, userMessage, func(delta string) {

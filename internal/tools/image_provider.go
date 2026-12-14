@@ -20,14 +20,14 @@ var imageClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func (g *imageGenerator) request(ctx context.Context, prompt, ratio string, ref llm.Image) ([]byte, error) {
+func (g *imageGenerator) request(ctx context.Context, prompt, ratio string, refs []llm.Image) ([]byte, error) {
 	var req *http.Request
 	var err error
 	switch g.provider {
 	case "openai":
-		req, err = g.openAIRequest(ctx, prompt, ratio, ref)
+		req, err = g.openAIRequest(ctx, prompt, ratio, refs)
 	case "gemini":
-		req, err = g.geminiRequest(ctx, prompt, ratio, ref)
+		req, err = g.geminiRequest(ctx, prompt, ratio, refs)
 	default:
 		return nil, fmt.Errorf("unsupported image provider")
 	}
@@ -78,7 +78,7 @@ func (g *imageGenerator) request(ctx context.Context, prompt, ratio string, ref 
 	return nil, fmt.Errorf("no usable image returned; do not retry")
 }
 
-func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string, ref llm.Image) (*http.Request, error) {
+func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string, refs []llm.Image) (*http.Request, error) {
 	endpoint := "https://api.openai.com/v1/images/"
 	fields := map[string]any{"model": g.model, "prompt": prompt, "n": 1}
 	if ratio != "" {
@@ -86,7 +86,7 @@ func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string
 	}
 	var buf bytes.Buffer
 	contentType := "application/json"
-	if ref.Data == nil {
+	if len(refs) == 0 {
 		endpoint += "generations"
 		if err := json.NewEncoder(&buf).Encode(fields); err != nil {
 			return nil, err
@@ -99,18 +99,24 @@ func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string
 				return nil, err
 			}
 		}
-		ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[ref.MediaType]
-		header := textproto.MIMEHeader{}
-		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="image"; filename="reference.%s"`, ext))
-		header.Set("Content-Type", ref.MediaType)
-		part, err := w.CreatePart(header)
-		if err != nil {
-			return nil, err
+		field := "image"
+		if len(refs) > 1 {
+			field = "image[]"
 		}
-		if _, err = part.Write(ref.Data); err != nil {
-			return nil, err
+		for i, ref := range refs {
+			ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[ref.MediaType]
+			header := textproto.MIMEHeader{}
+			header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="reference-%d.%s"`, field, i+1, ext))
+			header.Set("Content-Type", ref.MediaType)
+			part, err := w.CreatePart(header)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = part.Write(ref.Data); err != nil {
+				return nil, err
+			}
 		}
-		if err = w.Close(); err != nil {
+		if err := w.Close(); err != nil {
 			return nil, err
 		}
 		contentType = w.FormDataContentType()
@@ -124,9 +130,9 @@ func (g *imageGenerator) openAIRequest(ctx context.Context, prompt, ratio string
 	return req, nil
 }
 
-func (g *imageGenerator) geminiRequest(ctx context.Context, prompt, ratio string, ref llm.Image) (*http.Request, error) {
+func (g *imageGenerator) geminiRequest(ctx context.Context, prompt, ratio string, refs []llm.Image) (*http.Request, error) {
 	parts := []map[string]any{{"text": prompt}}
-	if ref.Data != nil {
+	for _, ref := range refs {
 		parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": ref.MediaType, "data": ref.Data}})
 	}
 	options := map[string]any{"responseModalities": []string{"IMAGE"}, "candidateCount": 1}

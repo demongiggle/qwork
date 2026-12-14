@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 const approvalTimeout = 90 * time.Second
 
 type toolApproval struct {
+	previewID string
+	previews  []llm.Image
 	sessionID string
 	image     bool
 	nonce     string
@@ -29,11 +32,7 @@ type toolApproval struct {
 
 // waitToolApproval registers only one proposal per active run. Neither the
 // nonce nor the decision is added to the model context or persisted.
-func (s *Server) waitToolApproval(ctx context.Context, sessionID string, tc llm.ToolCall, localUI bool, send func(string, any) bool) bool {
-	return s.waitScopedToolApproval(ctx, sessionID, sessionID, tc, localUI, send)
-}
-
-func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, localUI bool, send func(string, any) bool) bool {
+func (s *Server) waitToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, localUI bool, previews []llm.Image, send func(string, any) bool) bool {
 	var random [24]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return false
@@ -58,6 +57,12 @@ func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope st
 		s.mu.Unlock()
 		return false
 	}
+	payload := map[string]string{"nonce": pending.nonce, "id": tc.ID}
+	if pending.image && len(previews) > 0 {
+		pending.previewID = rand.Text()
+		pending.previews = previews
+		payload["preview"] = pending.previewID
+	}
 	s.approvals[scope] = pending
 	s.mu.Unlock()
 	defer func() {
@@ -67,7 +72,7 @@ func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope st
 		}
 		s.mu.Unlock()
 	}()
-	if !send("tool_approval", map[string]string{"nonce": pending.nonce, "id": tc.ID}) {
+	if !send("tool_approval", payload) {
 		return false
 	}
 	timer := time.NewTimer(time.Until(pending.expires))
@@ -80,6 +85,35 @@ func (s *Server) waitScopedToolApproval(ctx context.Context, sessionID, scope st
 	case <-timer.C:
 		return false
 	}
+}
+
+// Preview URLs expire with the pending approval. Never put a decision nonce in a URL.
+func (s *Server) handleImagePreview(w http.ResponseWriter, r *http.Request, id, path string) {
+	key, pos, _ := strings.Cut(path, "/")
+	i, err := strconv.Atoi(pos)
+	if r.Method != http.MethodGet || err != nil || i < 0 || key == "" {
+		http.NotFound(w, r)
+		return
+	}
+	var img llm.Image
+	s.mu.Lock()
+	for _, pending := range s.approvals {
+		if pending.sessionID == id && pending.previewID == key && i < len(pending.previews) &&
+			pending.ctx.Err() == nil && time.Now().Before(pending.expires) {
+			img = pending.previews[i]
+			break
+		}
+	}
+	s.mu.Unlock()
+	if img.Data == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", img.MediaType)
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(img.Data)
 }
 
 func localApprovalRequest(r *http.Request) bool {

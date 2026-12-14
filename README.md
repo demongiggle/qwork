@@ -104,10 +104,17 @@ to see the image provider and model. You can use any compatible model ID.
 The provider checks credentials and model access on the first approved request.
 
 Ask “Draw a tortoiseshell cat” or attach a PNG, JPEG or WebP (up to 20 MiB)
-and ask “Change the background to pale blue.” For edits, attach the source
-again in the current message. The Web UI displays the saved result with a download link.
+and ask “Change the background to pale blue.” You can reuse earlier uploads
+and generated images in the same conversation. For example, attach a portrait
+and a room photo, then ask to put the person in that room. On the next turn,
+attach only a new room photo and ask “Use this room instead.” To edit the latest
+result, ask “Make the light warmer” without attaching anything.
 
-By default, qwork asks before sending an image prompt and optional reference.
+Each edit accepts up to 16 distinct references totaling 32 MiB. Individual
+models may have lower limits. Follow-ups use the history visible in that branch.
+The Web UI displays the saved result with a download link.
+
+By default, qwork shows numbered reference previews and asks before sending the prompt and images.
 Choose **Deny**, **Allow once**, or **Allow this session**. Session approval
 covers image generation and edits in this chat and its follow-ups until you
 delete the chat or restart qwork.

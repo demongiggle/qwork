@@ -39,16 +39,18 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
-	generator  *imageGenerator
-	references map[string]llm.Image
-	sessionID  string
-	workspace  toolDirectory
-	tmp        toolDirectory
-	tools      toolDirectory
-	web        *webTools
-	mu         sync.RWMutex
-	fileMu     *sync.Mutex
-	disabled   map[string]bool
+	generator     *imageGenerator
+	references    map[string]llm.Image
+	historyImages map[string]os.FileInfo
+	preparedImage imageInput
+	sessionID     string
+	workspace     toolDirectory
+	tmp           toolDirectory
+	tools         toolDirectory
+	web           *webTools
+	mu            sync.RWMutex
+	fileMu        *sync.Mutex
+	disabled      map[string]bool
 }
 
 var validSessionDir = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)

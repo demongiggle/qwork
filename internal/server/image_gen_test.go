@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -187,4 +188,200 @@ func TestGeminiGeneration(t *testing.T) {
 	if err != nil || res.IsError || !strings.HasSuffix(res.Content, ".png") {
 		t.Fatal(res, err)
 	}
+}
+
+func TestImageEditHistory(t *testing.T) {
+	cfg := testConfig()
+	cfg.ImageGen = config.ImageGen{Provider: "openai", Providers: map[string]config.ImageProvider{
+		"openai": {Model: "test", Key: "fixture"}, "gemini": {Model: "test", Key: "fixture"},
+	}}
+	s, err := NewWithLogger(cfg, t.TempDir(), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := s.store.Create("Rooms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.imageGrants = map[string]bool{sess.ID: true}
+	var base, result string
+	turn := 0
+	s.settings.entry("echo").client = &scriptedFollowUpProvider{step: func(_ context.Context, req llm.Request, emit llm.StreamCallback) (llm.Response, error) {
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == "tool" {
+			if !strings.Contains(last.Content, "image-") {
+				t.Fatal(last.Content)
+			}
+			emit("done")
+			return llm.Response{Message: llm.Message{Role: "assistant", Content: "done"}}, nil
+		}
+		var paths []string
+		switch turn {
+		case 1:
+			paths = last.Attachments
+			base = paths[0]
+		case 2:
+			paths = []string{base, last.Attachments[0]}
+		case 3:
+			paths = []string{result}
+		}
+		args, _ := json.Marshal(map[string]any{"prompt": "edit", "references": paths})
+		return llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: fmt.Sprint(turn), Name: "generate_image", Arguments: args}}}}, nil
+	}}
+	picture := func(width int) []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, width, 1))); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	a, b, c, out := picture(1), picture(2), picture(3), picture(4)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	calls := 0
+	http.DefaultTransport = imageTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		encoded := base64.StdEncoding.EncodeToString(out)
+		body := fmt.Sprintf(`{"data":[{"b64_json":"%s"}]}`, encoded)
+		if turn == 2 {
+			var in struct {
+				Contents []struct {
+					Parts []struct{ InlineData struct{ Data []byte } }
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Fatal(err)
+			}
+			parts := in.Contents[0].Parts
+			if len(parts) != 3 || !bytes.Equal(parts[1].InlineData.Data, a) || !bytes.Equal(parts[2].InlineData.Data, c) {
+				t.Fatal("expected original and replacement room in order")
+			}
+			body = fmt.Sprintf(`{"candidates":[{"content":{"parts":[{"inlineData":{"data":"%s"}}]}}]}`, encoded)
+		} else {
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Fatal(err)
+			}
+			files, want := r.MultipartForm.File["image[]"], [][]byte{a, b}
+			if turn == 3 {
+				files, want = r.MultipartForm.File["image"], [][]byte{out}
+			}
+			if len(files) != len(want) {
+				t.Fatalf("turn %d: wrong image count %d", turn, len(files))
+			}
+			for i, h := range files {
+				f, err := h.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := io.ReadAll(f)
+				f.Close()
+				if err != nil || !bytes.Equal(got, want[i]) {
+					t.Fatalf("wrong image %d", i)
+				}
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	post := func(path, typ string, body io.Reader) {
+		t.Helper()
+		turn++
+		r := httptest.NewRequest("POST", "http://localhost/api/sessions/"+sess.ID+path, body)
+		r.RemoteAddr = "127.0.0.1:9000"
+		r.Header.Set("Origin", "http://localhost")
+		r.Header.Set("Accept", "text/event-stream")
+		r.Header.Set("Content-Type", typ)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || calls != turn {
+			t.Fatalf("turn %d: %d %s", turn, w.Code, w.Body)
+		}
+	}
+	chat := func(prompt string, images ...[]byte) {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		w.WriteField("prompt", prompt)
+		for _, img := range images {
+			part, err := w.CreateFormFile("files", "photo.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			part.Write(img)
+		}
+		w.Close()
+		post("/chat", w.FormDataContentType(), &buf)
+	}
+	chat("use the second room", a, b)
+	s.settings.state.Image = "gemini/test"
+	chat("use this room instead", c)
+	saved, err := s.store.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := len(saved.Messages) - 1
+	result = saved.Messages[idx-1].Content
+	s.settings.state.Image = "openai/test"
+	post("/follow-up", "application/json", strings.NewReader(fmt.Sprintf(`{"index":%d,"prompt":"warmer lighting"}`, idx)))
+}
+
+func TestImageReferencePreviews(t *testing.T) {
+	cfg := testConfig()
+	cfg.ImageGen = config.ImageGen{Provider: "openai", Providers: map[string]config.ImageProvider{"openai": {Model: "test", Key: "fixture"}}}
+	s, err := NewWithLogger(cfg, t.TempDir(), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := s.tools.ForSession("chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"image-allowed.png", "image-other.png"} {
+		if err := os.WriteFile(filepath.Join(reg.WorkspaceDir(), name), data.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg.BindImageHistory([]llm.Message{
+		{Role: "tool", Name: "generate_image", Content: "image-allowed.png"},
+		{Role: "assistant", Content: "image-other.png"},
+	})
+	call := llm.ToolCall{Name: "generate_image"}
+	for _, bad := range []string{`[]`, `["image-other.png"]`, `["image-allowed.png","missing.png"]`, `["image-allowed.png","image-allowed.png"]`, `["../other/image-allowed.png"]`, `["image-allowed.png"],"reference":"image-allowed.png"`} {
+		call.Arguments = json.RawMessage(`{"prompt":"edit","references":` + bad + `}`)
+		if reg.ValidateProposal(call) == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	call.Arguments = json.RawMessage(`{"prompt":"edit","references":["image-allowed.png"]}`)
+	if err := reg.ValidateProposal(call); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reg.WorkspaceDir(), "image-allowed.png"), []byte("replaced"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var url string
+	get := func(path string, code int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != code || code == 200 && (!bytes.Equal(w.Body.Bytes(), data.Bytes()) || w.Header().Get("Cache-Control") != "no-store") {
+			t.Fatal(path, w.Code)
+		}
+	}
+	s.waitToolApproval(context.Background(), "chat", "chat", call, true, reg.ImagePreviews(), func(_ string, payload any) bool {
+		d := payload.(map[string]string)
+		if d["preview"] == "" || d["preview"] == d["nonce"] {
+			t.Fatal("expected a separate preview ID")
+		}
+		url = "/api/sessions/chat/image-preview/" + d["preview"] + "/0"
+		get(url, 200)
+		get(strings.Replace(url, "/chat/", "/other/", 1), 404)
+		return false
+	})
+	if url == "" {
+		t.Fatal("no preview requested")
+	}
+	get(url, 404)
 }

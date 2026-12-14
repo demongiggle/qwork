@@ -19,7 +19,7 @@ func TestToolApprovalIsLocalSessionBoundAndOneUse(t *testing.T) {
 	nonce := make(chan string, 1)
 	done := make(chan bool, 1)
 	go func() {
-		done <- s.waitToolApproval(ctx, "s1", llm.ToolCall{ID: "write"}, true, func(event string, payload any) bool {
+		done <- s.waitToolApproval(ctx, "s1", "s1", llm.ToolCall{ID: "write"}, true, nil, func(event string, payload any) bool {
 			if event != "tool_approval" {
 				return false
 			}
@@ -97,7 +97,7 @@ func TestImageApprovalScopes(t *testing.T) {
 	check := func(id, tool string, localUI bool, decision string, want bool) {
 		t.Helper()
 		asked := false
-		got := s.waitScopedToolApproval(context.Background(), id, id+"/branch", llm.ToolCall{Name: tool}, localUI, func(_ string, payload any) bool {
+		got := s.waitToolApproval(context.Background(), id, id+"/branch", llm.ToolCall{Name: tool}, localUI, nil, func(_ string, payload any) bool {
 			asked = true
 			if decision == "" {
 				return false
@@ -127,7 +127,7 @@ func TestImageApprovalScopes(t *testing.T) {
 	check("one", image, false, deny, false)
 	check("two", image, true, deny, false)
 	check("one", "delete_tool", true, deny, false)
-	if !s.waitToolApproval(context.Background(), "one", llm.ToolCall{Name: image}, true, func(string, any) bool { return false }) {
+	if !s.waitToolApproval(context.Background(), "one", "one", llm.ToolCall{Name: image}, true, nil, func(string, any) bool { return false }) {
 		t.Fatal("main chat did not share the follow-up grant")
 	}
 	s = start()

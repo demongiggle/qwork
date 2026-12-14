@@ -254,6 +254,11 @@ function setToolDebug(enabled) {
     try { const v = JSON.parse(raw); return v && typeof v === "object" ? v : {}; } catch { return {}; }
   }
 
+  function imageReferences(args) {
+    if (Array.isArray(args.references)) return args.references.filter(path => typeof path === "string");
+    return typeof args.reference === "string" ? [args.reference] : [];
+  }
+
   function classifyTool(name, rawArgs) {
     const nm = String(name || "tool").toLowerCase();
     const args = parseToolArgs(rawArgs);
@@ -276,7 +281,9 @@ function setToolDebug(enabled) {
         doneTitle: image ? "Viewed image" : "Previewed page", detail: fileBase(args.path) };
     }
     if (nm === "generate_image") {
-      return { cat: "write", detail: fileBase(args.reference) || args.aspect_ratio, title: args.reference ? "Editing image" : "Generating image", doneTitle: args.reference ? "Edited image" : "Generated image" };
+      const refs = imageReferences(args);
+      return { cat: "write", detail: refs.map(fileBase).join(", ") || args.aspect_ratio,
+        title: refs.length ? "Editing image" : "Generating image", doneTitle: refs.length ? "Edited image" : "Generated image" };
     }
     if (nm === "read") {
       const f = fileBase(args.path);
@@ -470,6 +477,7 @@ function setToolDebug(enabled) {
     tool._argsDet = det;
     tool._toolName = nm;
     tool._imageModel = payload.image_model;
+    if (nm === "generate_image") tool._references = imageReferences(parseToolArgs(argsText));
     tool._toolId = payload.id;
     return tool;
   }
@@ -481,11 +489,28 @@ function setToolDebug(enabled) {
     const note = document.createElement("p");
     const isImage = cur._toolName === "generate_image";
     note.textContent = isImage
-      ? `Send the prompt and any listed reference image to ${cur._imageModel} for one image? Charges may apply. Session approval covers future image generation and edits in this chat and its follow-ups until qwork restarts.`
+      ? `Send the prompt and any listed reference images to ${cur._imageModel} for one image? Charges may apply. Session approval covers future image generation and edits in this chat and its follow-ups until qwork restarts.`
       : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
     // Keep the exact proposal visible for informed consent, even outside debug mode.
     const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
-    card.append(proposal, note);
+    card.append(proposal);
+    if (isImage && payload.preview) {
+      const previews = document.createElement("div");
+      previews.className = "image-previews";
+      cur._references.forEach((path, index) => {
+        const figure = document.createElement("figure");
+        const img = document.createElement("img");
+        img.src = "/api/sessions/" + encodeURIComponent(sessionId) + "/image-preview/" + encodeURIComponent(payload.preview) + "/" + index;
+        img.alt = "Reference " + (index + 1);
+        const label = document.createElement("figcaption");
+        label.textContent = (index + 1) + ". " + path.split("/").pop();
+        label.title = path;
+        figure.append(img, label);
+        previews.append(figure);
+      });
+      card.append(previews);
+    }
+    card.append(note);
     cur._approval = card;
     const buttons = [];
     const choices = [["Deny", {allow: false}], ["Allow once", {allow: true}]];

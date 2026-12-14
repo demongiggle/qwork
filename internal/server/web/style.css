@@ -218,6 +218,10 @@ body {
 :root:not(.tool-debug) .debug-only { display: none; }
 .tool-sub:not(.debug-only) { white-space: normal; overflow-wrap: anywhere; }
 .tool-approval button { margin: 0 6px 6px 0; padding: 5px 10px; cursor: pointer; }
+.image-previews { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.image-previews figure { flex: 0 0 132px; min-width: 0; margin: 0; }
+.image-previews img { width: 100%; height: 108px; object-fit: contain; background: var(--panel); border-radius: 6px; }
+.image-previews figcaption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes qwork-spin {
   to { transform: rotate(360deg); }
