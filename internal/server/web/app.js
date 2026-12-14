@@ -116,6 +116,30 @@ function setToolDebug(enabled) {
   picker.onchange = () => {
     const files = [...picker.files];
     picker.value = "";
+    attachFiles(files);
+  };
+
+  const main = $("main");
+  const canAttach = () => !followUps.active() && !attachBtn.disabled;
+  main.addEventListener("dragover", event => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    const allowed = canAttach();
+    event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    main.classList.toggle("dragging-files", allowed);
+  });
+  main.addEventListener("dragleave", event => {
+    if (!main.contains(event.relatedTarget)) main.classList.remove("dragging-files");
+  });
+  main.addEventListener("drop", event => {
+    main.classList.remove("dragging-files");
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    attachFiles([...event.dataTransfer.files]);
+  });
+
+  function attachFiles(files) {
+    if (!canAttach() || !files.length) return;
     const bytes = draft.files.reduce((n, item) => n + item.file.size, 0);
     if (files.length + draft.files.length > 16 || bytes + files.reduce((n, file) => n + file.size, 0) > 32 * 1024 * 1024) {
       status.textContent = "Choose up to 16 files totaling 32 MiB or less.";
@@ -128,7 +152,7 @@ function setToolDebug(enabled) {
     status.textContent = "";
     renderDraft();
     inputEl.focus();
-  };
+  }
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
