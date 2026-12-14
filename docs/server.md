@@ -235,7 +235,6 @@ OpenAI-compatible providers (including OpenCode Go) and Ollama stream assistant 
 - Concurrent chats on one session queue up (mutex) and never 500, but the second waits for the first to finish.
 - The filename is the id: do not rename files by hand; break `List()` and it will silently skip them.
 
-
 ## Software Update
 
 [Update operations](self-update.md) require a loopback peer and a localhost
@@ -244,3 +243,11 @@ requests are rejected. Status reads local state without contacting GitHub.
 The POST responses use the same fields as status. A concurrent installation
 returns HTTP 409. The `pending_restart` field contains the staged version
 or an empty string.
+
+## Vault and follow-up files
+
+Open **Vault** in the sidebar to search history, preview and compare revisions, download files, restore or transfer to a chat or branch, delete an artifact, or manage shared tool versions. Captures are automatic. A follow-up starts from its selected reply snapshot in `.qwork/branches/SESSION/workspace/BRANCH`. Siblings can run concurrently. A competing turn on one branch receives 409. The shell and saved-tool catalog use the tool collection pinned at turn start.
+
+Saved replies, media and attachments use immutable snapshot URLs. The session routes above still expose the current main files. Session deletion checkpoints all remaining branch and main files first. Capture failure stops deletion. Successful deletion removes the conversation and working trees while retaining artifacts and tool history. Vault data can include sensitive uploads. Protect the work root and keep the server on localhost.
+
+`GET /api/vault` lists revisions, snapshots and tool selections. Snapshot and revision routes support downloads and inline media. `POST /api/vault/restore` checks the destination revision. `POST /api/vault/tools` selects or activates a collection. `DELETE /api/vault/artifacts/{id}` removes history across branches. See [HTTP contracts](artifact-vault-implementation.md#http-contracts).

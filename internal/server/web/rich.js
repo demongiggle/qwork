@@ -17,12 +17,13 @@ window.renderAssistant = (() => {
     else if (path.startsWith("/")) return null;
     const parts = path.split("/");
     if (parts[0] === "workspace" && parts.length > 1) parts.shift();
-    if (sessionId && parts[0] === sessionId && parts.length > 1) parts.shift();
+    if (sessionId && parts[0] === (sessionId.id || sessionId) && parts.length > 1) parts.shift();
     if (!parts.length || /[\\:\x00-\x1f]/.test(path) || parts.some(p => !p || p === "." || p === "..")) return null;
     return parts.join("/");
   }
 
   function sessionBase(sessionId) {
+    if (sessionId?.snapshot) return "/api/vault/snapshots/" + encodeURIComponent(sessionId.snapshot);
     return sessionId ? "/api/sessions/" + encodeURIComponent(sessionId) : null;
   }
 

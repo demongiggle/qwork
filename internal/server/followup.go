@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,19 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	if r.Method == http.MethodGet {
+		c, e := s.vault.Read()
+		if e != nil {
+			writeErr(w, 500, e)
+			return
+		}
+		base := baseline(c, id)
+		for i, b := range all {
+			for j, t := range b.Turns {
+				if t.Answer != "" && t.Snapshot == "" {
+					all[i].Turns[j].Snapshot = base
+				}
+			}
+		}
 		writeJSON(w, 200, all)
 		return
 	}
@@ -118,6 +132,12 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	defer s.endFollowUp(id)
+	lease, err := s.vault.Lease("session/"+id, false, true)
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	defer lease.Close()
 
 	sess, err := s.store.Get(id)
 	if err != nil {
@@ -133,7 +153,35 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		}
 		return
 	}
-	sessionTools, err := s.tools.ForSession(sess.ID)
+	meta, err := s.vault.Lease("metadata/"+id, true)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	var run *os.File
+	if branch.ID != "" {
+		run, err = s.vault.Lease("run/"+id+"/"+branch.ID, false)
+		if err != nil {
+			meta.Close()
+			writeErr(w, 409, err)
+			return
+		}
+		defer run.Close()
+	}
+	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
+	scope := id + "/" + branch.ID
+	if err == nil && run == nil {
+		run, err = s.vault.Lease("run/"+scope, false)
+		if err == nil {
+			defer run.Close()
+		}
+	}
+	meta.Close()
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	sessionTools, err := s.branchTools(sess, branch, all)
 	if err != nil {
 		writeErr(w, 500, errors.New("could not prepare session tools"))
 		return
@@ -142,15 +190,12 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	s.applyImageChoice(sessionTools, choice.Image)
 	sessionTools.BindImageHistory(history)
 
-	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
+	release, err := s.prepareTurn(scope, sessionTools)
 	if err != nil {
-		if errors.Is(err, sessions.ErrBranchChanged) {
-			writeErr(w, 409, err)
-		} else {
-			writeErr(w, 500, errors.New("could not save question"))
-		}
+		writeErr(w, 500, err)
 		return
 	}
+	defer release()
 	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
 	baseLen := len(ag.Messages())
@@ -195,7 +240,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				"name":    tc.Name,
 				"id":      tc.ID,
 				"ok":      !res.IsError,
-				"content": res.Content,
+				"content": res.Content, "snapshot": res.Snapshot,
 			}})
 		},
 	)
@@ -211,12 +256,25 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		}
 		send("delta", delta)
 	})
+	kind := "reply"
+	if err != nil || strings.TrimSpace(answer) == "" {
+		kind = "interrupted"
+	}
+	snap, captureErr := s.vault.Capture(scope, sessionTools.WorkspaceDir(), kind)
+	if captureErr != nil {
+		send("error", captureErr.Error())
+		return
+	}
+	metadata, lockErr := s.vault.Lease("metadata/"+id, true)
+	if lockErr != nil {
+		send("error", lockErr.Error())
+		return
+	}
+	defer metadata.Close()
 	turnIdx := len(branch.Turns) - 1
 	turnMsgs := ag.Messages()[baseLen:]
 	if err != nil {
-		if len(turnMsgs) > 1 {
-			_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs)
-		}
+		_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs, snap.ID)
 		if r.Context().Err() != nil || isCancelErr(err) {
 			s.log.Chatf("followup cancelled session=%s branch=%s took=%s err=%v", id, branch.ID, time.Since(start).Round(time.Millisecond), err)
 			return
@@ -226,17 +284,16 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	if strings.TrimSpace(answer) == "" {
-		if len(turnMsgs) > 1 {
-			_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs)
-		}
+		_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs, snap.ID)
 		send("error", fmt.Sprintf("No answer from %s. Please try again.", choice.Provider))
 		return
 	}
-	if err := s.store.FinishBranchTurn(id, branch.ID, turnIdx, answer, turnMsgs); err != nil {
+	if err := s.store.FinishBranchTurn(id, branch.ID, turnIdx, answer, turnMsgs, snap.ID); err != nil {
 		send("error", "Could not save this answer.")
 		return
 	}
 	s.log.Chatf("followup done session=%s branch=%s answer=%dchars msgs=%d took=%s",
 		id, branch.ID, len(answer), len(turnMsgs), time.Since(start).Round(time.Millisecond))
+	send("snapshot", snap.ID)
 	send("answer", answer)
 }

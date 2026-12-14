@@ -30,6 +30,7 @@ const ToolImagePrompt = "Image data loaded by the requested tool calls."
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
+	Snapshot    string     `json:"snapshot,omitempty"`
 	Internal    bool       `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.
 	Role        string     `json:"role"`
 	Attachments []string   `json:"attachments,omitempty"`
@@ -133,6 +134,7 @@ type Response struct {
 
 // ToolResult is one tool execution result fed back to the model.
 type ToolResult struct {
+	Snapshot   string  `json:"-"`
 	ToolCallID string  `json:"tool_call_id"`
 	Name       string  `json:"name"`
 	Content    string  `json:"content"`

@@ -29,6 +29,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/server"
 	"github.com/DemonGiggle/qwork/internal/tools"
 	"github.com/DemonGiggle/qwork/internal/update"
+	"github.com/DemonGiggle/qwork/internal/vault"
 )
 
 var version = "dev"
@@ -187,6 +188,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "(no qwork.toml: using echo provider; copy qwork.toml.example to get started)")
 	}
 
+	versions, err := vault.New(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vault:", err)
+		os.Exit(1)
+	}
+	cleanup, err := reg.PinTools(versions)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tools:", err)
+		os.Exit(1)
+	}
+	defer cleanup()
 	reg.ConfigureImages(cfg.ImageGen)
 	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
 	ag.SetSensitiveValues(cfg.ProviderSecrets())

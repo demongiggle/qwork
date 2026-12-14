@@ -20,6 +20,7 @@ type Branch struct {
 }
 
 type BranchTurn struct {
+	Snapshot string        `json:"snapshot,omitempty"`
 	Question string        `json:"question"`
 	Answer   string        `json:"answer"`
 	Messages []llm.Message `json:"messages,omitempty"`
@@ -92,7 +93,7 @@ func (s *Store) BeginBranchTurn(id string, b Branch, prompt string) (Branch, err
 	return Branch{}, ErrBranchChanged
 }
 
-func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string, messages []llm.Message) error {
+func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string, messages []llm.Message, snapshot ...string) error {
 	path, err := s.path(id)
 	if err != nil {
 		return err
@@ -106,6 +107,9 @@ func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string, 
 	for i := range all {
 		if all[i].ID == branchID && index >= 0 && index < len(all[i].Turns) && all[i].Turns[index].Answer == "" {
 			all[i].Turns[index].Answer = answer
+			if len(snapshot) > 0 {
+				all[i].Turns[index].Snapshot = snapshot[0]
+			}
 			if len(messages) > 0 {
 				all[i].Turns[index].Messages = append([]llm.Message(nil), messages...)
 			}

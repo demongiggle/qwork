@@ -61,6 +61,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/sessions"
 	"github.com/DemonGiggle/qwork/internal/tools"
 	"github.com/DemonGiggle/qwork/internal/update"
+	"github.com/DemonGiggle/qwork/internal/vault"
 )
 
 //go:embed web
@@ -71,6 +72,7 @@ const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid b
 
 // Server owns the localhost HTTP front.
 type Server struct {
+	vault    *vault.Store
 	cfg      config.Config
 	workRoot string
 	version  string
@@ -144,6 +146,13 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 		activeFollowUps: map[string]int{},
 		deleting:        map[string]bool{},
 		mux:             http.NewServeMux(),
+	}
+	s.vault, err = vault.New(workRoot)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.migrateVault(); err != nil {
+		return nil, err
 	}
 	s.routes()
 	current := settings.snapshot()
@@ -361,6 +370,7 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 }
 
 func (s *Server) routes() {
+	s.vaultRoutes()
 	// Plain patterns (no method prefix) to avoid Go 1.22+ ServeMux
 	// method/path specificity panics. Methods are checked inside handlers.
 	s.mux.HandleFunc("/", s.handleIndex)
@@ -533,6 +543,10 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, err)
 			return
 		}
+		if err = s.bindLegacy(sess); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
 		s.log.Sessionf("get id=%s title=%q msgs=%d", id, qlog.Preview(sess.Title, 80), len(sess.Messages))
 		writeJSON(w, 200, sess.PublicView())
 	case http.MethodDelete:
@@ -554,12 +568,18 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.endDelete(id)
+		lease, err := s.vault.Lease("session/"+id, false)
+		if err != nil {
+			writeErr(w, 409, err)
+			return
+		}
+		defer lease.Close()
 		if _, err := s.store.Get(id); err != nil {
 			s.log.Sessionf("delete id=%s missing err=%v", id, err)
 			writeErr(w, 404, err)
 			return
 		}
-		if err := s.tools.RemoveSession(id); err != nil {
+		if err := s.removeTrees(id); err != nil {
 			s.log.Sessionf("delete id=%s workspace error err=%v", id, err)
 			writeErr(w, 500, err)
 			return
@@ -684,6 +704,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	defer lk.Unlock()
 
+	lease, err := s.vault.Lease("session/"+id, false, true)
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	defer lease.Close()
+	run, err := s.vault.Lease("run/"+id, false)
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	defer run.Close()
 	sess, err := s.store.Get(id)
 	if err != nil {
 		s.log.Chatf("reject session=%s missing err=%v", id, err)
@@ -691,6 +723,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	if err = s.bindLegacy(sess); err != nil {
+		writeErr(w, 500, err)
+		return
+	}
 	s.ensureSessionCacheID(sess)
 
 	sessionTools, err := s.tools.ForSession(sess.ID)
@@ -700,6 +736,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	release, err := s.prepareTurn(id, sessionTools)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	defer release()
 	choice := s.settings.snapshot()
 	s.applyImageChoice(sessionTools, choice.Image)
 	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
@@ -720,6 +762,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 			sess.Title = sessions.DefaultTitle(path.Base(message.Attachments[0]))
 		}
 	}
+	snap, err := s.vault.Capture(id, sessionTools.WorkspaceDir(), "prompt")
+	if err != nil {
+		cleanup(false)
+		writeErr(w, 500, err)
+		return
+	}
+	message.Snapshot = snap.ID
 	sess.Messages = append(sess.Messages, message)
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
@@ -810,11 +859,15 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent.Agent) (string, error) {
 	userMessage := sess.Messages[len(sess.Messages)-1]
 	final, err := ag.RunMessage(ctx, userMessage, nil)
+	result, captureErr := s.finishMain(sess, ag, err)
+	if captureErr != nil {
+		return "", captureErr
+	}
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
 			// Best-effort: keep tool steps completed before the cancel so
 			// the transcript shows where it stopped (user prompt + steps).
-			msgs := withoutLeadingSystem(ag.Messages())
+			msgs := result
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
@@ -823,7 +876,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent
 			} else {
 				s.log.Storef("save session=%s partial-cancel msgs=%d", sess.ID, len(sess.Messages))
 			}
-		} else if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
+		} else if msgs := result; len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
@@ -836,7 +889,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent
 		return "", err
 	}
 	// Persist agent's full transcript (drops the synthetic system message).
-	msgs := withoutLeadingSystem(ag.Messages())
+	msgs := result
 	sess.Messages = msgs
 	sess.CacheSessionID = ag.CacheSessionID()
 	sessions.Touch(sess)
@@ -944,7 +997,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": sessionTools.ImageModel()})
 		},
 		func(tc llm.ToolCall, res llm.ToolResult) {
-			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content})
+			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content, "snapshot": res.Snapshot})
 		},
 	)
 
@@ -960,11 +1013,16 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		send("delta", map[string]string{"delta": delta})
 	})
 	stopPing()
+	result, captureErr := s.finishMain(sess, ag, err)
+	if captureErr != nil {
+		send("error", map[string]string{"error": captureErr.Error()})
+		return
+	}
 	if err != nil {
 		if ctx.Err() != nil || isCancelErr(err) {
 			// Persist what completed before the cancel, then tell the UI
 			// to render the partial transcript (not an error box).
-			msgs := withoutLeadingSystem(ag.Messages())
+			msgs := result
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
@@ -981,7 +1039,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		}
 		// Keep the user prompt (and any completed tool steps); report the error
 		// as an event (not HTTP 500, since headers are already sent as 200 SSE).
-		if msgs := withoutLeadingSystem(ag.Messages()); len(msgs) > len(sess.Messages) {
+		if msgs := result; len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
 			sessions.Touch(sess)
@@ -995,7 +1053,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		_ = send("error", map[string]string{"error": err.Error()})
 		return
 	}
-	msgs := withoutLeadingSystem(ag.Messages())
+	msgs := result
 	sess.Messages = msgs
 	sess.CacheSessionID = ag.CacheSessionID()
 	_ = final

@@ -206,6 +206,7 @@ function createFollowUps(api, toolUI = {}) {
   }
 
   function renderSavedTurn(list, id, branchID, index, turn) {
+    const source = fileSource(id, turn.snapshot);
     const shownImages = new Set();
     if (turn.messages?.length) {
       const callById = new Map();
@@ -222,18 +223,18 @@ function createFollowUps(api, toolUI = {}) {
         if (m.role === "user") {
           appendUser(list, m.content || "");
         } else if (m.role === "tool" && toolUI.renderToolMessage) {
-          list.append(toolUI.renderToolMessage(m, callById, id, shownImages));
+          list.append(toolUI.renderToolMessage(m, callById, fileSource(id, m.snapshot || turn.snapshot), shownImages));
         } else if (m.role === "assistant") {
           if (m.tool_calls?.length && !m.content?.trim()) continue;
           const {answer, body} = appendAssistant(list);
-          renderAssistant(body, m.content || "", {sessionId: id, shownImages});
+          renderAssistant(body, m.content || "", {sessionId: source, shownImages});
           lastAssistant = answer;
         }
       }
       if (turn.answer) {
         if (!lastAssistant) {
           const {answer, body} = appendAssistant(list);
-          renderAssistant(body, turn.answer, {sessionId: id, shownImages});
+          renderAssistant(body, turn.answer, {sessionId: source, shownImages});
           lastAssistant = answer;
         }
         attach(lastAssistant, id, index, turn.answer, branchID);
@@ -246,7 +247,7 @@ function createFollowUps(api, toolUI = {}) {
     appendUser(list, turn.question);
     const {answer, body} = appendAssistant(list);
     if (turn.answer) {
-      renderAssistant(body, turn.answer, {sessionId: id, shownImages});
+      renderAssistant(body, turn.answer, {sessionId: source, shownImages});
       attach(answer, id, index, turn.answer, branchID);
       return false;
     }
@@ -280,6 +281,7 @@ function createFollowUps(api, toolUI = {}) {
 
   async function ask(tab, prompt) {
     const {panel, id, input} = tab;
+    let snapshot;
     const messages = panel.querySelector(".follow-messages");
     const send = input.form.querySelector(".btn-send");
     const cancel = input.form.querySelector(".btn-cancel");
@@ -340,6 +342,7 @@ function createFollowUps(api, toolUI = {}) {
         for (const line of lines) {
           if (!line.trim()) continue;
           const part = JSON.parse(line);
+          if (part.snapshot) snapshot = part.snapshot;
           if (part.branch_id) {
             tab.branchID = part.branch_id;
             tab.revision++;
@@ -377,7 +380,7 @@ function createFollowUps(api, toolUI = {}) {
             cancelAnimationFrame(frame);
             frame = 0;
             if (!live) live = appendAssistant(messages);
-            renderAssistant(live.body, part.answer, {sessionId: id, shownImages});
+            renderAssistant(live.body, part.answer, {sessionId: fileSource(id, snapshot), shownImages});
             attach(live.answer, id, tab.revision - 1, part.answer, tab.branchID);
             live = null;
             text = "";

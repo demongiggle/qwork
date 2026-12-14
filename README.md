@@ -45,6 +45,7 @@ For a **one-shot CLI** prompt on Linux:
 
 - **Work with files.** Attach inputs to a chat, let the model use built-in tools, and download the results from that session.
 - **Choose the model per turn.** Click the model pill or press **Ctrl/Cmd+P** to change the provider, model, or thinking level when supported.
+- **Browse Vault.** Uploads and generated files are versioned automatically. Search, preview, compare, restore or reuse them after deleting a chat. See [Vault behavior](docs/artifact-vault.md) and [implementation details](docs/artifact-vault-implementation.md).
 - **Keep your workspace portable.** Chat history, attachments, and scratch files live under the selected work directory. Reusable tools are shared between sessions.
 - **View rich replies.** Render Mermaid diagrams and workspace media inline, or open interactive HTML widgets on demand.
 
@@ -77,7 +78,7 @@ Choose **Tree map** beside the tabs to see how follow-ups branch from
 **Main chat**. Each node shows the tab's opening question. Select a node to
 switch to that tab. The × hides a tab in this browser. Selecting its node
 reopens it, even if its parent is hidden. You can also use **Reopen…**.
-Deleting the main chat deletes its branches.
+Each new tab gets a writable copy of the selected reply’s files. Deleting the main chat removes conversations and working copies while preserving Vault history and shared tool versions.
 
 The server stores branches in `.qwork/sessions/<session-id>.json.branches`.
 Each branch has an ID, creation time, parent branch ID and zero-based fork
@@ -136,7 +137,7 @@ Non-streaming chat cannot approve calls. CLI generation requires
 
 ## Security
 
-Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and shared tools directory. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.
+Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and a pinned copy of shared tools. Use save_tool to publish changes for future turns. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.
 
 qwork masks recognized text credentials before model calls and treats external content as reference data. These safeguards cannot prevent every leak or every prompt injection. See [credential filtering](docs/reference.md#model-bound-credential-filtering) and [approval rules](docs/reference.md#prompt-injection-safeguards).
 

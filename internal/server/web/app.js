@@ -88,7 +88,7 @@ function setToolDebug(enabled) {
 
   function showSentFiles(el, paths, sessionId = currentId) {
     if (!paths?.length) return;
-    const base = sessionId ? "/api/sessions/" + encodeURIComponent(sessionId) : "";
+    const base = fileBase(sessionId);
     const list = document.createElement("div");
     list.className = "sent-files";
     for (const path of paths) {
@@ -418,21 +418,22 @@ function setToolDebug(enabled) {
     const shownImages = new Set();
     for (let index = appendTurn ? history.length : 0; index < msgs.length; index++) {
       const m = msgs[index];
+      const source = fileSource(sessionId, m.snapshot);
       if (m.internal || m.role === "system") continue;
       const div = document.createElement("div");
       if (m.role === "user") {
         shownImages.clear();
         div.className = "msg user";
         div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
-        showSentFiles(div, m.attachments, sessionId);
+        showSentFiles(div, m.attachments, source);
       } else if (m.role === "tool") {
-        msgsEl.appendChild(renderToolMessage(m, callById, sessionId, shownImages));
+        msgsEl.appendChild(renderToolMessage(m, callById, source, shownImages));
         continue;
       } else {
         div.className = "msg assistant";
         if (m.tool_calls?.length && !m.content?.trim()) continue;
         div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
-        renderAssistant(div.querySelector(".body"), m.content, { sessionId, shownImages });
+        renderAssistant(div.querySelector(".body"), m.content, { sessionId: source, shownImages });
         if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
           followUps.attach(div, sessionId, index, m.content);
         }
@@ -560,7 +561,7 @@ function setToolDebug(enabled) {
       if (cur._argsDet) cur._argsDet.open = false;
       const content = typeof payload.content === "string" ? payload.content : "";
       cur.append(toolDetails("Result", content));
-      if (payload.ok && sessionId) showGeneratedImage(cur, cur._toolName, content, sessionId, shownImages);
+      if (payload.ok && sessionId) showGeneratedImage(cur, cur._toolName, content, fileSource(sessionId, payload.snapshot), shownImages);
     }
   }
 
@@ -573,7 +574,7 @@ function setToolDebug(enabled) {
     container.appendChild(body);
     renderAssistant(body, `![Generated image](${filename})`, { sessionId });
     const link = document.createElement("a");
-    link.href = "/api/sessions/" + encodeURIComponent(sessionId) + "/files/" + filename;
+    link.href = fileBase(sessionId) + "/files/" + filename;
     link.download = filename;
     link.textContent = "Download image";
     body.appendChild(link);
@@ -941,6 +942,7 @@ function setToolDebug(enabled) {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sending && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
   });
+  setupVault(api, () => sessions, () => currentId);
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -983,7 +985,7 @@ function setToolDebug(enabled) {
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;
-    if (!confirm("Delete this chat, all its follow-ups and its workspace files?")) return;
+    if (!confirm("Delete this chat, follow-ups and working copies? File history stays in Vault.")) return;
     try {
       await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
     } catch (e) {

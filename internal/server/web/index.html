@@ -11,6 +11,7 @@
   <aside id="sidebar">
     <div class="side-top">
       <button id="btn-new" title="New chat">+ New chat</button>
+      <button id="btn-vault">Vault</button>
       <input id="search" type="search" placeholder="Search chats…" autocomplete="off">
     </div>
     <div id="session-list" aria-label="Chat list"></div>
@@ -158,6 +159,14 @@
   </form>
 </dialog>
 <script src="/markdown-it-15.0.3.min.js"></script>
+<dialog id="vault" aria-label="Vault">
+  <header><strong>Vault</strong><button id="vault-close">Close</button></header>
+  <div class="vault-controls"><input id="vault-search" placeholder="Search by path or chat ID" type="search" aria-label="Search Vault">
+  <select id="vault-type" aria-label="Collection"><option>Artifacts</option><option>Tools</option></select></div>
+  <p id="vault-status" role="status"></p>
+  <div id="vault-list"></div>
+</dialog>
+<script src="/vault.js"></script>
 <script src="/rich.js"></script>
 <script src="/picker.js"></script>
 <script src="/followup.js"></script>

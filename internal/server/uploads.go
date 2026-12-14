@@ -14,6 +14,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/llm"
 	"github.com/DemonGiggle/qwork/internal/tools"
+	"github.com/DemonGiggle/qwork/internal/vault"
 )
 
 const (
@@ -88,7 +89,7 @@ func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, session
 			msg.Content = string(data)
 		case "files":
 			name := part.FileName()
-			if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\:<>"|?*`) || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			if !vault.Valid(name) || !filepath.IsLocal(name) || strings.Contains(name, "/") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 				return msg, nil, fmt.Errorf("unsupported attachment filename %q", name)
 			}
 			if len(msg.Attachments) >= maxFiles {
