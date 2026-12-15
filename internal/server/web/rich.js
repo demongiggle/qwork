@@ -160,6 +160,35 @@ window.renderAssistant = (() => {
   const markdown = window.markdownit({ html: false, breaks: true });
   const codeFence = markdown.renderer.rules.fence;
 
+  // Delay creating the script-enabled frame until the widget is visible.
+  // Disconnect observers when a chat is replaced before it comes into view.
+  class ChatWidget extends HTMLElement {
+    constructor(source) {
+      super();
+      this.source = source;
+    }
+
+    connectedCallback() {
+      if (this.firstChild) return;
+      this.observer = new IntersectionObserver(entries => {
+        if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
+        this.observer.disconnect();
+        const restart = document.createElement("button");
+        restart.type = "button";
+        restart.textContent = "Restart";
+        restart.title = "Restart widget";
+        restart.onclick = () => this.firstElementChild.replaceWith(richFrame("widget", this.source));
+        this.replaceChildren(richFrame("widget", this.source), restart);
+      });
+      this.observer.observe(this);
+    }
+
+    disconnectedCallback() {
+      this.observer?.disconnect();
+    }
+  }
+  customElements.define("qwork-widget", ChatWidget);
+
   // Reserve DOM slots for content that needs a media element or an isolated frame.
   function slot(env, create) {
     const index = env.embeds.push(create) - 1;
@@ -201,16 +230,9 @@ window.renderAssistant = (() => {
       // The source range includes both fence lines only when the fence is closed.
       const contentLines = token.content.split("\n").length - 1;
       if (token.map[1] - token.map[0] === contentLines + 2) {
-        return slot(env, () => {
-          if (language === "mermaid") return richFrame(language, token.content);
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "Run interactive widget";
-          button.onclick = event => {
-            if (event.isTrusted) button.replaceWith(richFrame(language, token.content));
-          };
-          return button;
-        });
+        return slot(env, () => language === "mermaid"
+          ? richFrame(language, token.content)
+          : new ChatWidget(token.content));
       }
     }
     return codeFence(tokens, index, options, env, renderer);

@@ -207,8 +207,8 @@ The runtime enforces approvals even if a model ignores those distinctions:
   interactive terminal, use `qwork -approve-tools "your prompt"` to review each
   proposed tool call.
 - Remote media in assistant replies is a link, not an automatic request.
-  Interactive widgets do not start until clicked; workspace media and Mermaid
-  diagrams still render inline.
+  Interactive widgets in completed replies run automatically in sandboxed frames
+  when visible. Workspace media and Mermaid diagrams also render inline.
 
 This limits the effects of prompt injection, not every misleading answer.
 A model can still see the ordinary workspace data it is allowed to read, and a

@@ -48,7 +48,7 @@ For a **one-shot CLI** prompt on Linux:
 - **Choose the model per turn.** Click the model pill or press **Ctrl/Cmd+P** to change the provider, model, or thinking level when supported.
 - **Keep finished work in Vault.** Open **Files** in a chat and save a file with a title and description. Compare or restore saved versions independently of chats. **Use in chat** attaches a copy to a draft. See [Vault behavior](docs/artifact-vault.md) and [implementation details](docs/artifact-vault-implementation.md).
 - **Keep your workspace portable.** Chat history, attachments, and scratch files live under the selected work directory. Reusable tools are shared between sessions.
-- **View rich replies.** Render Mermaid diagrams and workspace media inline, or open interactive HTML widgets on demand.
+- **View rich replies.** View Mermaid diagrams, workspace media, and interactive HTML widgets inline. Widgets start automatically when visible.
 
 ## Model providers
 
