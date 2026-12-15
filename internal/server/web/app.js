@@ -267,6 +267,62 @@ function setToolDebug(enabled) {
     return typeof args.reference === "string" ? [args.reference] : [];
   }
 
+  // Summarize simple shell commands for the card without evaluating them.
+  // Keep quoted targets together and omit unrelated pipeline stages.
+  function shellTargets(command) {
+    const parts = command.replace(/\\\r?\n/g, " ").match(/(?:[^\s"';&|\\]|\\.|"[^"]*"|'[^']*')+|[;&|\n]/g) || [];
+    const packages = new Set(), searches = new Set();
+    let words = [], directory = "";
+    for (const part of [...parts, "\n"]) {
+      if (!/^[;&|\n]$/.test(part)) {
+        words.push(part.replace(/(["'])(.*?)\1/g, "$2").replace(/\\ /g, " "));
+        continue;
+      }
+      const args = words;
+      words = [];
+      while (/^(?:sudo|env|\w+=.*)$/.test(args[0])) args.shift();
+      if (!args.length) continue;
+      if (args[0] === "cd" && args[1]) directory = args[1];
+      if (/^(?:.*[\\/])?(?:python[0-9.]*|py)(?:\.exe)?$/i.test(args[0]) && args[1] === "-m") args.splice(0, 2);
+      const program = args.shift().split(/[\\/]/).pop().replace(/\.exe$/i, "").toLowerCase();
+      if (/^(grep|rg|find|fd|locate|ls|dir|tree|where|which)$/.test(program)) {
+        const targets = targetNames(args, false);
+        if (directory) targets.unshift(directory);
+        searches.add(targets.join(" · ") || "Current directory");
+      } else if (/^(pip[0-9.]*|uv|npm|pnpm|yarn|bun|conda|mamba|apt|apt-get|brew|yum|dnf|apk|pacman|cargo|winget|choco|go)$/.test(program)) {
+        const verb = args.findIndex(a => /^(install|add|upgrade|i)$/i.test(a) || (program === "go" && a === "get"));
+        if (verb < 0) continue;
+        const targets = targetNames(args.slice(verb + 1), true);
+        packages.add(targets.join(", ") || "Project dependencies");
+      }
+    }
+    return { install: [...packages].join(" · "), search: [...searches].join(" · ") };
+  }
+
+  function targetNames(args, install) {
+    const takesValue = install
+      ? /^(-i|--index-url|--extra-index-url|--trusted-host|--registry|--proxy|--prefix|--target|-t|--cache-dir|--userconfig|--python|--platform|--root|--source|-c|--channel|-n|--name|--token|--password|--find-links|-f)$/
+      : /^(-type|-maxdepth|-mindepth|-size|-mtime|-mmin|--depth|--max-depth|--exclude|--exclude-dir|-A|-B|-C)$/;
+    const targets = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (/^\d*[<>]|^#|^-(exec|execdir|ok|printf|fprintf)$/.test(arg)) break;
+      if (takesValue.test(arg)) {
+        i++;
+        continue;
+      }
+      const value = arg.replace(install ? /^--(?:requirement|file|id)=|^-r(?=.)/ : /^--(?:glob|iglob|include)=|^-g(?=.)/, "");
+      if (!value || value.startsWith("-") || /^(?:\.|\\?[()])$/.test(value)) continue;
+      if (value.includes("://")) {
+        // Registry URLs can contain credentials and signed query strings.
+        try { targets.push(new URL(value).pathname.split("/").filter(Boolean).pop() || "Remote file"); } catch {}
+      } else {
+        targets.push(value);
+      }
+    }
+    return targets;
+  }
+
   function classifyTool(name, rawArgs) {
     const nm = String(name || "tool").toLowerCase();
     const args = parseToolArgs(rawArgs);
@@ -317,8 +373,9 @@ function setToolDebug(enabled) {
       const cmd = String(args.command || "").trim();
       const cmdStart = /(?:^|[;&|(]\s*)(?:sudo\s+)?/;
       const hasCmd = (re) => new RegExp(cmdStart.source + re.source, "i").test(cmd);
-      if (/\b(pip3?|uv\s+pip|npm|pnpm|yarn|bun|conda|mamba|apt(?:-get)?|brew|yum|dnf|apk|pacman|cargo|winget|choco)\b[^\n;|&]*\b(install|add|upgrade|i)\b|\b(uv\s+add|go\s+(install|get))\b/i.test(cmd)) {
-        return { cat: "install", title: "Installing packages", doneTitle: "Package install" };
+      const targets = shellTargets(cmd);
+      if (targets.install) {
+        return { cat: "install", title: "Installing packages", doneTitle: "Package install", detail: targets.install };
       }
       if (hasCmd(/(curl|wget|git\s+(clone|fetch|pull)|scp|rsync|Invoke-WebRequest)\b/)) {
         return { cat: "download", title: "Downloading / fetching", doneTitle: "Download / fetch" };
@@ -329,8 +386,8 @@ function setToolDebug(enabled) {
       if (hasCmd(/git\b/)) {
         return { cat: "git", title: "Running git", doneTitle: "Git command" };
       }
-      if (hasCmd(/(grep|rg|find|fd|locate|ls|dir|tree|where|which)\b/)) {
-        return { cat: "search", title: "Searching files", doneTitle: "File search" };
+      if (targets.search) {
+        return { cat: "search", title: "Searching files", doneTitle: "File search", detail: targets.search };
       }
       if (hasCmd(/(tar|unzip|zip|gzip|gunzip|7z|ffmpeg|ffprobe|convert|magick|pdftotext|sqlite3)\b/)) {
         return { cat: "process", title: "Processing files", doneTitle: "File processing" };
