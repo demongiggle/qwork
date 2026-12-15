@@ -140,7 +140,17 @@
       <section>
         <h2>Workspace</h2>
         <div>Max steps per message <strong id="settings-steps"></strong></div>
-        <div>Version <strong id="settings-version"></strong></div>
+      </section>
+      <section>
+        <h2>Software Update</h2>
+        <div>Current version <strong id="settings-version"></strong></div>
+        <div>Update channel <strong id="settings-channel">—</strong></div>
+        <div>Latest version <strong id="settings-latest">—</strong></div>
+        <p id="settings-update" role="status"></p>
+        <div>
+          <button type="button" id="settings-check" disabled>Check for updates</button>
+          <button type="button" id="settings-install" disabled>Install update</button>
+        </div>
       </section>
       <p id="settings-error" role="alert"></p>
     </div>

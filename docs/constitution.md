@@ -43,7 +43,7 @@ When launched from the portable package directory, qwork uses this layout.
     logs/             reserved for log files (current logs go to stderr)
 ```
 
-CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate artifacts inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Launchers keep their own `bin/` on the shell search path when invoked from another directory.
+CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate artifacts inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Portable qwork keeps its own `bin/` on the shell search path when invoked from another directory.
 
 Before CLI or Web opens managed data, qwork checks the schema at the selected
 tool and session root (independent of the binary version and config path).
@@ -85,7 +85,7 @@ The web composer discovers the configured provider’s models on first use and c
 
 ## Article 5: Exceptions must be explicit
 
-Only two kinds of exceptions may step outside the working directory:
+Only three kinds of exceptions may step outside the working directory:
 
 1. The user explicitly opts in via flag / environment variable, e.g.:
    `-root /tmp/ws`, `-config /somewhere/qwork.toml`,
@@ -98,6 +98,18 @@ Only two kinds of exceptions may step outside the working directory:
    the key once at startup.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
    discardable after the process exits.
+3. Portable startup and explicit updates may write inside the installation’s
+   `bin/` even when launched from another working directory. The launchers
+   preserve the working directory. The selected executable manages PATH and
+   optional Python setup. Maintenance skips Python and workdir setup.
+
+Official [releases](release.md) use Git tags and clean packages containing
+only launchers, the executable, example configuration and distribution notes.
+[Self-update](self-update.md) is explicit, forward-only and limited to
+verified GitHub release executables. Stable users receive stable releases.
+Candidates follow their series until stable. Development builds cannot
+self-update. Web updates require a loopback client and same-origin interface.
+Installation preserves user data and requires a manual restart.
 
 An exception must never become a default search path. When writing code, exceptions must be visible in `--help` / logs.
 

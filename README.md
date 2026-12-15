@@ -148,11 +148,12 @@ qwork masks recognized text credentials before model calls and treats external c
 | [Workdir schema](docs/workdir-migrations.md) | Data versioning and forward-only migration |
 | [Web server](docs/server.md) | Sessions, HTTP API, uploads, and rich replies |
 | [Portable launchers](docs/portable-bin.md) | Bundled tools and optional Python |
+| [Maintainer releases](docs/release.md) | Validate and publish release candidates and stable versions |
 | [Packaging](docs/dist.md) | Build Linux and Windows distribution archives |
 | [Portability rules](docs/constitution.md) | Work-directory and configuration conventions |
 
 ## Updates
 
-Official portable releases support `./run.sh update` (Linux) and `run.bat update`
+Official portable releases support **Settings → Software Update**, `./run.sh update` (Linux) and `run.bat update`
 (Windows). Restart qwork to use the new version. See [self-update](docs/self-update.md)
 for the one-time upgrade from an older package and how workspace data is handled.

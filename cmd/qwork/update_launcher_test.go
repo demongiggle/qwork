@@ -65,6 +65,12 @@ func TestPortableUpdateLauncher(t *testing.T) {
 		t.Fatalf("original: %s (%v)", output, err)
 	}
 
+	build("v1.10.0-rc.2", filepath.Join(slots, "qwork-v1.10.0-rc.2"+ext))
+	output, err = run("QWORK_NO_PYTHON=1", "--version")
+	if err != nil || output != "qwork v1.10.0-rc.2" {
+		t.Fatalf("candidate: %s (%v)", output, err)
+	}
+
 	build("v1.10.0", filepath.Join(slots, "qwork-v1.10.0"+ext))
 	if err := os.WriteFile(filepath.Join(slots, ".download-incomplete"), nil, 0600); err != nil {
 		t.Fatal(err)

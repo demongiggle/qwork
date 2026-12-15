@@ -1,42 +1,56 @@
 # Updating a portable installation
 
-In an official portable release, run:
+Open **Settings → Software Update** from localhost. Choose **Check for updates**,
+review the version, then choose **Install update**. Close qwork and start it
+again with the usual launcher. The server never restarts itself.
+
+The equivalent CLI command checks and installs in one step.
 
 ```sh
 ./run.sh update
 ```
 
-On Windows, use `run.bat update`. Supported targets are Linux and Windows,
-on amd64 and arm64. This command does not need Python or load `qwork.toml`.
-Restart any running qwork process to use the new version. Use the normal
-launcher afterwards; no new command or PATH changes are needed.
+On Windows use `run.bat update`. The command skips Python, configuration and
+workdir setup. Official Linux and Windows packages support amd64 and arm64.
+Development builds have updates disabled.
 
-The updater uses the latest stable `vMAJOR.MINOR.PATCH` GitHub Release from
-`demongiggle/qwork`. It only installs newer versions and verifies the selected
-asset's size and GitHub-provided SHA-256 before activating it. This trusts the
-official GitHub repository and HTTPS; it is not an independent release signature.
-If a download or verification fails, the new executable is not activated.
+## One-time migration
 
-The initial `bin/qwork[.exe]` stays in place as the launcher. Verified versions
-are stored separately in `bin/.qwork-update/`, so a running Windows executable
-is never overwritten. The original launcher picks the highest installed release.
-There is no downgrade or rollback command, and a failed launch does not select
-an older version. Run the update command again once a newer fix is available.
-Only qwork's executable is updated; scripts and portable Python stay as-is.
+Close all qwork processes. Extract the matching new portable ZIP to a separate
+directory. Replace both old launchers (`run.sh` and `run.bat`) and the base
+`bin/qwork` or `bin/qwork.exe` with those from the ZIP. Preserve execute
+permissions on Linux. This also works for installations predating self-update.
+Leave the rest of the installation in place, including existing update slots.
+Start the usual launcher with `--version` to confirm the active release.
 
-No config, tools, sessions, or workspace files are read or changed by the update
-command. The new executable handles [workdir migrations](workdir-migrations.md)
-when it opens a workspace in the normal way.
+The new launchers pass the arguments and working directory through to qwork.
+The selected executable manages PATH and Python setup. Future updates only
+install executables.
 
-## First installation and publishing
+## Which release will I receive?
 
-An installation that predates the updater must be upgraded manually once:
-install the first updater-enabled portable ZIP (or copy just its launcher
-and `bin/qwork[.exe]` into the existing installation after closing qwork).
-Do not replace your config, workspace, or portable Python. Development builds
-without a stable tag do not self-update.
+- Stable installations use the latest stable release from
+  [DemonGiggle/qwork](https://github.com/DemonGiggle/qwork/releases).
+- Candidates receive higher candidates for the same major, minor and patch.
+  For example, `v0.4.0-rc.2` can receive `v0.4.0-rc.10` and skips
+  `v0.5.0-rc.1`. A qualifying stable release takes precedence. Once running
+  stable, the installation follows stable releases only.
 
-Push a stable version tag from the intended release commit to trigger
-`.github/workflows/release.yml`. That workflow publishes portable ZIPs for
-initial installation and individual, platform-specific executables for updates.
-Do not replace assets under an existing release tag; publish a new tag instead.
+## Verification and recovery
+
+The updater trusts the repository and GitHub over HTTPS. It compares the size
+and GitHub-provided SHA-256 digest before activating a download. This check
+does not provide an independent signature. Interrupted or invalid downloads
+cannot become active. Retry after checking connectivity and available space.
+
+Verified executables live in `bin/.qwork-update/`. The base executable stays
+in place and launches the highest installed version. The install lock prevents
+concurrent CLI and web installations and is released on process exit. Leave
+the lock file in place. No running executable is overwritten. Upgrades only
+move forward. If startup fails, use the CLI update command again when a newer
+fix is available.
+
+Updates leave configuration, portable Python packages, tools, sessions and
+workspaces untouched. The new version handles [workdir migrations](workdir-migrations.md)
+during normal startup. Maintainers can find the publishing steps in
+[Releasing qwork](release.md).

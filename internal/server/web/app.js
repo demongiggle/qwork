@@ -1025,6 +1025,42 @@ function setupSettings(api, picker, version) {
   const names = {openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
   let config, loading = 0, saving = false;
 
+  const check = field("check"), install = field("install"), message = field("update");
+  let updateTicket = 0;
+  async function softwareUpdate(action) {
+    const ticket = ++updateTicket;
+    check.disabled = install.disabled = true;
+    message.textContent = action === "install" ? "Downloading and verifying…" :
+      action === "check" ? "Checking for updates…" : "Reading update status…";
+    try {
+      const options = action === "status" ? {} : {method: "POST"};
+      const state = await (await api("/api/update/" + action, options)).json();
+      if (ticket !== updateTicket) return;
+      field("version").textContent = state.current;
+      field("channel").textContent = state.channel;
+      field("latest").textContent = state.latest || state.pending_restart || "—";
+      if (state.progress) {
+        message.textContent = state.progress + "…";
+        setTimeout(() => {
+          if (ticket === updateTicket && page.open) softwareUpdate("status");
+        }, 1000);
+        return;
+      }
+      check.disabled = !state.enabled;
+      install.disabled = !state.available;
+      message.textContent = state.pending_restart ? "Restart qwork manually to use " + state.pending_restart + "." :
+        !state.enabled ? "Updates require an official portable release." :
+        state.available ? "A newer release is available." :
+        state.latest || action === "check" ? "No newer release is available." : "";
+    } catch (e) {
+      if (ticket !== updateTicket) return;
+      message.textContent = e.message;
+      check.disabled = false;
+    }
+  }
+  check.onclick = () => softwareUpdate("check");
+  install.onclick = () => softwareUpdate("install");
+
   async function loadProvider() {
     const ticket = ++loading;
     const p = config.providers.find(item => item.name === provider.value);
@@ -1068,6 +1104,7 @@ function setupSettings(api, picker, version) {
     field("error").textContent = "";
     field("fields").disabled = save.disabled = true;
     page.showModal();
+    softwareUpdate("status");
     try {
       const next = await (await api("/api/config")).json();
       if (ticket !== loading) return;

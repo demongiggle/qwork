@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/DemonGiggle/qwork/internal/filelock"
 )
 
 const (
@@ -140,7 +142,10 @@ func lease(meta *os.Root, exclusive bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lock(f, exclusive); err != nil {
+	if err := filelock.Try(f, exclusive); err != nil {
+		if errors.Is(err, filelock.ErrBusy) {
+			err = errLocked
+		}
 		f.Close()
 		return nil, fmt.Errorf("workspace lock: %w", err)
 	}

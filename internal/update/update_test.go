@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/version"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -60,7 +62,7 @@ func TestInstallOnlyVerifiedForwardRelease(t *testing.T) {
 	if err := install(context.Background(), fixtureClient(t, rel, blob, &requests), bin, "v1.9.0", "qwork-platform", io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	v, _ := parseVersion("v1.9.0")
+	v, _ := version.Parse("v1.9.0")
 	installed, err := newerSlot(bin, v)
 	if err != nil || filepath.Base(installed) != "qwork-v1.10.0"+binarySuffix() {
 		t.Fatalf("installed=%q err=%v", installed, err)
@@ -117,7 +119,7 @@ func TestRejectUnsafeReleaseBeforeActivation(t *testing.T) {
 			if err := install(context.Background(), fixtureClient(t, rel, test.body, &requests), bin, "v1.0.0", "qwork-platform", io.Discard); err == nil {
 				t.Fatal("invalid release installed")
 			}
-			v, _ := parseVersion("v1.0.0")
+			v, _ := version.Parse("v1.0.0")
 			if path, err := newerSlot(bin, v); path != "" || err != nil {
 				t.Fatalf("activated invalid download: %s, %v", path, err)
 			}
@@ -125,7 +127,7 @@ func TestRejectUnsafeReleaseBeforeActivation(t *testing.T) {
 			if err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
-			if len(entries) != 0 {
+			if len(entries) != 1 || entries[0].Name() != ".install-lock" {
 				t.Fatalf("unexpected staged files: %v", entries)
 			}
 		})
@@ -154,13 +156,18 @@ func TestReleaseRedirectRestricted(t *testing.T) {
 
 func TestStableTags(t *testing.T) {
 	for _, s := range strings.Fields("v1.2.3 v0.10.0 v10.0.12") {
-		if _, ok := parseVersion(s); !ok {
+		if _, ok := version.Parse(s); !ok {
 			t.Errorf("rejected %s", s)
 		}
 	}
-	for _, s := range strings.Fields("v1.2 v1.2.3-rc.1 v1.2.3+local 1.2.3 v1.01.3 v1.2.3/ v1.2.18446744073709551616") {
-		if _, ok := parseVersion(s); ok {
+	for _, s := range strings.Fields("v1.2 v1.2.3-rc.0 v1.2.3+local 1.2.3 v1.01.3 v1.2.3/ v1.2.18446744073709551616") {
+		if _, ok := version.Parse(s); ok {
 			t.Errorf("accepted %s", s)
 		}
 	}
+}
+
+func install(ctx context.Context, client *http.Client, bin, tag, name string, _ io.Writer) error {
+	_, err := (&Manager{client: client, bin: bin, tag: tag, name: name}).Execute(ctx, true)
+	return err
 }

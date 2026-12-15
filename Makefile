@@ -23,17 +23,18 @@
 #     qwork.toml.example      example config; copy it to qwork.toml and edit
 #     README-DIST.txt         two-minute readme for whoever receives the package
 
-# Version: prefer git describe; fall back when git is unavailable (e.g. unpacking a tarball).
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.3.0)
+# Official builds receive the validated Git tag from Actions.
+VERSION ?= dev-$(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+DIST_ROOT ?= dist
 # Strip slashes that could appear in the version so zip names stay valid.
 SAFE_VERSION := $(subst /,.,$(VERSION))
 
 GOARCH ?= amd64
 MODULE := ./cmd/qwork
-LDFLAGS := -X main.version=$(SAFE_VERSION)
+LDFLAGS := -X main.version=qwork-release:$(SAFE_VERSION)
 
-LINUX_DIR := dist/qwork-linux-$(GOARCH)
-WIN_DIR := dist/qwork-windows-$(GOARCH)
+LINUX_DIR := $(DIST_ROOT)/qwork-linux-$(GOARCH)
+WIN_DIR := $(DIST_ROOT)/qwork-windows-$(GOARCH)
 LINUX_BIN := $(LINUX_DIR)/bin/qwork
 WIN_BIN := $(WIN_DIR)/bin/qwork.exe
 
@@ -63,9 +64,11 @@ test:
 
 dist: dist-linux dist-windows
 	@echo "[qwork] dist done:"
-	@ls -d dist/qwork-* 2>/dev/null
+	@ls -d $(DIST_ROOT)/qwork-* 2>/dev/null
 
 dist-linux: $(LINUX_BIN)
+
+.PHONY: $(LINUX_BIN) $(WIN_BIN)
 
 dist-windows: $(WIN_BIN)
 
@@ -120,7 +123,7 @@ dist-readme:
 	"            run.bat --version" \
 	"" \
 	"   Always go through run.sh / run.bat, do not invoke the binary under bin/ directly;" \
-	"   the launcher prepends ./bin to PATH." \
+	"   the executable prepends ./bin to PATH." \
 	"   Chat history lives in ./.qwork/sessions/ and travels with the directory." \
 	"" \
 	"3) Bundled python (for machines without a dev environment, auto-downloaded)" \
@@ -131,7 +134,7 @@ dist-readme:
 	"     pre-fetch bin/python-dist/, then copy the whole package over; no download needed." \
 	"   - Your own bin/python is respected too; existing installs are not overwritten." \
 	"   - QWORK_NO_PYTHON=1 disables auto-download; QWORK_PYTHON_URL points at an internal mirror." \
-	"   - Linux glibc/musl is auto-detected by the launcher; Windows arch is auto-selected." \
+	"   - Linux glibc/musl is auto-detected by qwork; Windows arch is auto-selected." \
 	"" \
 	"Layout:" \
 	"  run.sh run.bat       launchers" \
@@ -145,9 +148,7 @@ dist-readme:
 	@echo "[qwork] README: $(DIST_DIR)/README-DIST.txt"
 
 zip: dist
-	@python3 -c "import shutil, pathlib; v='$(SAFE_VERSION)'; a='$(GOARCH)'; shutil.make_archive(f'dist/qwork-{v}-linux-{a}', 'zip', root_dir='dist', base_dir=f'qwork-linux-{a}'); shutil.make_archive(f'dist/qwork-{v}-windows-{a}', 'zip', root_dir='dist', base_dir=f'qwork-windows-{a}')"
-	@echo "[qwork] zips:"
-	@ls -lh dist/*.zip
+	python3 scripts/package.py "$(DIST_ROOT)" "$(SAFE_VERSION)" "$(GOARCH)"
 
 clean:
 	rm -rf dist

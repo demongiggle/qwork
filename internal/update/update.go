@@ -1,4 +1,4 @@
-// Package update installs official stable releases into a portable qwork package.
+// Package update installs official releases into a portable qwork package.
 // It does not open or migrate the working directory.
 package update
 
@@ -14,50 +14,24 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/DemonGiggle/qwork/internal/filelock"
+	"github.com/DemonGiggle/qwork/internal/version"
 )
 
 const (
-	repo            = "demongiggle/qwork"
-	releaseEndpoint = "https://api.github.com/repos/" + repo + "/releases/latest"
-	downloadBase    = "https://github.com/" + repo + "/releases/download/"
-	slots           = ".qwork-update"
-	maxBinary       = 128 << 20
-	maxMetadata     = 1 << 20
+	repo             = "demongiggle/qwork"
+	releasesEndpoint = "https://api.github.com/repos/" + repo + "/releases"
+	releaseEndpoint  = releasesEndpoint + "/latest"
+	downloadBase     = "https://github.com/" + repo + "/releases/download/"
+	slots            = ".qwork-update"
+	maxBinary        = 128 << 20
+	maxMetadata      = 4 << 20
 )
-
-var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-
-type version [3]uint64
-
-func parseVersion(tag string) (version, bool) {
-	var v version
-	parts := stableTag.FindStringSubmatch(tag)
-	if parts == nil {
-		return v, false
-	}
-	for i, p := range parts[1:] {
-		n, err := strconv.ParseUint(p, 10, 64)
-		if err != nil {
-			return v, false
-		}
-		v[i] = n
-	}
-	return v, true
-}
-
-func (v version) newerThan(other version) bool {
-	for i := range v {
-		if v[i] != other[i] {
-			return v[i] > other[i]
-		}
-	}
-	return false
-}
 
 func binarySuffix() string {
 	if runtime.GOOS == "windows" {
@@ -66,8 +40,8 @@ func binarySuffix() string {
 	return ""
 }
 
-// portableBin recognizes the original executable and managed versioned copies.
-func portableBin(exe string) (string, bool) {
+// PortableBin recognizes the original executable and managed versioned copies.
+func PortableBin(exe string) (string, bool) {
 	name, dir := filepath.Base(exe), filepath.Dir(exe)
 	if filepath.Base(dir) == "bin" && name == "qwork"+binarySuffix() {
 		return dir, true
@@ -80,12 +54,12 @@ func portableBin(exe string) (string, bool) {
 	return "", false
 }
 
-func slotVersion(name string) (version, bool) {
+func slotVersion(name string) (version.Version, bool) {
 	suffix := binarySuffix()
 	if !strings.HasPrefix(name, "qwork-") || !strings.HasSuffix(name, suffix) {
-		return version{}, false
+		return version.Version{}, false
 	}
-	return parseVersion(strings.TrimSuffix(strings.TrimPrefix(name, "qwork-"), suffix))
+	return version.Parse(strings.TrimSuffix(strings.TrimPrefix(name, "qwork-"), suffix))
 }
 
 func slotDir(bin string, create bool) (string, error) {
@@ -107,7 +81,7 @@ func slotDir(bin string, create bool) (string, error) {
 
 // newerSlot selects the highest installed version. Incomplete downloads cannot
 // match a slot name. It never picks an older version after a failed launch.
-func newerSlot(bin string, current version) (string, error) {
+func newerSlot(bin string, current version.Version) (string, error) {
 	dir, err := slotDir(bin, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -122,7 +96,7 @@ func newerSlot(bin string, current version) (string, error) {
 	var next string
 	for _, entry := range entries {
 		v, ok := slotVersion(entry.Name())
-		if !ok || !v.newerThan(current) {
+		if !ok || v.Compare(current) <= 0 {
 			continue
 		}
 		if !entry.Type().IsRegular() {
@@ -135,7 +109,7 @@ func newerSlot(bin string, current version) (string, error) {
 
 // Dispatch runs an installed newer executable before opening user data.
 func Dispatch(tag string, args []string) (bool, int, error) {
-	v, ok := parseVersion(tag)
+	v, ok := version.Parse(tag)
 	if !ok {
 		return false, 0, nil
 	} // development builds never use release slots
@@ -143,7 +117,7 @@ func Dispatch(tag string, args []string) (bool, int, error) {
 	if err != nil {
 		return false, 0, err
 	}
-	bin, ok := portableBin(exe)
+	bin, ok := PortableBin(exe)
 	if !ok {
 		return false, 0, nil
 	}
@@ -195,47 +169,159 @@ func get(ctx context.Context, client *http.Client, url, accept string) (*http.Re
 	return client.Do(req)
 }
 
-// Run is only called from the explicit update command.
-func Run(ctx context.Context, tag string, out io.Writer) error {
-	if (runtime.GOOS != "linux" && runtime.GOOS != "windows") || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
-		return fmt.Errorf("official updates are unavailable on %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	bin, ok := portableBin(exe)
-	if !ok {
-		return errors.New("use the launcher from an official portable qwork installation")
-	}
-	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: isReleaseRedirect}
-	name := "qwork-" + runtime.GOOS + "-" + runtime.GOARCH + binarySuffix()
-	return install(ctx, client, bin, tag, name, out)
+// Status describes the running executable and any upgrade staged for restart.
+type Status struct {
+	Current   string `json:"current"`
+	Channel   string `json:"channel"`
+	Latest    string `json:"latest"`
+	Progress  string `json:"progress"`
+	Pending   string `json:"pending_restart"`
+	Available bool   `json:"available"`
+	Enabled   bool   `json:"enabled"`
 }
 
-func install(ctx context.Context, client *http.Client, bin, tag, name string, out io.Writer) error {
-	current, ok := parseVersion(tag)
-	if !ok {
-		return errors.New("self-update requires a stable qwork release (vMAJOR.MINOR.PATCH)")
+type Manager struct {
+	bin, tag, name   string
+	client           *http.Client
+	mu               sync.Mutex
+	progress, latest string
+}
+
+var ErrBusy = errors.New("an update operation is already in progress")
+
+func New(tag string) *Manager {
+	m := &Manager{
+		tag:    tag,
+		client: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: isReleaseRedirect},
+		name:   "qwork-" + runtime.GOOS + "-" + runtime.GOARCH + binarySuffix(),
 	}
-	// Use the newest installed version even if it cannot launch. The
-	// original executable can still fetch a forward fix.
-	installed, err := newerSlot(bin, current)
+	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
+		if exe, err := os.Executable(); err == nil {
+			m.bin, _ = PortableBin(exe)
+		}
+	}
+	return m
+}
+
+func (m *Manager) Status() (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := Status{Current: m.tag, Channel: "Development", Progress: m.progress, Latest: m.latest}
+	current, ok := version.Parse(m.tag)
+	if !ok {
+		return s, nil
+	}
+	s.Channel = "Stable"
+	if current.RC != 0 {
+		s.Channel = "Release Candidate"
+	}
+	if m.bin == "" {
+		return s, nil
+	}
+	path, err := newerSlot(m.bin, current)
+	if err != nil {
+		return s, err
+	}
+	if path != "" {
+		s.Pending = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "qwork-"), binarySuffix())
+		return s, nil
+	}
+	s.Enabled = true
+	v, ok := version.Parse(s.Latest)
+	s.Available = ok && v.Compare(current) > 0
+	return s, nil
+}
+
+func (m *Manager) setProgress(stage, latest string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.progress, m.latest = stage, latest
+}
+
+// Execute rechecks eligibility under the installation lock, including when
+// the CLI is invoked through an older base executable.
+func (m *Manager) Execute(ctx context.Context, apply bool) (Status, error) {
+	m.mu.Lock()
+	if m.progress != "" {
+		m.mu.Unlock()
+		return Status{}, ErrBusy
+	}
+	m.progress = "Checking for updates"
+	m.mu.Unlock()
+	err := m.perform(ctx, apply)
+	m.mu.Lock()
+	m.progress = ""
+	m.mu.Unlock()
+	if err != nil {
+		return Status{}, err
+	}
+	return m.Status()
+}
+
+func (m *Manager) perform(ctx context.Context, apply bool) error {
+	if _, ok := version.Parse(m.tag); !ok || m.bin == "" {
+		return errors.New("self-update requires an official Linux or Windows portable release")
+	}
+	var dir string
+	if apply {
+		var err error
+		dir, err = slotDir(m.bin, true)
+		if err != nil {
+			return err
+		}
+		lock, err := os.OpenFile(filepath.Join(dir, ".install-lock"), os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if err := filelock.Try(lock, true); err != nil {
+			if errors.Is(err, filelock.ErrBusy) {
+				return ErrBusy
+			}
+			return err
+		}
+	}
+	s, err := m.Status()
 	if err != nil {
 		return err
 	}
-	if installed != "" {
-		tag = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(installed), "qwork-"), binarySuffix())
-		current, _ = parseVersion(tag)
+	tag := m.tag
+	if s.Pending != "" {
+		tag = s.Pending
 	}
-	resp, err := get(ctx, client, releaseEndpoint, "application/vnd.github+json")
+	current, _ := version.Parse(tag)
+	rel, err := discover(ctx, m.client, current)
+	if err != nil {
+		return err
+	}
+	m.setProgress("Checking for updates", rel.Tag)
+	next, ok := version.Parse(rel.Tag)
+	if !ok || next.Compare(current) <= 0 || !apply {
+		return nil
+	}
+	m.setProgress("Downloading and verifying", rel.Tag)
+	return activate(ctx, m.client, dir, m.name, rel)
+}
+
+func Run(ctx context.Context, tag string, out io.Writer) error {
+	s, err := New(tag).Execute(ctx, true)
+	if err != nil {
+		return err
+	}
+	if s.Pending != "" {
+		fmt.Fprintf(out, "Installed qwork %s. Restart qwork to use the new release.\n", s.Pending)
+	} else {
+		fmt.Fprintf(out, "qwork %s: no newer release available.\n", tag)
+	}
+	return nil
+}
+
+func metadata(ctx context.Context, client *http.Client, url string, target any) error {
+	resp, err := get(ctx, client, url, "application/vnd.github+json")
 	if err != nil {
 		return fmt.Errorf("check GitHub Releases: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return errors.New("no stable release is published yet")
-	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("check GitHub Releases: HTTP %d", resp.StatusCode)
 	}
@@ -246,20 +332,51 @@ func install(ctx context.Context, client *http.Client, bin, tag, name string, ou
 	if len(body) > maxMetadata {
 		return errors.New("release metadata exceeds size limit")
 	}
-	var rel release
-	if err := json.Unmarshal(body, &rel); err != nil {
+	if err := json.Unmarshal(body, target); err != nil {
 		return fmt.Errorf("invalid release metadata: %w", err)
 	}
+	return nil
+}
 
-	next, ok := parseVersion(rel.Tag)
-	if !ok || rel.Draft || rel.Prerelease {
-		return errors.New("GitHub did not return a stable release")
+func discover(ctx context.Context, client *http.Client, current version.Version) (release, error) {
+	var best release
+	if current.RC == 0 {
+		if err := metadata(ctx, client, releaseEndpoint, &best); err != nil {
+			return release{}, err
+		}
+		v, ok := version.Parse(best.Tag)
+		if !ok || v.RC != 0 || best.Draft || best.Prerelease {
+			return release{}, errors.New("GitHub did not return a stable release")
+		}
+		return best, nil
 	}
-	if !next.newerThan(current) {
-		fmt.Fprintf(out, "qwork %s: no newer stable release (latest: %s)\n", tag, rel.Tag)
-		return nil
+	// The list includes prereleases and is ordered by creation time, not version.
+	var highest version.Version
+	for page := 1; ; page++ {
+		var list []release
+		url := fmt.Sprintf("%s?per_page=30&page=%d", releasesEndpoint, page)
+		if err := metadata(ctx, client, url, &list); err != nil {
+			return release{}, err
+		}
+		for _, rel := range list {
+			v, ok := version.Parse(rel.Tag)
+			if !ok || rel.Draft || rel.Prerelease != (v.RC != 0) {
+				continue
+			}
+			if v.RC != 0 && v.Series != current.Series {
+				continue
+			}
+			if v.Compare(current) >= 0 && (best.Tag == "" || v.Compare(highest) > 0) {
+				best, highest = rel, v
+			}
+		}
+		if len(list) < 30 {
+			return best, nil
+		}
 	}
+}
 
+func activate(ctx context.Context, client *http.Client, dir, name string, rel release) error {
 	var found *asset
 	for i := range rel.Assets {
 		if rel.Assets[i].Name == name {
@@ -278,15 +395,10 @@ func install(ctx context.Context, client *http.Client, bin, tag, name string, ou
 		return fmt.Errorf("no valid SHA-256 for %s", name)
 	}
 
-	dir, err := slotDir(bin, true)
-	if err != nil {
-		return err
-	}
 	dst := filepath.Join(dir, "qwork-"+rel.Tag+binarySuffix())
 	if err := download(ctx, client, downloadBase+rel.Tag+"/"+name, dst, found.Size, hash); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Installed qwork %s (was %s). Restart qwork to use the new release.\n", rel.Tag, tag)
 	return nil
 }
 

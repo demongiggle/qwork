@@ -126,6 +126,9 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 | GET | `/api/health` | `{ok, version, provider, model, time}` |
 | GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
 | GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
+| GET | `/api/update/status` | Running version, channel, last check, progress and pending restart. |
+| POST | `/api/update/check` | Find the latest eligible release. |
+| POST | `/api/update/install` | Recheck eligibility, verify and install for manual restart. |
 | PUT | `/api/config` | Save `{"provider":"ollama","model":"llama3.1","thinking_level":""}` and return the updated public config. Invalid choices return 400. |
 | GET | `/api/sessions` | list (newest-first summaries) |
 | POST | `/api/sessions` | `{title?}` → create a new chat |
@@ -231,3 +234,13 @@ OpenAI-compatible providers (including OpenCode Go) and Ollama stream assistant 
 
 - Concurrent chats on one session queue up (mutex) and never 500, but the second waits for the first to finish.
 - The filename is the id: do not rename files by hand; break `List()` and it will silently skip them.
+
+
+## Software Update
+
+[Update operations](self-update.md) require a loopback peer and a localhost
+or loopback Host. POST requests must include a matching Origin. Cross-origin
+requests are rejected. Status reads local state without contacting GitHub.
+The POST responses use the same fields as status. A concurrent installation
+returns HTTP 409. The `pending_restart` field contains the staged version
+or an empty string.

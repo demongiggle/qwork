@@ -31,9 +31,10 @@ import (
 	"github.com/DemonGiggle/qwork/internal/update"
 )
 
-var version = "v0.3.0-qcode-a0ec122"
+var version = "dev"
 
 func main() {
+	version = strings.TrimPrefix(version, "qwork-release:")
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		if len(os.Args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: qwork update")
@@ -51,6 +52,11 @@ func main() {
 		os.Exit(1)
 	} else if dispatched {
 		os.Exit(code)
+	}
+
+	if err := portableStartup(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 
 	// `qwork serve ...` subcommand in any position (`qwork serve`,

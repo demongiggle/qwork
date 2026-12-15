@@ -60,6 +60,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/sessions"
 	"github.com/DemonGiggle/qwork/internal/tools"
+	"github.com/DemonGiggle/qwork/internal/update"
 )
 
 //go:embed web
@@ -73,6 +74,7 @@ type Server struct {
 	cfg      config.Config
 	workRoot string
 	version  string
+	updates  *update.Manager
 
 	settings *webSettings
 	tools    *tools.Registry
@@ -134,7 +136,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 		return nil, err
 	}
 	s := &Server{
-		cfg: cfg, workRoot: workRoot, version: version,
+		cfg: cfg, workRoot: workRoot, version: version, updates: update.New(version),
 		settings: settings, tools: reg, store: store,
 		log:             log,
 		locks:           map[string]*sync.Mutex{},
@@ -369,6 +371,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
+	s.mux.HandleFunc("GET /api/update/status", s.handleUpdate)
+	s.mux.HandleFunc("POST /api/update/check", s.handleUpdate)
+	s.mux.HandleFunc("POST /api/update/install", s.handleUpdate)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
 	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)

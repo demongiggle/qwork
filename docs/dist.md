@@ -15,7 +15,7 @@ make dist
 ## Command overview
 
 ```text
-make build         build ./bin/qwork locally (development; version auto-tracks git describe)
+make build         build ./bin/qwork locally (development; dev build with short Git revision)
 make vet           go vet ./...
 make test          go test ./... -count=1
 make dist          build both linux + windows (default GOARCH=amd64)
@@ -26,9 +26,11 @@ make zip           pack the two dist/ dirs into .zip (python3's built-in zipfile
 make clean         remove dist/ (your own python placed in bin/ is left alone)
 ```
 
-The version comes from `git describe --tags --always --dirty` and is injected
-into the binary via `-X main.version=...`, so `run.sh --version` reports the
-version at packaging time. Environments without git fall back to `v0.3.0`.
+Local builds use `dev-<revision>` or `dev-unknown` and cannot self-update.
+[Official releases](release.md) use the validated Git tag. Actions produces
+four portable ZIPs, four standalone executables and SHA256SUMS. Each ZIP
+contains only the five files below. Use a fresh directory when copying a
+local build by hand, since reused output directories may contain user data.
 
 ## What the output looks like
 
@@ -89,11 +91,11 @@ cd /usb/my-work && ./run.sh serve
 ```
 
 After that, the `shell` tool running `python script.py` hits the portable copy
-first, because `run.sh / run.bat` prepend `./bin` + `python-dist/bin` to `PATH`.
+first, because qwork prepends `./bin` + `python-dist/bin` to `PATH`.
 `pip install` writes only into `bin/python-dist/...`, never the system python.
 Verify: after `./run.sh` starts, `./bin/python-dist/bin/python3 --version` should report 3.12.16.
 
-The old manual route (`cp python3 bin/python`) still works: the launcher sees
+The old manual route (`cp python3 bin/python`) still works: qwork sees
 an existing `bin/python` and downloads nothing, overwrites nothing.
 
 Notes:
@@ -110,5 +112,5 @@ Notes:
 - Committed to git: `Makefile`, `run.sh`, `run.bat`, `docs/`, `qwork.toml.example`.
 - Not committed: `/bin/` (build outputs + portable runtime), `/dist/` (release packages),
   `/qwork.toml` (real config with keys), `/.qwork/` (runtime output).
-- To release: `make dist && make zip`, attach `dist/*.zip` to a release or a USB stick,
-  never commit binaries into the repo.
+- Follow [the release procedure](release.md) for publication and
+  [the migration instructions](self-update.md) for existing packages.

@@ -8,7 +8,7 @@
 
 When `qwork` needs to call an external tool (e.g. `python`), it does not assume the
 target machine has a dev environment. The approach: the directory carries its own
-`./bin`, the tools it needs go in there, and the launcher puts it first on `PATH`
+`./bin`, the tools it needs go in there, and qwork puts it first on `PATH`
 at startup.
 
 ```text
@@ -29,16 +29,12 @@ at startup.
   .qwork/                 runtime state
 ```
 
-- The `binary` itself can live anywhere, but portable tools always go in `<workdir>/bin`.
-- The launchers do exactly three things: `ensure python is present` + `PATH="<script dir>/bin:..."` + launch the main binary.
-- They do not `cd`; the working directory stays your `cwd` (constitution Article 2).
+- Portable tools live beside the base executable in the installation’s `bin/`.
+- The launchers set `QWORK_PORTABLE=1` and forward arguments without changing the working directory.
+- After selecting the newest installed executable, qwork sets up Python and PATH. The update command skips this setup.
+- Existing installations need a [one-time launcher replacement](self-update.md).
 
 ## The two launchers
-
-| Platform | File | Behavior |
-|----------|------|----------|
-| Linux / macOS | `run.sh` | `BIN_DIR="$(script dir)/bin"`, `PATH="$BIN_DIR:$PYDIST/bin:$PATH"`, `exec "$BIN_DIR/qwork" "$@"` |
-| Windows (cmd) | `run.bat` | `BIN_DIR=%~dp0bin`, `PATH=%BIN_DIR%;%PYDIR%;%PYDIR%\Scripts;%PATH%`, `"%BIN_DIR%\qwork.exe" %*` |
 
 Usage is identical, only the extension differs:
 
@@ -60,7 +56,7 @@ Arguments are passed through to `qwork` verbatim, so `-config / -provider / -mod
 
 ## Auto-download of standalone python3
 
-On first launch, if `./bin` has no python yet, the launcher downloads it automatically:
+On first launch, if `./bin` has no python yet, qwork downloads it and extracts it with the system tar utility. It checks pip before moving the staged directory into place.
 
 ```text
 Source: astral-sh/python-build-standalone (GitHub releases)
@@ -100,7 +96,7 @@ The downloaded build ships `pip` (`python -m pip` works out of the box), and it 
 
 - `python -m pip install <pkg>` installs into `bin/python-dist/lib/.../site-packages`, traveling with the directory.
 - System `/usr/bin/python3` / `pip` are completely unaffected (verified: `pip show` cannot see the portable pack).
-- The launcher sets `PYTHONNOUSERSITE=1` so `~/.local` packages are never read, keeping machines from polluting each other.
+- The executable sets `PYTHONNOUSERSITE=1` so `~/.local` packages are never read, keeping machines from polluting each other.
 - `pip`'s cache still uses its default (`~/.cache/pip`) — that is only a download cache, safe to delete, not environment pollution.
 
 ```sh
@@ -118,12 +114,12 @@ Windows: `bin\python-dist\python.exe -m pip install requests`, same deal — wri
 `qwork`'s `shell` tool runs commands with `cmd.exe` on Windows and `sh` on Unix.
 On Windows, use a drive-letter path for the workspace. For a network share, use a mapped drive.
 The shell inherits `qwork`'s `PATH`.
-The launcher prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
+The executable prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
 `python` in the shell or the agent's `shell` tool runs `python script.py`,
 what gets found is the portable copy.
 
 ```text
-run.sh -> PATH=.../bin:.../python-dist/bin:... -> qwork -> shell tool -> python
+run.sh -> qwork -> PATH=.../python-dist/bin:.../bin:... -> shell tool -> python
                                                               ^^^^^^^^ portable copy wins
 ```
 
@@ -132,10 +128,10 @@ Verification (Linux):
 ```sh
 ./run.sh --version                       # first run auto-downloads python
 ./bin/python-dist/bin/python3 --version  # should print 3.12.16
-PATH="./bin:./bin/python-dist/bin:$PATH" python3 --version  # same thing the launcher does
+PATH="./bin/python-dist/bin:./bin:$PATH" python3 --version  # portable search path
 ```
 
-Same on Windows: `run.bat` prepends `bin\` + `bin\python-dist\`, `python` resolves to the portable copy first.
+On Windows qwork prepends `bin\` + `bin\python-dist\`, `python` resolves to the portable copy first.
 
 ## Carrying python to a machine with no environment
 
@@ -153,9 +149,8 @@ cd /usb/my-work && ./run.sh serve   # brand-new machine, runs directly, no downl
 
 Notes:
 
-- Linux binaries have a glibc / musl split; `run.sh` auto-detects (Alpine → musl). For cross-family copies (Debian package → Alpine machine), re-run the download on the target family.
-- Watch 64 / 32-bit on Windows; `run.bat` picks the package from `%PROCESSOR_ARCHITECTURE%` (AMD64 / ARM64). For old 32-bit machines, point `QWORK_PYTHON_URL` at an `i686` package.
-- macOS picks `x86_64-apple-darwin` / `aarch64-apple-darwin` from `uname -m`.
+- Linux binaries have a glibc / musl split; qwork auto-detects (Alpine → musl). For cross-family copies (Debian package → Alpine machine), re-run the download on the target family.
+- qwork selects the Python architecture from its own build target (amd64 or arm64).
 - Don't commit oversized runtimes (tens of MB of python-dist) into git — `/bin/` in `.gitignore` already blocks it; carry by copying directories, not by `git push`.
 
 ## Relationship to git
