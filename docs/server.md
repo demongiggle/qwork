@@ -235,7 +235,6 @@ OpenAI-compatible providers (including OpenCode Go) and Ollama stream assistant 
 - Concurrent chats on one session queue up (mutex) and never 500, but the second waits for the first to finish.
 - The filename is the id: do not rename files by hand; break `List()` and it will silently skip them.
 
-
 ## Software Update
 
 [Update operations](self-update.md) require a loopback peer and a localhost
@@ -244,3 +243,13 @@ requests are rejected. Status reads local state without contacting GitHub.
 The POST responses use the same fields as status. A concurrent installation
 returns HTTP 409. The `pending_restart` field contains the staged version
 or an empty string.
+
+## Files, Vault and Tools
+
+**Files** in the chat header shows the active chat or follow-up’s working files. Checkpoints are automatic. A follow-up starts from its selected reply snapshot in `.qwork/branches/SESSION/workspace/BRANCH`. Siblings can run concurrently. A competing turn on one branch receives 409. The shell and saved-tool catalog use the tool collection pinned at turn start.
+
+**Vault** stores explicitly saved deliverables with titles, descriptions and numbered versions. Restoring an artifact never writes into a chat. **Use in chat** prepares a draft attachment. **Tools** manages shared scripts separately.
+
+Saved replies, media and attachments use immutable snapshot URLs. Session deletion checkpoints remaining files first. Capture failure stops deletion. Successful deletion removes the conversation and working trees while retaining checkpoints, saved artifacts and tool history. Protect the work root and keep the server on localhost.
+
+See the [user guide](artifact-vault.md) and [HTTP contracts](artifact-vault-implementation.md#http-contracts).

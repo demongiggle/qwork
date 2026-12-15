@@ -92,14 +92,22 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
 - `preview_html(path)` — render a workspace HTML file in headless Chrome/Edge (1280x800 screenshot plus JS errors with file/line/column and source excerpt); reports directly when no browser is available. On errors use the excerpt or `read(path, offset, limit)`, fix with `edit`, then preview again
+- `create_artifact(path, title, description)` — save a finished web chat file to Vault
+- `save_artifact_version(path, artifact_id, token, change)` — save an updated file with a change note using the previous save’s ID and token in the same web chat
 - `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
 - `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
-Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
+Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or pinned copy of the shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to the turn’s temporary copy of `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
 Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` and `preview_html` screenshots use the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
 `-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
+
+## Version management
+
+Open **Files** for current chat files and automatic checkpoints. Use **Save to Vault** for a named deliverable. Successful agent edits to its linked file in the same chat save a new version automatically. Use **Save as new version** to choose a revised file manually. In **Vault**, restoring changes only the selected artifact. **Use in chat** attaches a copy to a draft. See the [walkthrough](artifact-vault.md).
+
+Both CLI and web pin a tool collection at turn start. Use `save_tool` to publish or `delete_tool` to retire a shared script. Changes to the private tool copy alone expire. In **Tools**, choose a draft for review or activate a previous collection to roll back scripts and manifest together. See [API details](artifact-vault-implementation.md#http-contracts).
 
 ## Server
 

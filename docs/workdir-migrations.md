@@ -5,7 +5,7 @@ directory passed with `-root`. Its data schema is independent of the qwork
 binary version. The first CLI or Web start creates `.qwork/workspace.json` with
 `{"schema_version":1}` after checking any unversioned qwork metadata. This does
 not rewrite configuration, chat history, model settings, or tools, and does
-not scan or move user files. `--version` does not open the workdir.
+not scan or move user files during marker creation. The separate Vault initialization below reads workspace files. `--version` does not open the workdir.
 
 If the schema is newer than the binary supports, use a newer qwork. If the
 marker or unversioned metadata is invalid, keep the original files and correct
@@ -38,3 +38,9 @@ a version. qwork does not support downgrading data.
   rather than opening partially migrated data.
 - Include old workdir fixtures and test the normal, interrupted, and conflicting
   cases. Test both Linux and Windows. There is no binary updater in this change.
+
+## Vault schema and recovery
+
+Vault schema 2 adds a library of explicitly saved artifacts under `.qwork/vault/`. Existing schema 1 catalogs upgrade on the next catalog write. Earlier revisions remain in **Files → All chat history**. Save selected files to Vault with a title and description. Older builds that only support schema 1 cannot read an upgraded catalog. Close older processes and back up your work root before upgrading. The existing workdir marker stays at version 1. The web server scans existing session files and branch trees on startup. Existing tools are imported when the registry synchronizes. Original transcripts and files stay in place. Legacy replies without snapshot IDs use the earliest available main baseline. A busy session can be skipped until the next startup.
+
+Stop all qwork processes and back up the entire directory before repair. Resolve file locks, disk space, permissions, unsupported names or case collisions, then restart. Keep `transactions/pending.json` and the catalog together for automatic replay. Pending tool activation also resumes on synchronization. For an invalid catalog or journal, restore a consistent backup of the complete Vault, including objects. Do not remove lock files, rewrite schema numbers or mix backups from different checkpoints. See [implementation precautions](artifact-vault-implementation.md#implementation-precautions).

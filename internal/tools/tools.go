@@ -39,6 +39,9 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	artifacts     *artifactPublisher
+	OnMutation    func(string) (string, error)
+	publish       func(func(*Registry) (string, error)) (string, error)
 	generator     *imageGenerator
 	references    map[string]llm.Image
 	historyImages map[string]os.FileInfo
@@ -248,6 +251,9 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
 	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	if r.artifacts != nil {
+		names = append(names, "create_artifact", "save_artifact_version")
+	}
 	if r.generator != nil {
 		names = append(names, "generate_image")
 	}
@@ -283,7 +289,7 @@ func strArrayParam(desc string) map[string]any {
 
 func (r *Registry) Schemas() []llm.Tool {
 	schemas := []llm.Tool{
-		{Name: "read", Description: "Read a file in the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
+		{Name: "read", Description: "Read a file in the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":   strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
@@ -292,7 +298,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "write", Description: "Create or overwrite a file in the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
+		{Name: "write", Description: "Create or overwrite a file in the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":    strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
@@ -310,7 +316,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run a command in the active workspace with temporary files directed to TMPDIR and QWORK_TOOLS_DIR pointing to the shared reusable tools directory. Returns combined output (truncated).", Parameters: map[string]any{
+		{Name: "shell", Description: "Run a command in the active workspace with temporary files directed to TMPDIR and QWORK_TOOLS_DIR pointing to the pinned tools directory. Returns combined output (truncated).", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -332,7 +338,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"query"},
 		}},
-		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from the active workspace, scratch (TMPDIR), or shared reusable tools (QWORK_TOOLS_DIR) directory so you can inspect it.", Parameters: map[string]any{
+		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory so you can inspect it.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
@@ -346,7 +352,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in the shared tools directory (QWORK_TOOLS_DIR) and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
+		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in the shared tools directory for future turns and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name":        strParam("Script filename inside tools/ (e.g. stock_quote.py, parse_csv.sh). Letters, digits, '.', '_', '-' only."),
@@ -357,13 +363,16 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"name", "description", "usage", "content"},
 		}},
-		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from the shared tools directory (QWORK_TOOLS_DIR) and prune its entry from manifest.json.", Parameters: map[string]any{
+		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from the shared tools directory for future turns and prune its entry from manifest.json.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name": strParam("Filename (or unique stem) of the saved tool in tools/ to delete."),
 			},
 			"required": []string{"name"},
 		}},
+	}
+	if r.artifacts != nil {
+		schemas = append(schemas, artifactSchemas()...)
 	}
 	if r.generator != nil {
 		schemas = append(schemas, r.generator.schema())
@@ -447,14 +456,35 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, images, err = r.viewImage(str("path"))
 	case "preview_html":
 		content, images, err = r.previewHTML(ctx, str("path"))
-	case "save_tool":
-		content, err = r.saveTool(str("name"), str("description"), str("usage"), strSlice("tags"), str("content"))
-	case "delete_tool":
-		content, err = r.deleteTool(str("name"))
+	case "create_artifact", "save_artifact_version":
+		content, err = r.saveArtifact(call.Name, str)
+	case "save_tool", "delete_tool":
+		mutate := func(target *Registry) (string, error) {
+			if call.Name == "delete_tool" {
+				return target.deleteTool(str("name"))
+			}
+			return target.saveTool(str("name"), str("description"), str("usage"), strSlice("tags"), str("content"))
+		}
+		if r.publish != nil {
+			content, err = r.publish(mutate)
+		} else {
+			content, err = mutate(r)
+		}
 	default:
 		err = fmt.Errorf("unknown tool %q", call.Name)
 	}
-	res := llm.ToolResult{ToolCallID: call.ID, Name: call.Name, Content: content, Images: images}
+	var snapshot string
+	if r.OnMutation != nil {
+		switch call.Name {
+		case "write", "edit", "shell", "generate_image", "save_tool", "delete_tool":
+			var captureErr error
+			snapshot, captureErr = r.OnMutation(call.Name)
+			if captureErr != nil {
+				return llm.ToolResult{}, captureErr
+			}
+		}
+	}
+	res := llm.ToolResult{Snapshot: snapshot, ToolCallID: call.ID, Name: call.Name, Content: content, Images: images}
 	if err != nil {
 		res.Content = "error: " + err.Error()
 		res.IsError = true
@@ -653,9 +683,28 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "create_artifact", "save_artifact_version", "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true
 	}
+}
+
+// Branch keeps the shared registry and image configuration while relocating
+// both writable directories outside the main workspace.
+func (r *Registry) Branch(parent, id string) (*Registry, error) {
+	dirs, err := New(parent)
+	if err != nil {
+		return nil, err
+	}
+	dirs.tools = r.tools
+	dirs.fileMu = r.fileMu
+	dirs.generator = r.generator
+	dirs.web = r.web
+	r.mu.RLock()
+	for k, v := range r.disabled {
+		dirs.disabled[k] = v
+	}
+	r.mu.RUnlock()
+	return dirs.ForSession(id)
 }

@@ -18,10 +18,10 @@
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
 - Built-in file tools can read and write inside the active workspace, scratch, and reusable-tools directories under that root (`workspace/` and `tmp/` in CLI one-shot mode; `workspace/<session-id>/` and `tmp/<session-id>/` per web chat session; `tools/` shared across all chats). Relative file paths start in the active workspace.
-- Shell commands start in the active workspace with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the active scratch folder, and `QWORK_TOOLS_DIR` at the root’s shared `tools/` folder.
+- Shell commands start in the active workspace with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the active scratch folder, and `QWORK_TOOLS_DIR` at a private copy of the active shared tools for the turn.
 - Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
 
-The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display session workspace media, Mermaid diagrams, and self-contained interactive widgets, and link session workspace files for download. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/<session-id>/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths. Deleting a session removes its transcript along with its `workspace/<session-id>/` and `tmp/<session-id>/` directories.
+The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display session workspace media, Mermaid diagrams, and self-contained interactive widgets, and link session workspace files for download. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/<session-id>/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths. Web sessions must retain automatic revisions of regular workspace files and uploads locally across session deletion. Each follow-up inherits a private writable copy of the selected reply. Automatic checkpoints belong in chat Files. Vault holds independently saved deliverables with required titles and descriptions. Subsequent versions require change notes. Restoring a saved version changes only the current version in Vault. Removing a saved artifact and deleting chat file history are separate explicit actions. Shared scripts and metadata have independent history. Portable metadata uses relative paths, and Windows and Linux must support native locking and replacement. Deleting a session removes its transcript along with its `workspace/<session-id>/` and `tmp/<session-id>/` directories.
 
 ## Article 3: Config and output may only live inside the working directory
 
@@ -39,11 +39,13 @@ When launched from the portable package directory, qwork uses this layout.
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed
     selection.json    latest web selection and two recent models for this workspace
+    vault/            permanent local content and revision history
+    branches/         private follow-up workspaces and scratch
     sessions/         chat history (multiple conversations)
     logs/             reserved for log files (current logs go to stderr)
 ```
 
-CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate artifacts inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Portable qwork keeps its own `bin/` on the shell search path when invoked from another directory.
+CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate working files inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Portable qwork keeps its own `bin/` on the shell search path when invoked from another directory.
 
 Before CLI or Web opens managed data, qwork checks the schema at the selected
 tool and session root (independent of the binary version and config path).
