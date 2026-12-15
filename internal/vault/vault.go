@@ -32,6 +32,7 @@ type Snapshot struct {
 	Files                   map[string]string
 }
 type Catalog struct {
+	Artifacts    map[string]Artifact
 	Version      int
 	Revisions    map[string]Revision
 	Snapshots    map[string]Snapshot
@@ -71,7 +72,15 @@ func (v *Store) Lease(key string, wait bool, shared ...bool) (*os.File, error) {
 var unchanged = errors.New("no catalog changes")
 
 func decodeCatalog(b []byte, c *Catalog) bool {
-	return json.Unmarshal(b, c) == nil && c.Version == 1 && c.Revisions != nil && c.Snapshots != nil && c.Heads != nil
+	if json.Unmarshal(b, c) != nil || c.Revisions == nil || c.Snapshots == nil || c.Heads == nil {
+		return false
+	}
+	// Legacy checkpoints stay in Files. Only explicitly saved items enter Vault.
+	if c.Version == 1 {
+		c.Artifacts = map[string]Artifact{}
+		c.Version = 2
+	}
+	return c.Version == 2 && c.Artifacts != nil
 }
 
 func (v *Store) transact(change func(*Catalog) error) (Catalog, error) {
@@ -99,7 +108,7 @@ func (v *Store) transact(change func(*Catalog) error) (Catalog, error) {
 	}
 	b, e := os.ReadFile(path)
 	if os.IsNotExist(e) {
-		c = Catalog{Version: 1, Revisions: map[string]Revision{}, Snapshots: map[string]Snapshot{}, Heads: map[string]string{}}
+		c = Catalog{Version: 2, Artifacts: map[string]Artifact{}, Revisions: map[string]Revision{}, Snapshots: map[string]Snapshot{}, Heads: map[string]string{}}
 	} else if e != nil {
 		return c, e
 	} else if !decodeCatalog(b, &c) {
@@ -321,6 +330,11 @@ func (v *Store) capture(scope, dir, kind string, source Revision) (Snapshot, err
 		if prev.ID != "" && maps.Equal(prev.Files, snap.Files) && (kind == "scan" || kind == "tools") {
 			snap = prev
 			return unchanged
+		}
+		if kind == "reply" {
+			if err := c.saveTurnVersions(snap); err != nil {
+				return err
+			}
 		}
 		c.Snapshots[snap.ID] = snap
 		if scope == "tools" && kind == "publish" {

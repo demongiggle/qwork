@@ -157,8 +157,27 @@ func (v *Store) Restore(scope, dir, revision, path, expected string) (Snapshot, 
 }
 
 func (v *Store) Delete(artifact string) error {
+	return v.deleteHistory(artifact, "")
+}
+
+func (v *Store) DeleteArtifact(artifact, expected string) error {
+	if expected == "" {
+		return ErrConflict
+	}
+	return v.deleteHistory(artifact, expected)
+}
+
+func (v *Store) deleteHistory(artifact, expected string) error {
 	hashes := map[string]bool{}
 	_, e := v.transact(func(c *Catalog) error {
+		if a, ok := c.Artifacts[artifact]; ok {
+			if expected != a.Token {
+				return ErrConflict
+			}
+			delete(c.Artifacts, artifact)
+		} else if expected != "" {
+			return os.ErrNotExist
+		}
 		removed := map[string]bool{}
 		for k, r := range c.Revisions {
 			if r.Artifact == artifact && r.Scope != "tools" {

@@ -244,10 +244,12 @@ The POST responses use the same fields as status. A concurrent installation
 returns HTTP 409. The `pending_restart` field contains the staged version
 or an empty string.
 
-## Vault and follow-up files
+## Files, Vault and Tools
 
-Open **Vault** in the sidebar to search history, preview and compare revisions, download files, restore or transfer to a chat or branch, delete an artifact, or manage shared tool versions. Captures are automatic. A follow-up starts from its selected reply snapshot in `.qwork/branches/SESSION/workspace/BRANCH`. Siblings can run concurrently. A competing turn on one branch receives 409. The shell and saved-tool catalog use the tool collection pinned at turn start.
+**Files** in the chat header shows the active chat or follow-up’s working files. Checkpoints are automatic. A follow-up starts from its selected reply snapshot in `.qwork/branches/SESSION/workspace/BRANCH`. Siblings can run concurrently. A competing turn on one branch receives 409. The shell and saved-tool catalog use the tool collection pinned at turn start.
 
-Saved replies, media and attachments use immutable snapshot URLs. The session routes above still expose the current main files. Session deletion checkpoints all remaining branch and main files first. Capture failure stops deletion. Successful deletion removes the conversation and working trees while retaining artifacts and tool history. Vault data can include sensitive uploads. Protect the work root and keep the server on localhost.
+**Vault** stores explicitly saved deliverables with titles, descriptions and numbered versions. Restoring an artifact never writes into a chat. **Use in chat** prepares a draft attachment. **Tools** manages shared scripts separately.
 
-`GET /api/vault` lists revisions, snapshots and tool selections. Snapshot and revision routes support downloads and inline media. `POST /api/vault/restore` checks the destination revision. `POST /api/vault/tools` selects or activates a collection. `DELETE /api/vault/artifacts/{id}` removes history across branches. See [HTTP contracts](artifact-vault-implementation.md#http-contracts).
+Saved replies, media and attachments use immutable snapshot URLs. Session deletion checkpoints remaining files first. Capture failure stops deletion. Successful deletion removes the conversation and working trees while retaining checkpoints, saved artifacts and tool history. Protect the work root and keep the server on localhost.
+
+See the [user guide](artifact-vault.md) and [HTTP contracts](artifact-vault-implementation.md#http-contracts).

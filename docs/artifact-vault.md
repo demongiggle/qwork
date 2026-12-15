@@ -1,38 +1,81 @@
-# Artifact Vault
+# Files, Vault and Tools
 
-Automatic history for web sessions. See [implementation status and limits](artifact-vault-implementation.md).
+**Files** shows what you are working on in the selected chat or follow-up.
+**Vault** keeps finished work that you or the assistant explicitly saved.
+**Tools** holds shared scripts for future requests.
 
-A workspace is the editable tree for one conversation branch. An artifact identifies a file across edits. A revision records its bytes and predecessor. A snapshot maps portable paths to revisions at one instant. Main copies live in workspace/SESSION, follow-up copies under .qwork/branches/SESSION, conversations in .qwork/sessions and permanent history in .qwork/vault. tmp/ is disposable.
+## Save your first artifact
 
-Capture uploads, writes, edits, generated images, shell results and turn boundaries automatically. Interrupted work gets a separate checkpoint. A completed reply points at a fixed snapshot so its links continue to download the original bytes. Older conversations can inherit only the files still present at migration.
+1. Upload a CSV in a chat or ask the assistant to create one.
+2. Open **Files** in the chat header and select the file.
+3. Choose **Save to Vault**. Give it a title such as *Monthly revenue* and a
+   description such as *Sales by region for May and June, ready for the finance review*.
+4. Save it. The sidebar’s **Vault** now shows that title and description.
+   Search by either one, by filename or by a change note. **Edit details**
+   updates the title and description without changing the file.
 
-```mermaid
-graph TD
- M1[Main v1] --> M2[Main v2]
- M1 --> A[Follow-up A v3]
- M1 --> B[Follow-up B v5]
- A --> A2[Continue A v4]
- A --> C[Nested C v6]
-```
+The assistant can save a finished result directly. You can also ask it to
+save a particular file to Vault. Each artifact needs a title and description,
+even if the filename is already clear. Automatic checkpoints stay in Files.
 
-If A and B both edit report.csv, each starts with v1 and owns a writable copy. Both revisions descend from v1. Continuing A sees A's edits. A nested question on A's first answer still sees v3. Use Vault to find, inspect, compare and download revisions or copy one into another session or branch. Check the destination revision before replacing a file.
+## Revise, compare and restore
 
-Deleting a conversation first checkpoints all working trees. Persistence errors stop deletion. Removing the chat and working copies leaves history available for reuse. Only explicit Vault deletion removes an artifact's history and breaks its historical links. Live copies can be captured again.
+Ask the assistant to add July to the original CSV in the same chat. When the
+turn finishes successfully, Vault saves the final change as version 2. Multiple
+edits in one turn produce one automatic version. A version already saved by the
+assistant keeps its change note. Unchanged files and interrupted turns do not
+trigger an automatic save.
 
-Shared tools have independent script and manifest history. A turn uses a private copy of its selected versions. Publishing a new version or rolling back affects future turns.
+If a previous edit was missed, open the artifact and choose **Save as version 2**
+when offered. Preview the file and describe the change. If the source is
+ambiguous, the file has moved or you want to use another file, open **Files**,
+choose **Save as new version**, select *Monthly revenue* and enter *Added July sales*.
+Restoring an older version pauses automatic saves until you select the latest
+version again or save a new version manually.
 
-Content hashes deduplicate equal bytes. History grows indefinitely and may contain credentials, private uploads and intermediate output. Protect the entire local directory and backups. Shell commands run with the user's privileges and can reach outside a working tree. Branches isolate ordinary relative file operations, not hostile code.
+Select a version in **Vault** to preview it or download it. **Compare with**
+shows two previews and checks the complete file contents. Text previews show
+up to the first 64 KiB. Downloads contain the entire file.
 
-## Using Vault
+To return to May and June, select **Version 1** and choose **Restore this
+version**. Version 1 becomes current in Vault. Version 2 stays in the list.
+You can do this even after deleting the original chat. No chat file changes.
 
-Open **Vault** above the chat list. Filter by path or chat ID, expand an artifact and choose a dated revision. Preview media or the first 64 KiB of a file, download the entire file, or compare two revisions side by side. The hash comparison covers the entire content. A revision's scope identifies the chat and optional branch where the edit occurred.
+## Use a copy in another conversation
 
-For reuse, create the destination chat first. Select that chat or branch, edit the destination path if needed, and choose **Restore or copy**. A replacement needs confirmation. If the destination changed, reopen Vault to inspect the new version before retrying. Copies into a new chat start their own history. Restoring an older version over a file retains the intervening revisions.
+Select a version, choose **Use in chat**, choose an existing or new main chat,
+then **Add to draft**. Review the attachment and send your message when ready.
+The usual limits of 16 files and 32 MiB total per message apply. Download
+larger files directly. To save a later edit, explicitly add another version.
 
-In **Tools**, select a previously captured collection as a draft to review its scripts and manifest. **Activate collection** publishes that collection together, including removals. This rolls back all shared tools to the chosen point. Draft selection lets you review an existing version. Saving a tool in chat publishes a new collection automatically.
+## What happens when I delete something?
 
-## Coverage
+- **Delete chat** removes the conversation and working copies. Saved artifacts,
+  file checkpoints and shared tool versions remain on disk.
+- **Delete artifact** removes that Vault entry and all its saved versions.
+  Chat files, reply links and automatic checkpoints remain.
+- **Files → File history** shows automatic checkpoints for the current chat or
+  follow-up. **All chat history** also includes earlier installations and deleted
+  chats. Open any chat to browse it. You can save a checkpoint to Vault or copy
+  it into the active chat’s files. Check the destination before replacing a file.
+- **Delete file history** removes the selected file’s checkpoints across
+  branches and breaks historical links. Saved artifacts remain. A working
+  file that still exists can be captured again.
 
-The web server versions regular files under session and branch workspaces, including uploads. Identity follows edits at a path. Renaming a file or recreating it after a recorded removal generally starts a new history. Snapshots preserve relative paths and executable status, without empty directories, ACLs or timestamps. Local file links in completed replies use the associated snapshot. Explicit history deletion also removes references from those snapshots.
+Protect the whole working directory and backups. Local history can grow
+indefinitely and contain sensitive files. Equal content shares storage.
+Deleting one reference does not guarantee erasure of all copies.
 
-One-shot CLI prompts share the versioned tool registry but have no session or chat snapshots. Neither mode archives scratch files. Files created and removed within a single shell invocation may never reach a checkpoint.
+## Follow-ups and shared tools
+
+Each follow-up inherits its own copy of the selected reply’s files. Edits in
+one branch leave sibling branches alone. Saved replies keep links to their
+original contents. The one-shot CLI has no chat checkpoints.
+
+In **Tools**, review scripts and the manifest in a previous collection.
+**Select draft** marks a collection for review. **Activate collection** replaces
+all shared scripts and metadata for future turns, including removals. Running
+turns keep their own copies.
+
+See the [implementation reference](artifact-vault-implementation.md) for
+storage, HTTP routes, recovery and limits.

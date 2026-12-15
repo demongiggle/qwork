@@ -166,6 +166,7 @@ func (s *Server) prepareTurn(scope string, r *tools.Registry) (func(), error) {
 	if e != nil {
 		return nil, e
 	}
+	r.EnableArtifacts(s.vault, scope)
 	r.OnMutation = func(kind string) (string, error) {
 		snap, e := s.vault.Capture(scope, r.WorkspaceDir(), kind)
 		if e == nil && kind == "shell" {

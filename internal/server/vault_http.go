@@ -21,7 +21,13 @@ func (s *Server) vaultRoutes() {
 		"GET /api/vault/snapshots/{snapshot}",
 		"GET /api/vault/snapshots/{snapshot}/{mode}/{path...}",
 		"GET /api/vault/revisions/{revision}/{mode}",
+		"POST /api/vault/scan",
 		"POST /api/vault/restore",
+		"POST /api/vault/artifacts",
+		"POST /api/vault/artifacts/{artifact}/details",
+		"POST /api/vault/artifacts/{artifact}/versions",
+		"POST /api/vault/artifacts/{artifact}/restore",
+		"DELETE /api/vault/history/{history}",
 		"POST /api/vault/tools",
 		"DELETE /api/vault/artifacts/{artifact}",
 	} {
@@ -42,31 +48,58 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 		}
 		var e error
 		if r.Method == "DELETE" {
-			e = s.vault.Delete(r.PathValue("artifact"))
+			if key := r.PathValue("history"); key != "" {
+				e = s.vault.Delete(key)
+			} else {
+				e = s.vault.DeleteArtifact(r.PathValue("artifact"), r.URL.Query().Get("expected"))
+			}
 		} else {
 			var in struct {
 				Scope, Revision, Path, Expected, Snapshot string
+				Title, Description, Change                string
 				Activate                                  bool
 			}
 			if e = json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&in); e != nil {
 				writeErr(w, 400, e)
 				return
 			}
-			if r.URL.Path == "/api/vault/tools" {
+			key := r.PathValue("artifact")
+			var item vault.Artifact
+			switch r.Pattern {
+			case "POST /api/vault/artifacts":
+				item, e = s.vault.CreateArtifact(in.Revision, in.Scope, in.Title, in.Description)
+			case "POST /api/vault/artifacts/{artifact}/details":
+				item, e = s.vault.EditDetails(key, in.Expected, in.Title, in.Description)
+			case "POST /api/vault/artifacts/{artifact}/versions":
+				item, e = s.vault.AddVersion(key, in.Expected, in.Revision, in.Change)
+			case "POST /api/vault/artifacts/{artifact}/restore":
+				item, e = s.vault.RestoreVersion(key, in.Expected, in.Revision)
+			case "POST /api/vault/tools":
 				_, e = s.syncTools(func() error { return s.vault.SelectTools(s.tools.ToolsDir(), in.Snapshot, in.Expected, in.Activate) })
-			} else {
+			case "POST /api/vault/scan", "POST /api/vault/restore":
 				var snap vault.Snapshot
-				snap, e = s.restoreRevision(in.Scope, in.Revision, in.Path, in.Expected)
+				snap, e = s.withChatFiles(in.Scope, func(dir string) (vault.Snapshot, error) {
+					if r.URL.Path == "/api/vault/scan" {
+						return s.vault.Capture(in.Scope, dir, "scan")
+					}
+					return s.vault.Restore(in.Scope, dir, in.Revision, in.Path, in.Expected)
+				})
 				if e == nil {
 					writeJSON(w, 200, snap)
 					return
 				}
+			}
+			if e == nil && item.ID != "" {
+				writeJSON(w, 200, item)
+				return
 			}
 		}
 		if e != nil {
 			code := 500
 			if errors.Is(e, vault.ErrConflict) {
 				code = 409
+			} else if errors.Is(e, vault.ErrInvalid) {
+				code = 400
 			} else if os.IsNotExist(e) {
 				code = 404
 			}
@@ -82,7 +115,10 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/vault" {
-		writeJSON(w, 200, c)
+		writeJSON(w, 200, struct {
+			vault.Catalog
+			PendingVersions map[string]string
+		}{c, c.PendingVersions()})
 		return
 	}
 	rev := r.PathValue("revision")
@@ -131,7 +167,7 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, item.Created, f)
 }
 
-func (s *Server) restoreRevision(scope, revision, name, expected string) (vault.Snapshot, error) {
+func (s *Server) withChatFiles(scope string, fn func(string) (vault.Snapshot, error)) (vault.Snapshot, error) {
 	var empty vault.Snapshot
 	id, branch, fork := strings.Cut(scope, "/")
 	if sessions.ValidateID(id) != nil || fork && sessions.ValidateID(branch) != nil {
@@ -171,5 +207,5 @@ func (s *Server) restoreRevision(scope, revision, name, expected string) (vault.
 	if e != nil || !info.IsDir() {
 		return empty, os.ErrNotExist
 	}
-	return s.vault.Restore(scope, dir, revision, name, expected)
+	return fn(dir)
 }

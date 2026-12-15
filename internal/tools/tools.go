@@ -39,6 +39,7 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	artifacts     *artifactPublisher
 	OnMutation    func(string) (string, error)
 	publish       func(func(*Registry) (string, error)) (string, error)
 	generator     *imageGenerator
@@ -250,6 +251,9 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
 	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	if r.artifacts != nil {
+		names = append(names, "create_artifact", "save_artifact_version")
+	}
 	if r.generator != nil {
 		names = append(names, "generate_image")
 	}
@@ -367,6 +371,9 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
+	if r.artifacts != nil {
+		schemas = append(schemas, artifactSchemas()...)
+	}
 	if r.generator != nil {
 		schemas = append(schemas, r.generator.schema())
 	}
@@ -449,6 +456,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, images, err = r.viewImage(str("path"))
 	case "preview_html":
 		content, images, err = r.previewHTML(ctx, str("path"))
+	case "create_artifact", "save_artifact_version":
+		content, err = r.saveArtifact(call.Name, str)
 	case "save_tool", "delete_tool":
 		mutate := func(target *Registry) (string, error) {
 			if call.Name == "delete_tool" {
@@ -674,7 +683,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "create_artifact", "save_artifact_version", "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true

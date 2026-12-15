@@ -422,7 +422,7 @@ function createFollowUps(api, toolUI = {}) {
     }
   }
 
-  return {attach, select, restore, active: () => Boolean(selected), remove(id) {
+  return {attach, select, restore, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       fold(tab, false);

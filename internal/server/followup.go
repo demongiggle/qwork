@@ -196,6 +196,10 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	defer release()
+	if _, err := s.vault.Capture(scope, sessionTools.WorkspaceDir(), "prompt"); err != nil {
+		writeErr(w, 500, err)
+		return
+	}
 	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
 	baseLen := len(ag.Messages())

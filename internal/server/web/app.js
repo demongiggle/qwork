@@ -607,6 +607,7 @@ function setToolDebug(enabled) {
   function updateHeader() {
     const s = sessions.find((x) => x.id === currentId);
     titleEl.textContent = s ? s.title : "Select or start a new chat";
+    $("btn-files").disabled = !currentId;
     renameBtn.disabled = !currentId;
     rawBtn.disabled = !currentId;
     deleteBtn.disabled = !currentId;
@@ -942,7 +943,15 @@ function setToolDebug(enabled) {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sending && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
   });
-  setupVault(api, () => sessions, () => currentId);
+  setupVault(api, () => sessions, () => currentId, followUps, async (file, id) => {
+    if (id) await selectSession(id);
+    else await newChat();
+    if (!canAttach()) throw new Error("Wait for this chat to finish sending.");
+    const before = draft.files.length;
+    attachFiles([file]);
+    if (draft.files.length === before) throw new Error(status.textContent);
+    inputEl.focus();
+  });
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -985,7 +994,7 @@ function setToolDebug(enabled) {
   };
   deleteBtn.onclick = async () => {
     if (!currentId) return;
-    if (!confirm("Delete this chat, follow-ups and working copies? File history stays in Vault.")) return;
+    if (!confirm("Delete this chat, follow-ups and working copies? Saved artifacts and file history will remain on disk.")) return;
     try {
       await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });
     } catch (e) {
