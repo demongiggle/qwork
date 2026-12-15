@@ -24,11 +24,10 @@ function setToolDebug(enabled) {
   const backendInfo = $("backend-info");
 
   let sessions = [];
+  let sessionListRequest = 0;
   let currentId = null;
-  let sending = false;
-  let activeChat = null;
+  const activeChats = new Map();
   let shownMessages = [];
-  let abortCtrl = null;
 
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
@@ -36,7 +35,6 @@ function setToolDebug(enabled) {
   const followUps = createFollowUps(api, { renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
-  let submitting = null;
 
   function chip(name, url, remove, title = name) {
     const el = document.createElement("div");
@@ -56,7 +54,7 @@ function setToolDebug(enabled) {
       btn.type = "button";
       btn.textContent = "×";
       btn.setAttribute("aria-label", "Remove " + name);
-      btn.disabled = draft === submitting;
+      btn.disabled = Boolean(draft.creating || draft.uploading);
       btn.onclick = remove;
       el.append(btn);
     }
@@ -65,8 +63,11 @@ function setToolDebug(enabled) {
 
   function renderDraft() {
     if (inputEl.value !== draft.text) inputEl.value = draft.text;
-    inputEl.readOnly = draft === submitting;
-    attachBtn.disabled = draft === submitting || activeChat?.outgoing === draft;
+    const active = activeChats.has(currentId);
+    sendBtn.disabled = active || Boolean(draft.creating);
+    cancelBtn.disabled = !active;
+    inputEl.readOnly = Boolean(draft.creating || draft.uploading);
+    attachBtn.disabled = active || Boolean(draft.creating);
     $("attachment-list").replaceChildren(...draft.files.map(entry => chip(entry.file.name, entry.url, () => {
       draft.files.splice(draft.files.indexOf(entry), 1);
       if (entry.url) URL.revokeObjectURL(entry.url);
@@ -81,8 +82,10 @@ function setToolDebug(enabled) {
       drafts.set(currentId, draft);
       draft = drafts.get(id) || { text: "", files: [] };
     }
+    currentId = id;
     drafts.set(id, draft);
-    status.textContent = "";
+    for (const [session, chat] of activeChats) chat.steering?.show(session === id);
+    status.textContent = draft.uploading ? "Uploading files…" : "";
     renderDraft();
   }
 
@@ -209,7 +212,7 @@ function setToolDebug(enabled) {
   }
 
   function refreshActivity() {
-    const working = followUps.updateActivity(activeChat?.id);
+    const working = followUps.updateActivity(activeChats.keys());
     for (const row of listEl.querySelectorAll(".session-item")) {
       row.setAttribute("aria-busy", String(working.has(row.dataset.id)));
     }
@@ -459,8 +462,9 @@ function setToolDebug(enabled) {
   function renderMessages(msgs = [], sessionId = currentId) {
     msgs = msgs || [];
     // Keep existing widgets and media mounted while appending a finished turn.
+    const activeChat = activeChats.get(sessionId);
     const history = activeChat?.history;
-    const appendTurn = activeChat?.id === currentId && activeChat?.view.parentNode === msgsEl && history.length > 0 &&
+    const appendTurn = activeChat?.view.parentNode === msgsEl && history.length > 0 &&
       history.length <= msgs.length && history.every((m, i) => JSON.stringify(m) === JSON.stringify(msgs[i]));
     if (appendTurn) activeChat.view.remove();
     else msgsEl.replaceChildren();
@@ -659,19 +663,19 @@ function setToolDebug(enabled) {
   }
 
   async function loadSessions(selectFirst) {
+    const request = ++sessionListRequest;
     const r = await api("/api/sessions");
-    sessions = await r.json();
+    const rows = await r.json();
+    if (request !== sessionListRequest) return;
+    sessions = rows;
     if (selectFirst && !currentId && sessions.length) {
       useDraft(sessions[0].id);
-      currentId = sessions[0].id;
     }
     renderList();
     updateHeader();
   }
 
   function updateHeader() {
-    activeChat?.steering?.show(activeChat.id === currentId);
-    cancelBtn.disabled = !activeChat || activeChat.id !== currentId;
     const s = sessions.find((x) => x.id === currentId);
     titleEl.textContent = s ? s.title : "Select or start a new chat";
     $("btn-files").disabled = !currentId;
@@ -682,11 +686,15 @@ function setToolDebug(enabled) {
 
   async function selectSession(id) {
     followUps.select(id);
-    if (id !== currentId) useDraft(id);
-    currentId = id;
+    if (id !== currentId) {
+      useDraft(id);
+      shownMessages = [];
+      msgsEl.replaceChildren();
+    }
     renderList();
     updateHeader();
-    if (activeChat?.id === id) {
+    const activeChat = activeChats.get(id);
+    if (activeChat) {
       if (activeChat.view.parentNode !== msgsEl) {
         renderMessages(activeChat.history);
         if (!activeChat.history.length) msgsEl.replaceChildren();
@@ -697,7 +705,7 @@ function setToolDebug(enabled) {
     }
     const r = await api("/api/sessions/" + encodeURIComponent(id));
     const full = await r.json();
-    if (currentId !== id || activeChat?.id === id) return;
+    if (currentId !== id || activeChats.has(id)) return;
     titleEl.textContent = full.title || "(untitled)";
     renderMessages(full.messages);
     followUps.restore(id, full.messages || []).catch(e => {
@@ -708,9 +716,11 @@ function setToolDebug(enabled) {
   async function newChat() {
     const r = await api("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const s = await r.json();
+    // A background completion may still be refreshing an older list.
+    sessionListRequest++;
+    sessions = sessions.filter(row => row.id !== s.id);
     sessions.unshift({ id: s.id, title: s.title, created_at: s.created_at, updated_at: s.updated_at, message_count: 0 });
     useDraft(s.id, !currentId);
-    currentId = s.id;
     followUps.select(s.id);
     renderList();
     updateHeader();
@@ -718,78 +728,72 @@ function setToolDebug(enabled) {
     inputEl.focus();
   }
 
-  function setSending(on) {
-    sending = on;
-    sendBtn.disabled = on;
-    // Cancel is only clickable while a run is in flight.
-    cancelBtn.disabled = !on;
-    if (!on) abortCtrl = null;
-  }
-
   async function cancelChat() {
-    // Only valid after Send; idle clicks are ignored (button is disabled anyway).
-    if (!sending || !abortCtrl || (activeChat && activeChat.id !== currentId)) return;
-    const target = (activeChat && activeChat.id) || currentId;
-    // 1) stop the SSE immediately on the client.
-    try { abortCtrl.abort(); } catch {}
-    // 2) best-effort server stop so the agent loop halts even if the
-    //    SSE disconnect is slow to propagate. Never aborts this POST itself.
-    if (target) {
-      try {
-        await fetch("/api/sessions/" + encodeURIComponent(target) + "/cancel", { method: "POST" });
-      } catch {}
-    }
+    const target = currentId;
+    const chat = activeChats.get(target);
+    if (!chat || chat.controller.signal.aborted) return;
+    chat.controller.abort();
+    // Stop the server loop even if the stream disconnect is slow to propagate.
+    try {
+      await fetch("/api/sessions/" + encodeURIComponent(target) + "/cancel", { method: "POST" });
+    } catch {}
   }
 
   async function sendPrompt() {
-    if (sending) {
-      if (activeChat?.id === currentId) activeChat?.steering?.submit();
-      return;
-    }
+    const chat = activeChats.get(currentId);
+    if (chat) return chat.steering?.submit();
     const sendingDraft = draft;
     if (!(await selectionPicker.readyToSend()) || sendingDraft !== draft) return;
-    const prompt = inputEl.value.trim();
-    if ((!prompt && !draft.files.length) || sending) return;
+    if (draft.creating || activeChats.has(currentId)) return;
+    if (!inputEl.value.trim() && !draft.files.length) return;
     const outgoing = draft;
-    const files = outgoing.files.slice();
+    if (!currentId) {
+      outgoing.creating = true;
+      renderDraft();
+      try {
+        await newChat();
+      } catch (e) {
+        if (outgoing === draft) status.textContent = e.message;
+        return;
+      } finally {
+        outgoing.creating = false;
+        if (outgoing === draft) renderDraft();
+      }
+      if (outgoing !== draft) return;
+    }
+    const id = currentId;
+    const prompt = inputEl.value.trim();
+    const files = outgoing.files;
     outgoing.text = "";
     outgoing.files = [];
-    submitting = files.length ? outgoing : null;
-    renderDraft();
+    outgoing.uploading = files.length > 0;
     status.textContent = files.length ? "Uploading files…" : "";
-    abortCtrl = new AbortController();
-    setSending(true);
+    const run = { controller: new AbortController(), view: document.createElement("div"), history: shownMessages };
+    activeChats.set(id, run);
+    refreshActivity();
+    renderDraft();
+    inputEl.focus();
     try {
-      if (!currentId) await newChat();
-      await streamPrompt(currentId, prompt, outgoing, files);
-    } catch (e) {
-      if (!outgoing.text && !outgoing.files.length) {
-        outgoing.text = prompt;
-        outgoing.files = files;
-      } else {
-        for (const entry of files) {
-          if (entry.url) URL.revokeObjectURL(entry.url);
-        }
-      }
-      status.textContent = e.message;
+      await streamPrompt(id, run, prompt, outgoing, files);
     } finally {
-      submitting = null;
-      renderDraft();
-      setSending(false);
-      inputEl.focus();
+      run.steering?.close();
+      activeChats.delete(id);
+      outgoing.uploading = false;
+      if (outgoing === draft) {
+        status.textContent = "";
+        renderDraft();
+      }
+      refreshActivity();
+      try { await loadSessions(false); } catch {}
     }
   }
 
-  async function streamPrompt(id, prompt, outgoing, files) {
-    // Keep the in-flight view with its session when the user switches chats.
-    const view = document.createElement("div");
+  async function streamPrompt(id, run, prompt, outgoing, files) {
+    // Each stream owns its view even while another session is selected.
+    const {view, controller} = run;
     view.className = "stream-view";
-    if (!shownMessages?.length) msgsEl.replaceChildren();
+    if (!run.history.length) msgsEl.replaceChildren();
     msgsEl.appendChild(view);
-    activeChat = { id, view, outgoing, history: shownMessages || [] };
-    cancelBtn.disabled = false;
-    refreshActivity();
-    renderDraft();
 
     const user = document.createElement("div");
     user.className = "msg user";
@@ -850,7 +854,7 @@ function setToolDebug(enabled) {
       }
       const resp = await fetch("/api/sessions/" + encodeURIComponent(id) + "/chat", {
         method: "POST", headers, body,
-        signal: abortCtrl ? abortCtrl.signal : undefined,
+        signal: controller.signal,
       });
       if (!resp.ok) {
         let msg = resp.status + " " + resp.statusText;
@@ -861,7 +865,7 @@ function setToolDebug(enabled) {
       for (const entry of files) {
         if (entry.url) URL.revokeObjectURL(entry.url);
       }
-      submitting = null;
+      outgoing.uploading = false;
       if (outgoing === draft) {
         status.textContent = "";
         renderDraft();
@@ -873,12 +877,11 @@ function setToolDebug(enabled) {
         if (currentId === id) renderMessages(j.messages);
         return;
       }
-      activeChat.steering = createSteering(api, id, resp, inputEl, cancelBtn, prompt => {
+      run.steering = createSteering(api, id, resp, inputEl, cancelBtn, prompt => {
         outgoing.text = [prompt, outgoing.text].filter(Boolean).join("\n");
         if (outgoing === draft) renderDraft();
       });
-      activeChat.steering?.show(currentId === id);
-      renderDraft();
+      run.steering?.show(currentId === id);
       const reader = resp.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -902,7 +905,7 @@ function setToolDebug(enabled) {
           let payload = {};
           try { payload = JSON.parse(data); } catch {}
           if (ev === "steer") {
-            activeChat.steering?.applied();
+            run.steering?.applied();
             finishBubble();
             const instruction = document.createElement("div");
             instruction.className = "msg user";
@@ -958,7 +961,7 @@ function setToolDebug(enabled) {
           try {
             const r = await api("/api/sessions/" + encodeURIComponent(id));
             const full = await r.json();
-            renderMessages(full.messages);
+            if (currentId === id) renderMessages(full.messages);
           } catch {}
         }
         const note = document.createElement("div");
@@ -976,7 +979,7 @@ function setToolDebug(enabled) {
       }
     } catch (e) {
       finishBubble();
-      const aborted = (e && e.name === "AbortError") || (abortCtrl && abortCtrl.signal && abortCtrl.signal.aborted);
+      const aborted = e?.name === "AbortError" || controller.signal.aborted;
       stopActiveTool(aborted ? "cancelled" : "failed");
       try { thinking.remove(); } catch {}
       if (!accepted) {
@@ -990,7 +993,7 @@ function setToolDebug(enabled) {
           }
         }
       }
-      if ((e && e.name === "AbortError") || (abortCtrl && abortCtrl.signal && abortCtrl.signal.aborted)) {
+      if (aborted) {
         const note = document.createElement("div");
         note.className = "msg assistant cancelled";
         note.textContent = "\u23F9 Cancelled.";
@@ -1006,7 +1009,7 @@ function setToolDebug(enabled) {
               msgsEl.appendChild(note);
             }
           } catch {}
-          msgsEl.scrollTop = msgsEl.scrollHeight;
+          if (currentId === id) msgsEl.scrollTop = msgsEl.scrollHeight;
         }
         return;
       }
@@ -1020,11 +1023,6 @@ function setToolDebug(enabled) {
       }
     } finally {
       stopActiveTool("cancelled");
-      if (outgoing === draft && submitting === outgoing) status.textContent = "";
-      activeChat.steering?.close();
-      activeChat = null;
-      refreshActivity();
-      try { await loadSessions(false); } catch {}
     }
   }
 
@@ -1032,7 +1030,7 @@ function setToolDebug(enabled) {
   cancelBtn.onclick = cancelChat;
   // Escape also cancels while sending (same rule: only after Send).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sending && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
+    if (e.key === "Escape" && activeChats.has(currentId) && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
   });
   setupVault(api, () => sessions, () => currentId, followUps, async (file, id) => {
     if (id) await selectSession(id);

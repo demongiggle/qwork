@@ -13,14 +13,13 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   let home, hidden;
   const folded = [];
 
-  function updateActivity(mainID) {
-    const working = new Set();
-    if (mainID) working.add(mainID);
+  function updateActivity(mainIDs) {
+    const working = new Set(mainIDs);
+    const mainBusy = working.has(current);
     for (const tab of tabs) {
       if (tab.controller) working.add(tab.id);
       tab.open.setAttribute("aria-busy", String(Boolean(tab.controller)));
     }
-    const mainBusy = Boolean(mainID && mainID === current);
     home?.setAttribute("aria-busy", String(mainBusy));
     for (const [tab, button] of treeButtons) {
       button.setAttribute("aria-busy", String(tab ? Boolean(tab.controller) : mainBusy));
