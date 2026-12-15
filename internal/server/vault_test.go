@@ -13,6 +13,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/llm"
 	"github.com/DemonGiggle/qwork/internal/sessions"
+	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
 func vaultCheck(t *testing.T, err error) {
@@ -154,15 +155,7 @@ func TestVaultToolPinAndRollback(t *testing.T) {
 	assertFile(file, "v2")
 	after, e := s.vault.Read()
 	vaultCheck(t, e)
-	for _, activate := range []bool{false, true} {
-		_, e = s.syncTools(func() error {
-			return s.vault.SelectTools(s.tools.ToolsDir(), before.Heads["tools"], after.Heads["tools"], activate)
-		})
-		vaultCheck(t, e)
-		if !activate {
-			assertFile(file, "v2")
-		}
-	}
+	vaultCheck(t, s.tools.RestoreTool(s.vault, "job.py", before.Heads["tools"], after.Heads["tools"]))
 	assertFile(file, "v1")
 	if _, e = os.Stat(filepath.Join(s.tools.ToolsDir(), "manifest.json")); !os.IsNotExist(e) {
 		t.Fatal("manifest rollback", e)
@@ -218,5 +211,78 @@ func TestVaultMutations(t *testing.T) {
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 			t.Fatal(i, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestToolHistoryAndIndividualRestore(t *testing.T) {
+	s, err := New(testConfig(), t.TempDir(), "test")
+	vaultCheck(t, err)
+	request := func(method, body string, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/vault/tools", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("got %d, want %d: %s", w.Code, want, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	type catalog struct {
+		Head  string
+		Tools map[string]tools.ToolHistory
+	}
+	read := func() catalog {
+		t.Helper()
+		var c catalog
+		vaultCheck(t, json.Unmarshal(request("GET", "", 200), &c))
+		return c
+	}
+	file := func(name string) string { return filepath.Join(s.tools.ToolsDir(), name) }
+	write := func(name, text string) { t.Helper(); vaultCheck(t, os.WriteFile(file(name), []byte(text), 0600)) }
+	write("a.py", "first")
+	write("manifest.json", `{"version":1,"tools":[{"file":"a.py","description":"original","usage":"python a.py","tags":["one"]}]}`)
+	first := read()
+	write("a.py", "second")
+	write("b.py", "unrelated")
+	write("manifest.json", `{"version":1,"tools":[{"file":"a.py","description":"changed"},{"file":"b.py","description":"keep"}]}`)
+	second := read()
+	write("manifest.json", `{"version":1,"tools":[{"file":"a.py","description":"only metadata changed"},{"file":"b.py","description":"keep"}]}`)
+	third := read()
+	if len(third.Tools) != 2 || third.Tools["a.py"].Current != 3 || third.Tools["b.py"].Current != 1 {
+		t.Fatal(third)
+	}
+	restore := func(name, expected string, want int) {
+		t.Helper()
+		request("POST", fmt.Sprintf(`{"path":%q,"snapshot":%q,"expected":%q}`, name, first.Head, expected), want)
+	}
+	restore("a.py", second.Head, 409)
+	restore("manifest.json", third.Head, 400)
+	restore("b.py", third.Head, 400)
+	restore("a.py", third.Head, 200)
+	c := read()
+	if a := c.Tools["a.py"]; a.Current != 1 || len(a.Versions) != 3 {
+		t.Fatal(a)
+	}
+	saved, err := s.tools.ListSavedTools()
+	vaultCheck(t, err)
+	if len(saved) != 2 || saved[0].Description != "original" || saved[0].Usage != "python a.py" || strings.Join(saved[0].Tags, ",") != "one" || saved[1].Description != "keep" {
+		t.Fatal(saved)
+	}
+	for name, want := range map[string]string{"a.py": "first", "b.py": "unrelated"} {
+		got, err := os.ReadFile(file(name))
+		vaultCheck(t, err)
+		if string(got) != want {
+			t.Fatal(name, string(got))
+		}
+	}
+	vaultCheck(t, os.Remove(file("a.py")))
+	removed := read()
+	if removed.Tools["a.py"].Current != 0 {
+		t.Fatal("removed tool still active")
+	}
+	restore("a.py", removed.Head, 200)
+	if a := read().Tools["a.py"]; a.Current != 1 || len(a.Versions) != 3 {
+		t.Fatal(a)
 	}
 }

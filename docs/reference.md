@@ -107,7 +107,7 @@ Web tools only reach public HTTP(S) destinations: loopback, private, link-local,
 
 Open **Files** for current chat files and automatic checkpoints. Use **Save to Vault** for a named deliverable. Successful agent edits to its linked file in the same chat save a new version automatically. Use **Save as new version** to choose a revised file manually. In **Vault**, restoring changes only the selected artifact. **Use in chat** attaches a copy to a draft. See the [walkthrough](artifact-vault.md).
 
-Both CLI and web pin a tool collection at turn start. Use `save_tool` to publish or `delete_tool` to retire a shared script. Changes to the private tool copy alone expire. In **Tools**, choose a draft for review or activate a previous collection to roll back scripts and manifest together. See [API details](artifact-vault-implementation.md#http-contracts).
+Both CLI and web pin a tool collection at turn start. Use `save_tool` to publish or `delete_tool` to retire a shared script. Changes to the private tool copy alone expire. In **Tools**, select a script to compare versions or restore its code and metadata. Choose **Removed tools** to recover a deleted script. See [API details](artifact-vault-implementation.md#http-contracts).
 
 ## Server
 

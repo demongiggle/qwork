@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DemonGiggle/qwork/internal/sessions"
+	"github.com/DemonGiggle/qwork/internal/tools"
 	"github.com/DemonGiggle/qwork/internal/vault"
 )
 
@@ -18,6 +19,7 @@ func (s *Server) vaultRoutes() {
 	s.mux.HandleFunc("/vault.js", s.serveFile("web/vault.js", "text/javascript; charset=utf-8"))
 	for _, route := range []string{
 		"GET /api/vault",
+		"GET /api/vault/tools",
 		"GET /api/vault/snapshots/{snapshot}",
 		"GET /api/vault/snapshots/{snapshot}/{mode}/{path...}",
 		"GET /api/vault/revisions/{revision}/{mode}",
@@ -57,7 +59,6 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Scope, Revision, Path, Expected, Snapshot string
 				Title, Description, Change                string
-				Activate                                  bool
 			}
 			if e = json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&in); e != nil {
 				writeErr(w, 400, e)
@@ -75,7 +76,7 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 			case "POST /api/vault/artifacts/{artifact}/restore":
 				item, e = s.vault.RestoreVersion(key, in.Expected, in.Revision)
 			case "POST /api/vault/tools":
-				_, e = s.syncTools(func() error { return s.vault.SelectTools(s.tools.ToolsDir(), in.Snapshot, in.Expected, in.Activate) })
+				e = s.tools.RestoreTool(s.vault, in.Path, in.Snapshot, in.Expected)
 			case "POST /api/vault/scan", "POST /api/vault/restore":
 				var snap vault.Snapshot
 				snap, e = s.withChatFiles(in.Scope, func(dir string) (vault.Snapshot, error) {
@@ -109,9 +110,27 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
+	if r.Pattern == "GET /api/vault/tools" {
+		if _, err := s.syncTools(nil); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+	}
 	c, e := s.vault.Read()
 	if e != nil {
 		writeErr(w, 500, e)
+		return
+	}
+	if r.Pattern == "GET /api/vault/tools" {
+		histories, err := tools.ToolHistories(s.vault, c)
+		if err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, struct {
+			Head  string
+			Tools map[string]*tools.ToolHistory
+		}{c.Heads["tools"], histories})
 		return
 	}
 	if r.URL.Path == "/api/vault" {

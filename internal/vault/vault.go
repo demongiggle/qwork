@@ -37,7 +37,6 @@ type Catalog struct {
 	Revisions    map[string]Revision
 	Snapshots    map[string]Snapshot
 	Heads        map[string]string
-	Draft        string
 	PendingTools string
 }
 type Store struct{ dir string }

@@ -72,10 +72,11 @@ Each follow-up inherits its own copy of the selected reply’s files. Edits in
 one branch leave sibling branches alone. Saved replies keep links to their
 original contents. The one-shot CLI has no chat checkpoints.
 
-In **Tools**, review scripts and the manifest in a previous collection.
-**Select draft** marks a collection for review. **Activate collection** replaces
-all shared scripts and metadata for future turns, including removals. Running
-turns keep their own copies.
+**Tools** lists the shared scripts available to future turns in every chat.
+Select a script to preview, download or compare versions. **Restore this version**
+makes that script and its saved metadata current. Other scripts stay unchanged.
+Running turns keep their own copies. Choose **Removed tools** to recover a
+deleted script.
 
 See the [implementation reference](artifact-vault-implementation.md) for
 storage, HTTP routes, recovery and limits.

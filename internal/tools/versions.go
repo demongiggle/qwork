@@ -56,34 +56,44 @@ func (r *Registry) PinTools(v *vault.Store) (func(), error) {
 	r.tools = toolDirectory{path: dir, info: info}
 	r.publish = func(update func(*Registry) (string, error)) (string, error) {
 		var result string
-		_, e := SyncTools(v, shared, func() error {
-			stage, e := os.MkdirTemp(r.TmpDir(), "publish-")
-			if e != nil {
-				return e
-			}
-			defer os.RemoveAll(stage)
-			c, e := v.Read()
-			if e != nil {
-				return e
-			}
-			if e = v.Materialize(c, c.Heads["tools"], stage); e != nil {
-				return e
-			}
-			info, e := os.Lstat(stage)
-			if e != nil {
-				return e
-			}
-			target := &Registry{tools: toolDirectory{path: stage, info: info}, fileMu: r.fileMu}
-			result, e = update(target)
-			if e != nil {
-				return e
-			}
-			if _, e = v.Capture("tools", stage, "publish"); e != nil {
-				return e
-			}
-			return v.RecoverTools(shared)
+		e := r.publishTools(v, shared, func(target *Registry, _ vault.Catalog) error {
+			var err error
+			result, err = update(target)
+			return err
 		})
 		return result, e
 	}
 	return cleanup, nil
+}
+
+// Stage changes against the latest shared files under the publisher lease.
+func (r *Registry) publishTools(v *vault.Store, shared string, update func(*Registry, vault.Catalog) error) error {
+	_, e := SyncTools(v, shared, func() error {
+		stage, e := os.MkdirTemp(r.TmpDir(), "publish-")
+		if e != nil {
+			return e
+		}
+		defer os.RemoveAll(stage)
+		c, e := v.Read()
+		if e != nil {
+			return e
+		}
+		if e = v.Materialize(c, c.Heads["tools"], stage); e != nil {
+			return e
+		}
+		info, e := os.Lstat(stage)
+		if e != nil {
+			return e
+		}
+		target := &Registry{tools: toolDirectory{path: stage, info: info}, fileMu: r.fileMu}
+		e = update(target, c)
+		if e != nil {
+			return e
+		}
+		if _, e = v.Capture("tools", stage, "publish"); e != nil {
+			return e
+		}
+		return v.RecoverTools(shared)
+	})
+	return e
 }

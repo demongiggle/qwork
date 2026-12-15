@@ -55,10 +55,11 @@ function setupVault(api, sessions, current, followUps, attach) {
     byId("vault-hint").textContent = files ? chatName(scope) + " · Save finished files to Vault to keep them separately." :
       vault ? "Saved deliverables. Restoring a version changes only the copy in Vault." :
       "Shared scripts available to future turns in every chat.";
-    search.placeholder = vault ? "Search titles, descriptions or filenames" : "Search filenames";
+    search.placeholder = view === "Tools" ? "Search tools, descriptions or tags" : vault ? "Search titles, descriptions or filenames" : "Search filenames";
     search.value = "";
-    filter.hidden = !files;
-    filter.replaceChildren(new Option("Current files", "current"), new Option("File history", "history"),
+    filter.hidden = vault;
+    if (view === "Tools") filter.replaceChildren(new Option("Current tools", "current"), new Option("Removed tools", "removed"));
+    else filter.replaceChildren(new Option("Current files", "current"), new Option("File history", "history"),
       new Option("All chat history", "all"));
     if (!dialog.open) dialog.showModal();
     search.focus();
@@ -76,7 +77,7 @@ function setupVault(api, sessions, current, followUps, attach) {
         try { await post("/scan", {scope}); }
         catch (e) { message = "Showing the last saved files. " + e.message; }
       }
-      const next = await (await api(root)).json();
+      const next = await (await api(mode === "Tools" ? root + "/tools" : root)).json();
       if (ticket !== request) return;
       data = next;
       status.textContent = message;
@@ -212,32 +213,9 @@ function setupVault(api, sessions, current, followUps, attach) {
       await post(path + "/restore", {expected:a.Token, revision});
       await refresh(a.ID, "Restored version " + (index + 1) + " in Vault.");
     }, "primary"));
-    if (a.Versions.length > 1) {
-      const other = el("select");
-      other.ariaLabel = "Compare with";
-      a.Versions.forEach((v,i) => {
-        if (v.Revision !== revision) other.add(new Option("Version " + (i + 1), v.Revision, false,
-          v.Revision === (revision === a.Current ? rev.Parent : a.Current)));
-      });
-      comparison.append(bar(action("Compare with", () => {
-        const earlier = data.Revisions[other.value];
-        const pair = el("div", null, "vault-pair");
-        for (const [label, entry] of [[other.selectedOptions[0].text, earlier], ["Version " + (index+1), rev]]) {
-          const side = el("div");
-          side.append(el("strong", label), preview(entry));
-          pair.append(side);
-        }
-        comparison.replaceChildren(el("p", earlier.Hash === rev.Hash ? "Identical content" : "Content differs"), pair, action("Close comparison", back));
-      }), other));
-    }
-    for (let i = a.Versions.length - 1; i >= 0; i--) {
-      const v = a.Versions[i];
-      const row = action("", () => showArtifact(a, v.Revision), "vault-row");
-      row.setAttribute("aria-pressed", String(v.Revision === revision));
-      row.append(el("strong", "Version " + (i + 1) + (v.Revision === a.Current ? " · Current" : "")),
-        el("span", v.Change), el("small", date(data.Revisions[v.Revision].Created)));
-      history.append(row);
-    }
+    versionHistory(history, comparison, a.Versions.map(v => ({
+      Revision:data.Revisions[v.Revision], Change:v.Change
+    })), index, a.Versions.findIndex(v => v.Revision === a.Current), i => showArtifact(a, a.Versions[i].Revision));
     detail.append(action("Delete artifact", async () => {
       if (!confirm("Delete “" + a.Title + "” and all its saved versions? Chat files and checkpoints will remain.")) return;
       await api(root + path + "?expected=" + encodeURIComponent(a.Token), {method:"DELETE"});
@@ -267,23 +245,65 @@ function setupVault(api, sessions, current, followUps, attach) {
     }
   }
 
-  function showTools(snap) {
-    const active = data.Heads.tools;
-    const choose = async activate => {
-      if (activate && !confirm("Replace all shared scripts and their manifest for future turns?")) return;
-      await post("/tools", {snapshot:snap.ID, expected:active, activate});
-      await refresh(snap.ID, "Tool selection updated.");
-    };
-    detail.replaceChildren(el("h3", "Tool collection"), el("small", date(snap.Created)));
-    if (active !== snap.ID) detail.append(bar(action("Select draft", () => choose(false)),
-      action("Activate collection", () => choose(true), "primary")));
-    for (const [name, key] of Object.entries(snap.Files)) {
-      const row = el("details"), rev = data.Revisions[key];
-      row.append(el("summary", name));
-      row.ontoggle = () => { if (row.open && row.children.length === 1) row.append(download(rev), preview(rev)); };
-      detail.append(row);
+  function versionHistory(history, comparison, versions, index, current, show) {
+    const label = i => "Version " + (i + 1);
+    if (versions.length > 1) {
+      const other = el("select");
+      other.ariaLabel = "Compare with";
+      const parent = versions.findIndex(v => v.Revision.ID === versions[index].Revision.Parent);
+      const preferred = current >= 0 && current !== index ? current : parent >= 0 ? parent : index - 1;
+      versions.forEach((v, i) => {
+        if (i !== index) other.add(new Option(label(i), i, false, i === preferred));
+      });
+      comparison.append(bar(action("Compare with", () => {
+        const left = Number(other.value);
+        const pair = el("div", null, "vault-pair");
+        for (const i of [left, index]) {
+          const side = el("div");
+          side.append(el("strong", label(i)));
+          if (versions[i].Metadata) side.append(toolDetails(versions[i]));
+          side.append(preview(versions[i].Revision));
+          pair.append(side);
+        }
+        const same = versions[left].Revision.Hash === versions[index].Revision.Hash;
+        comparison.replaceChildren(el("p", same ? "Identical file content" : "Content differs"), pair,
+          action("Close comparison", () => show(index)));
+      }), other));
     }
-    if (!Object.keys(snap.Files).length) detail.append(el("p", "This collection has no scripts."));
+    for (let i = versions.length - 1; i >= 0; i--) {
+      const v = versions[i];
+      const row = action("", () => show(i), "vault-row");
+      row.setAttribute("aria-pressed", String(i === index));
+      row.append(el("strong", label(i) + (i === current ? " · Current" : "")));
+      const description = v.Metadata ? v.Metadata.description : v.Change;
+      if (description) row.append(el("span", description));
+      row.append(el("small", date(v.Created || v.Revision.Created)));
+      history.append(row);
+    }
+  }
+
+  function toolDetails(version) {
+    const m = version.Metadata;
+    return el("p", [m.description, m.usage, m.tags?.join(" · "), version.Revision.Executable && "Executable"]
+      .filter(Boolean).join("\n"), "vault-description");
+  }
+
+  function showTool(path, tool, index = (tool.Current || tool.Versions.length) - 1) {
+    detail.scrollTop = 0;
+    const version = tool.Versions[index], current = tool.Current - 1;
+    const controls = bar(download(version.Revision));
+    if (index !== current) controls.prepend(action("Restore this version", async () => {
+      if (!confirm("Use version " + (index + 1) + " of " + path + " in future turns? Other tools will stay unchanged.")) return;
+      await post("/tools", {path, snapshot:version.Snapshot, expected:data.Head});
+      filter.value = "current";
+      search.value = "";
+      await refresh(path, "Restored version " + (index + 1) + " of " + path + ".");
+    }, "primary"));
+    const comparison = el("div"), history = el("div");
+    detail.replaceChildren(el("h3", path), toolDetails(version),
+      el("small", "Version " + (index + 1) + (current < 0 ? " · Removed" : index === current ? " · Current" : "") +
+        " · " + date(version.Created)), controls, preview(version.Revision), comparison, el("h4", "Version history"), history);
+    versionHistory(history, comparison, tool.Versions, index, current, i => showTool(path, tool, i));
   }
 
   function render() {
@@ -308,13 +328,23 @@ function setupVault(api, sessions, current, followUps, attach) {
           description:r.Path.startsWith("uploads/") ? "Uploaded file" : r.Path.includes("/") ? r.Path : "", meta:chatName(r.Scope), time:r.Created, show:() => showFile(r)});
       }
     } else {
-      for (const s of Object.values(data.Snapshots)) {
-        if (s.Scope !== "tools" || !matches(Object.keys(s.Files).join(" "))) continue;
-        const title = data.Heads.tools === s.ID ? "Active collection" : data.Draft === s.ID ? "Draft collection" : "Previous collection";
-        rows.push({id:s.ID, title, meta:Object.keys(s.Files).length + " files", time:s.Created, show:() => showTools(s)});
+      for (const [path, tool] of Object.entries(data.Tools)) {
+        if ((filter.value === "removed") !== (tool.Current === 0)) continue;
+        const number = tool.Current || tool.Versions.length;
+        const version = tool.Versions[number - 1], m = version.Metadata;
+        if (matches([path, m.description, m.usage, ...(m.tags || [])].join(" "))) {
+          rows.push({id:path, title:path, description:m.description, meta:"Version " + number,
+            time:version.Created, show:() => showTool(path, tool)});
+        }
       }
     }
     rows.sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
+    if (!rows.length && mode === "Tools") {
+      list.append(el("p", search.value ? "No matches." : filter.value === "removed" ? "No removed tools." : "No shared tools yet."));
+      detail.append(el("h3", "Shared tools"), el("p", search.value ? "Try a different search." :
+        "Ask the assistant to save a reusable script. Each tool keeps its own version history."));
+      return;
+    }
     if (!rows.length) {
       list.append(el("p", search.value ? "No matches." : mode === "Vault" ? "No saved artifacts yet." : "No files yet."));
       detail.append(el("h3", mode === "Vault" ? "Keep a finished file" : "Find a file"),

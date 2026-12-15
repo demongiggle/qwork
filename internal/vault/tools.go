@@ -6,23 +6,12 @@ import (
 	"sort"
 )
 
-// SelectTools stages a complete collection so scripts and their manifest
-// always roll back together. The caller holds the tools lease.
-func (v *Store) SelectTools(dir, snapshot, expected string, activate bool) error {
-	_, e := v.transact(func(c *Catalog) error {
-		if c.Heads["tools"] != expected || c.Snapshots[snapshot].Scope != "tools" {
-			return ErrConflict
-		}
-		c.Draft = snapshot
-		if activate {
-			c.PendingTools = snapshot
-		}
-		return nil
-	})
-	if e != nil || !activate {
-		return e
+// StageTool copies a saved script into a private publication directory.
+func (v *Store) StageTool(dir string, rev Revision) error {
+	if rev.Scope != "tools" {
+		return ErrConflict
 	}
-	return v.RecoverTools(dir)
+	return v.copyFile(dir, rev.Path, rev)
 }
 
 func (v *Store) RecoverTools(dir string) error {
@@ -65,7 +54,6 @@ func (v *Store) RecoverTools(dir string) error {
 	_, e = v.transact(func(c *Catalog) error {
 		c.Heads["tools"] = target.ID
 		c.PendingTools = ""
-		c.Draft = ""
 		return nil
 	})
 	return e
