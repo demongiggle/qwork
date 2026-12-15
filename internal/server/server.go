@@ -21,6 +21,7 @@
 //	DELETE /api/sessions/{id}          delete session + workspace/{id}/ + tmp/{id}/ (404 missing, 409 running)
 //	POST /api/sessions/{id}/rename     {title} -> renamed session
 //	POST /api/sessions/{id}/chat       {prompt} -> SSE stream or JSON
+//	POST /api/sessions/{id}/steer      update a streaming run
 //	POST /api/sessions/{id}/cancel     cancel the running chat (404 if idle)
 //	GET  /api/sessions/{id}/media/...  serve browser media from workspace/{id}/
 //	GET  /api/sessions/{id}/files/...  download regular files from workspace/{id}/
@@ -92,6 +93,7 @@ type Server struct {
 	// active tracks the cancel func of the in-flight chat per session.
 	// Only one run per session at a time; a second POST /chat gets 409.
 	active          map[string]context.CancelFunc
+	steering        map[string]steerRun
 	activeFollowUps map[string]int
 	deleting        map[string]bool
 	approvals       map[string]*toolApproval
@@ -145,6 +147,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 		locks:           map[string]*sync.Mutex{},
 		active:          map[string]context.CancelFunc{},
 		activeFollowUps: map[string]int{},
+		steering:        map[string]steerRun{},
 		deleting:        map[string]bool{},
 		mux:             http.NewServeMux(),
 	}
@@ -508,6 +511,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.handleChat(w, r, id)
+		case sub == "steer":
+			s.handleSteer(w, r, id)
 		case sub == "cancel":
 			if r.Method != http.MethodPost {
 				writeErr(w, 405, fmt.Errorf("method not allowed"))
@@ -939,11 +944,6 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		writeErr(w, 500, fmt.Errorf("streaming not supported"))
 		return
 	}
-	// Flush SSE response headers immediately so the client knows the prompt
-	// and any uploaded files were accepted before the model finishes thinking.
-	w.WriteHeader(http.StatusOK)
-	fl.Flush()
-
 	var writeMu sync.Mutex
 	send := func(event string, v any) bool {
 		data, err := json.Marshal(v)
@@ -958,6 +958,15 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		fl.Flush()
 		return true
 	}
+
+	unregister := s.registerSteering(w, sess.ID, ag, func(prompt string) {
+		send("steer", map[string]string{"prompt": prompt})
+	})
+	defer unregister()
+	// Flush SSE response headers immediately so the client knows the prompt
+	// and any uploaded files were accepted before the model finishes thinking.
+	w.WriteHeader(http.StatusOK)
+	fl.Flush()
 
 	stopKeepalive := make(chan struct{})
 	keepaliveDone := make(chan struct{})

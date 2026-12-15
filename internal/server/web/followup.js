@@ -206,7 +206,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     input.onkeydown = enterToSend;
     input.form.onsubmit = event => {
       event.preventDefault();
-      if (tab.controller) return;
+      if (tab.controller) return tab.steering?.submit();
       const value = input.value.trim();
       if (!value) return;
       input.value = "";
@@ -364,6 +364,9 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         body: JSON.stringify({index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision}),
         signal: tab.controller.signal
       });
+      tab.steering = createSteering(api, id, res, input, cancel, prompt => {
+        input.value = [prompt, input.value].filter(Boolean).join("\n");
+      });
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       while (true) {
         const {value, done} = await reader.read();
@@ -382,6 +385,14 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           }
           if (part.error) throw new Error(part.error);
           const pinned = isPinned();
+          if (part.steer) {
+            tab.steering?.applied();
+            finishBubble();
+            appendUser(messages, part.steer);
+            messages.append(thinking);
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+            continue;
+          }
           if (part.tool_start) {
             finishBubble();
             stopTool("done");
@@ -442,10 +453,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       const {answer, body} = appendAssistant(messages);
       answer.classList.add(err.name === "AbortError" ? "cancelled" : "error");
       body.textContent = err.name === "AbortError" ? "Stopped." : err.message;
-      if (!input.value) input.value = prompt;
+      if (!input.value && !tab.steering?.hasPending()) input.value = prompt;
     } finally {
       cancelAnimationFrame(frame);
       stopTool("cancelled");
+      tab.steering?.close();
+      tab.steering = null;
       tab.controller = null;
       refreshActivity();
       cancel.onclick = null;
@@ -462,5 +475,68 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       tab.panel.remove();
     }
     select(null);
+  }};
+}
+
+// Keep pending instructions with this stream, including while its tab is hidden.
+// The stream can acknowledge an instruction before its POST returns.
+function createSteering(api, id, response, input, cancel, restore) {
+  const run = response.headers.get("X-Qwork-Run");
+  if (!run) return null;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn-steer";
+  button.textContent = "Steer";
+  button.title = "Send instructions for the next model step (Enter)";
+  const notice = document.createElement("span");
+  notice.className = "steer-status";
+  notice.setAttribute("role", "status");
+  cancel.after(button);
+  cancel.parentElement.after(notice);
+  const pending = [];
+  let closed = false;
+
+  function show(visible) {
+    button.hidden = notice.hidden = !visible;
+  }
+
+  function update() {
+    notice.textContent = pending.length ? "Queued for the next step · " + pending.join(" · ") : "";
+  }
+
+  async function submit() {
+    const prompt = input.value.trim();
+    if (!prompt || closed || button.hidden || button.disabled) return;
+    button.disabled = true;
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+    pending.push(prompt);
+    update();
+    try {
+      await api("/api/sessions/" + encodeURIComponent(id) + "/steer", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({run, prompt})
+      });
+    } catch (err) {
+      if (!closed && pending.at(-1) === prompt) {
+        pending.pop();
+        restore(prompt);
+        notice.textContent = err.message;
+      }
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  button.onclick = submit;
+  return {show, submit, hasPending: () => pending.length > 0, applied() {
+    pending.shift();
+    update();
+  }, close() {
+    closed = true;
+    button.remove();
+    notice.remove();
+    if (pending.length) restore(pending.join("\n"));
   }};
 }

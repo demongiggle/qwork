@@ -66,7 +66,7 @@ function setToolDebug(enabled) {
   function renderDraft() {
     if (inputEl.value !== draft.text) inputEl.value = draft.text;
     inputEl.readOnly = draft === submitting;
-    attachBtn.disabled = draft === submitting;
+    attachBtn.disabled = draft === submitting || activeChat?.outgoing === draft;
     $("attachment-list").replaceChildren(...draft.files.map(entry => chip(entry.file.name, entry.url, () => {
       draft.files.splice(draft.files.indexOf(entry), 1);
       if (entry.url) URL.revokeObjectURL(entry.url);
@@ -613,6 +613,8 @@ function setToolDebug(enabled) {
   }
 
   function updateHeader() {
+    activeChat?.steering?.show(activeChat.id === currentId);
+    cancelBtn.disabled = !activeChat || activeChat.id !== currentId;
     const s = sessions.find((x) => x.id === currentId);
     titleEl.textContent = s ? s.title : "Select or start a new chat";
     $("btn-files").disabled = !currentId;
@@ -669,7 +671,7 @@ function setToolDebug(enabled) {
 
   async function cancelChat() {
     // Only valid after Send; idle clicks are ignored (button is disabled anyway).
-    if (!sending || !abortCtrl) return;
+    if (!sending || !abortCtrl || (activeChat && activeChat.id !== currentId)) return;
     const target = (activeChat && activeChat.id) || currentId;
     // 1) stop the SSE immediately on the client.
     try { abortCtrl.abort(); } catch {}
@@ -683,6 +685,10 @@ function setToolDebug(enabled) {
   }
 
   async function sendPrompt() {
+    if (sending) {
+      if (activeChat?.id === currentId) activeChat?.steering?.submit();
+      return;
+    }
     const sendingDraft = draft;
     if (!(await selectionPicker.readyToSend()) || sendingDraft !== draft) return;
     const prompt = inputEl.value.trim();
@@ -723,8 +729,10 @@ function setToolDebug(enabled) {
     view.className = "stream-view";
     if (!shownMessages?.length) msgsEl.replaceChildren();
     msgsEl.appendChild(view);
-    activeChat = { id, view, history: shownMessages || [] };
+    activeChat = { id, view, outgoing, history: shownMessages || [] };
+    cancelBtn.disabled = false;
     refreshActivity();
+    renderDraft();
 
     const user = document.createElement("div");
     user.className = "msg user";
@@ -808,6 +816,12 @@ function setToolDebug(enabled) {
         if (currentId === id) renderMessages(j.messages);
         return;
       }
+      activeChat.steering = createSteering(api, id, resp, inputEl, cancelBtn, prompt => {
+        outgoing.text = [prompt, outgoing.text].filter(Boolean).join("\n");
+        if (outgoing === draft) renderDraft();
+      });
+      activeChat.steering?.show(currentId === id);
+      renderDraft();
       const reader = resp.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -830,7 +844,16 @@ function setToolDebug(enabled) {
           if (!data) continue;
           let payload = {};
           try { payload = JSON.parse(data); } catch {}
-          if (ev === "delta") {
+          if (ev === "steer") {
+            activeChat.steering?.applied();
+            finishBubble();
+            const instruction = document.createElement("div");
+            instruction.className = "msg user";
+            instruction.innerHTML = '<div class="role">you · steer</div><div class="body"></div>';
+            instruction.querySelector(".body").textContent = payload.prompt;
+            view.append(instruction, thinking);
+            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+          } else if (ev === "delta") {
             appendDelta(payload.delta);
           } else if (ev === "tool_start") {
             finishBubble();
@@ -941,6 +964,7 @@ function setToolDebug(enabled) {
     } finally {
       stopActiveTool("cancelled");
       if (outgoing === draft && submitting === outgoing) status.textContent = "";
+      activeChat.steering?.close();
       activeChat = null;
       refreshActivity();
       try { await loadSessions(false); } catch {}

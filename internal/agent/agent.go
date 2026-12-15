@@ -8,7 +8,7 @@
 //   - identical-call guard: same tool+args 3x in one Run aborts with recovery error
 //   - empty tool ID backfill (call_<step>_<idx>)
 //
-// Deliberately dropped for v0.1 (see README): compaction, steering,
+// Deliberately dropped for v0.1 (see README): compaction,
 // planning questions, learning, trust/injection gates,
 // persistence, sub-agents. Those live in qcode and get ported later.
 package agent
@@ -54,6 +54,7 @@ type Agent struct {
 
 	// Server hooks (optional, for web SSE): notified around each tool call.
 	// Nil = no-op. Set via SetToolObserver.
+	steering    *Steering
 	onToolStart func(llm.ToolCall)
 	onToolEnd   func(llm.ToolCall, llm.ToolResult)
 
@@ -173,6 +174,9 @@ func (a *Agent) RunStreaming(ctx context.Context, userText string, onText llm.St
 
 // RunMessage preserves the original prompt and attachments in the transcript.
 func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.StreamCallback) (string, error) {
+	if a.steering != nil {
+		defer a.steering.close()
+	}
 	writeTurn := onText == nil && a.out != nil
 	if writeTurn {
 		onText = func(delta string) { io.WriteString(a.out, delta) }
@@ -202,6 +206,13 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			a.log.Agentf("abort ctx step=%d/%d err=%v took=%s", step+1, maxSteps, err, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
+		if a.steering != nil {
+			if step+1 == a.MaxSteps() {
+				// No further model round is available after this one.
+				a.steering.close()
+			}
+			a.applySteering(false)
+		}
 		req := a.buildRequest()
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()
@@ -228,6 +239,9 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 		a.messages = append(a.messages, msg)
 
 		if len(msg.ToolCalls) == 0 {
+			if a.applySteering(true) {
+				continue
+			}
 			final := msg.Content
 			a.setLastResponse(final)
 			a.log.Agentf("done steps=%d answer=%dchars preview=%q took=%s",
@@ -238,6 +252,14 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 		// Execute tools sequentially (qcode parallelizes later; v0.1 keeps order).
 		var pendingImages []llm.Image
 		for _, tc := range msg.ToolCalls {
+			if a.steering.pendingUpdate() {
+				// Preserve protocol pairing without showing an unexecuted tool as completed.
+				a.messages = append(a.messages, llm.Message{
+					Role: "tool", ToolCallID: tc.ID, Name: tc.Name, Internal: true,
+					Content: "Skipped because the user provided new instructions.",
+				})
+				continue
+			}
 			key := tc.Name + "\x00" + string(canonicalArgs(tc.Arguments))
 			identical[key]++
 			if identical[key] > maxIdenticalToolCalls {

@@ -227,6 +227,8 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	send := func(key, value string) {
 		sendObj(map[string]string{key: value})
 	}
+	unregister := s.registerSteering(w, id, ag, func(prompt string) { send("steer", prompt) })
+	defer unregister()
 	send("branch_id", branch.ID)
 
 	imageModel := sessionTools.ImageModel()

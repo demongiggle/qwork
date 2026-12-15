@@ -324,7 +324,7 @@ body {
   border-color: #d6d3d1;
 }
 #btn-attach:disabled { opacity: .45; cursor: default; }
-#composer-status {
+#composer-status, .steer-status {
   font-size: 13px;
   color: #57534e;
   min-width: 0;
@@ -332,7 +332,18 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#composer-status:empty { display: none; }
+#composer-status:empty, .steer-status:empty, .composer-actions .btn-steer[hidden] { display: none; }
+.composer-actions .btn-steer {
+  background: #1d4ed8;
+  color: white;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  width: auto;
+  padding: 0 14px;
+}
+.composer-actions .btn-steer:hover { background: #1e40af; }
+.composer-actions .btn-steer:disabled { opacity: .6; cursor: wait; }
 .composer-actions { flex-wrap: wrap; }
 .composer-actions > .btn-send, .composer-actions > .btn-cancel { margin-left: auto; flex-shrink: 0; }
 #selection-pills { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }

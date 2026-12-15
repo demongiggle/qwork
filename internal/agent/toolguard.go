@@ -41,7 +41,7 @@ func (a *Agent) executeTool(ctx context.Context, tc llm.ToolCall) (llm.ToolResul
 				return llm.ToolResult{}, err
 			}
 		}
-		if a.approveTool == nil || !a.approveTool(ctx, tc) {
+		if a.approveTool == nil || !a.steering.approve(ctx, tc, a.approveTool) {
 			return llm.ToolResult{}, errToolDenied
 		}
 		if err := ctx.Err(); err != nil {
