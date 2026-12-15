@@ -696,6 +696,7 @@ body {
 .vault-actions { flex-wrap: wrap; }
 .vault-pending { background: var(--tool-bg); padding: 10px 12px; border-radius: 8px; justify-content: space-between; }
 #vault .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+#vault .primary:hover { background: #292524; border-color: #292524; }
 #vault .danger { color: #b91c1c; border: none; }
 #vault button:disabled { opacity: .6; }
 #vault label { display: grid; gap: 6px; }
