@@ -1,5 +1,5 @@
 // Branch content lives on the server. Only collapsed tabs are browser-local.
-function createFollowUps(api, toolUI = {}) {
+function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const bar = document.getElementById("follow-tabs");
   const tree = document.getElementById("follow-tree");
   const panels = document.getElementById("follow-panels");
@@ -9,6 +9,30 @@ function createFollowUps(api, toolUI = {}) {
   const cancelIcon = document.getElementById("btn-cancel").innerHTML;
   const tabs = new Set();
   let current, selected, source;
+  const treeButtons = new Map();
+  let home, hidden;
+  const folded = [];
+
+  function updateActivity(mainID) {
+    const working = new Set();
+    if (mainID) working.add(mainID);
+    for (const tab of tabs) {
+      if (tab.controller) working.add(tab.id);
+      tab.open.setAttribute("aria-busy", String(Boolean(tab.controller)));
+    }
+    const mainBusy = Boolean(mainID && mainID === current);
+    home?.setAttribute("aria-busy", String(mainBusy));
+    for (const [tab, button] of treeButtons) {
+      button.setAttribute("aria-busy", String(tab ? Boolean(tab.controller) : mainBusy));
+    }
+    if (folded.length) {
+      hidden.options[0].text = folded.some(tab => tab.controller) ? "Reopen… (working)" : "Reopen…";
+      folded.forEach((tab, index) => {
+        hidden.options[index + 1].text = (tab.controller ? "Working · " : "") + tab.open.title;
+      });
+    }
+    return working;
+  }
 
   function button(text, label, click) {
     const b = document.createElement("button");
@@ -32,13 +56,13 @@ function createFollowUps(api, toolUI = {}) {
     current = id;
     selected = tab;
     panels.parentElement.classList.toggle("in-follow-up", Boolean(tab));
-    const home = button("Main chat", "Main chat", () => select(id));
+    home = button("Main chat", "Main chat", () => select(id));
     home.setAttribute("aria-pressed", String(!tab));
     bar.replaceChildren(home);
-    const hidden = document.createElement("select");
+    hidden = document.createElement("select");
     hidden.setAttribute("aria-label", "Reopen follow-up");
     hidden.add(new Option("Reopen…", ""));
-    const folded = [];
+    folded.length = 0;
     for (const item of tabs) {
       item.panel.hidden = item !== tab;
       if (item.id !== id) continue;
@@ -57,6 +81,7 @@ function createFollowUps(api, toolUI = {}) {
       };
       bar.append(hidden);
     }
+    refreshActivity();
     bar.parentElement.hidden = bar.children.length === 1;
     if (tab) {
       tab.group.scrollIntoView({block: "nearest", inline: "nearest"});
@@ -64,7 +89,10 @@ function createFollowUps(api, toolUI = {}) {
     }
   }
 
-  tree.onclose = () => tree.querySelector("nav").replaceChildren();
+  tree.onclose = () => {
+    treeButtons.clear();
+    tree.querySelector("nav").replaceChildren();
+  };
   document.getElementById("show-tree").onclick = () => {
     const id = current;
     const nodes = new Map();
@@ -86,6 +114,7 @@ function createFollowUps(api, toolUI = {}) {
         open.append(status);
         open.setAttribute("aria-label", label + (tab?.folded ? " (reopen hidden tab)" : " (current)"));
       }
+      treeButtons.set(tab, open);
       item.append(open);
       return item;
     }
@@ -111,6 +140,7 @@ function createFollowUps(api, toolUI = {}) {
       children.append(item);
     }
     tree.querySelector("nav").replaceChildren(list);
+    refreshActivity();
     tree.showModal();
     const active = tree.querySelector("[aria-current]");
     active.focus({preventScroll: true});
@@ -292,6 +322,7 @@ function createFollowUps(api, toolUI = {}) {
     messages.append(thinking);
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
+    refreshActivity();
     send.disabled = true;
     cancel.disabled = false;
     cancel.onclick = () => tab.controller?.abort();
@@ -416,13 +447,14 @@ function createFollowUps(api, toolUI = {}) {
       cancelAnimationFrame(frame);
       stopTool("cancelled");
       tab.controller = null;
+      refreshActivity();
       cancel.onclick = null;
       cancel.disabled = true;
       send.disabled = false;
     }
   }
 
-  return {attach, select, restore, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
+  return {attach, select, restore, updateActivity, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       fold(tab, false);

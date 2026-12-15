@@ -33,7 +33,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { renderToolMessage, startToolCard, attachToolApproval, finishToolCard });
+  const followUps = createFollowUps(api, { renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
   let submitting = null;
@@ -208,6 +208,13 @@ function setToolDebug(enabled) {
     return sessions.filter((s) => (s.title || "").toLowerCase().includes(q));
   }
 
+  function refreshActivity() {
+    const working = followUps.updateActivity(activeChat?.id);
+    for (const row of listEl.querySelectorAll(".session-item")) {
+      row.setAttribute("aria-busy", String(working.has(row.dataset.id)));
+    }
+  }
+
   function renderList() {
     listEl.innerHTML = "";
     for (const s of filtered()) {
@@ -225,6 +232,7 @@ function setToolDebug(enabled) {
       div.onclick = () => selectSession(s.id);
       listEl.appendChild(div);
     }
+    refreshActivity();
     if (filtered().length === 0) {
       const empty = document.createElement("div");
       empty.className = "m";
@@ -716,6 +724,7 @@ function setToolDebug(enabled) {
     if (!shownMessages?.length) msgsEl.replaceChildren();
     msgsEl.appendChild(view);
     activeChat = { id, view, history: shownMessages || [] };
+    refreshActivity();
 
     const user = document.createElement("div");
     user.className = "msg user";
@@ -933,6 +942,7 @@ function setToolDebug(enabled) {
       stopActiveTool("cancelled");
       if (outgoing === draft && submitting === outgoing) status.textContent = "";
       activeChat = null;
+      refreshActivity();
       try { await loadSessions(false); } catch {}
     }
   }

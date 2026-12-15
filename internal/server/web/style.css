@@ -206,6 +206,20 @@ body {
   color: #991b1b;
   border-color: #fca5a5;
 }
+.session-item[aria-busy=true] .t::before,
+#follow-tabs button[aria-busy=true]::before,
+#follow-tree nav button[aria-busy=true]::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  color: #2563eb;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+#follow-tree nav button[aria-current][aria-busy=true]::before { color: inherit; }
+.session-item[aria-busy=true] .t::before,
+#follow-tabs button[aria-busy=true]::before,
+#follow-tree nav button[aria-busy=true]::before,
 .tool-spinner {
   width: 12px;
   height: 12px;
@@ -473,6 +487,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .msg.tool.running::before,
   .msg.tool.running .tool-icon,
+  .session-item[aria-busy=true] .t::before,
+  #follow-tabs button[aria-busy=true]::before,
+  #follow-tree nav button[aria-busy=true]::before,
   .tool-spinner,
   .thinking::before {
     animation: none;
