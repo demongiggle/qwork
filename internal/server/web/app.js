@@ -275,7 +275,7 @@ function setToolDebug(enabled) {
   function shellTargets(command) {
     const parts = command.replace(/\\\r?\n/g, " ").match(/(?:[^\s"';&|\\]|\\.|"[^"]*"|'[^']*')+|[;&|\n]/g) || [];
     const packages = new Set(), searches = new Set();
-    let words = [], directory = "";
+    let words = [], directory = "", executable = "", script = false;
     for (const part of [...parts, "\n"]) {
       if (!/^[;&|\n]$/.test(part)) {
         words.push(part.replace(/(["'])(.*?)\1/g, "$2").replace(/\\ /g, " "));
@@ -285,8 +285,20 @@ function setToolDebug(enabled) {
       words = [];
       while (/^(?:sudo|env|\w+=.*)$/.test(args[0])) args.shift();
       if (!args.length) continue;
-      if (args[0] === "cd" && args[1]) directory = args[1];
+      if (/^cd$/i.test(args[0]) && args[1]) directory = args[1];
+      // Prefer the script runner over setup commands. Keep other arguments out of the card.
+      const base = args[0].split(/[\\/]/).pop().replace(/\d*[<>].*$/, "");
+      const runner = /^(?:python[0-9.]*|py|node|deno|bun|bash|sh|ruby|perl|Rscript|pwsh|powershell)(?:\.exe)?$/i.test(base);
+      if (!executable || /^cd$/i.test(executable) || (runner && !script)) {
+        executable = base;
+        script = runner;
+        if (script && args[1] && !args[1].startsWith("-")) {
+          const file = args[1].split(/[\\/]/).pop();
+          if (/\.(?:pyw?|[cm]?js|ts|sh|rb|pl|r|ps1)$/i.test(file)) executable += " " + file;
+        }
+      }
       if (/^(?:.*[\\/])?(?:python[0-9.]*|py)(?:\.exe)?$/i.test(args[0]) && args[1] === "-m") args.splice(0, 2);
+      if (!args.length) continue;
       const program = args.shift().split(/[\\/]/).pop().replace(/\.exe$/i, "").toLowerCase();
       if (/^(grep|rg|find|fd|locate|ls|dir|tree|where|which)$/.test(program)) {
         const targets = targetNames(args, false);
@@ -299,7 +311,7 @@ function setToolDebug(enabled) {
         packages.add(targets.join(", ") || "Project dependencies");
       }
     }
-    return { install: [...packages].join(" · "), search: [...searches].join(" · ") };
+    return { install: [...packages].join(" · "), search: [...searches].join(" · "), executable, script };
   }
 
   function targetNames(args, install) {
@@ -395,10 +407,10 @@ function setToolDebug(enabled) {
       if (hasCmd(/(tar|unzip|zip|gzip|gunzip|7z|ffmpeg|ffprobe|convert|magick|pdftotext|sqlite3)\b/)) {
         return { cat: "process", title: "Processing files", doneTitle: "File processing" };
       }
-      if (hasCmd(/(python3?|py|node|deno|bun|bash|sh|ruby|perl|Rscript)\b/)) {
-        return { cat: "script", title: "Running script", doneTitle: "Script execution" };
+      if (targets.script) {
+        return { cat: "script", title: "Running script", doneTitle: "Script execution", detail: targets.executable };
       }
-      return { cat: "shell", title: "Running command", doneTitle: "Shell command" };
+      return { cat: "shell", title: "Running command", doneTitle: "Shell command", detail: targets.executable };
     }
     const label = nm.replace(/[_-]+/g, " ").trim() || "tool";
     return { cat: "tool", title: `Running ${label}`, doneTitle: label[0].toUpperCase() + label.slice(1) };
