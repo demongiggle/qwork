@@ -5,7 +5,7 @@
 //   - system + user + assistant/tool message list
 //   - runTurns: at most maxSteps model turns per Run call
 //   - tool turns: append assistant ToolCalls, execute each, append tool results
-//   - identical-call guard: same tool+args 3x in one Run aborts with recovery error
+//   - identical-call guard: block consecutive duplicates after three calls and let the model recover
 //   - empty tool ID backfill (call_<step>_<idx>)
 //
 // Deliberately dropped for v0.1 (see README): compaction,
@@ -199,7 +199,8 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	}
 	a.messages = append(a.messages, message)
 
-	identical := map[string]int{}
+	var lastKey string
+	consecutive := 0
 	denied := map[string]bool{}
 	for step := 0; step < a.MaxSteps(); step++ {
 		if err := ctx.Err(); err != nil {
@@ -261,15 +262,11 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 				continue
 			}
 			key := tc.Name + "\x00" + string(canonicalArgs(tc.Arguments))
-			identical[key]++
-			if identical[key] > maxIdenticalToolCalls {
-				a.log.Agentf("abort identical tool=%q repeats=%d took=%s",
-					tc.Name, identical[key]-1, time.Since(runStart).Round(time.Millisecond))
-				return "", fmt.Errorf(
-					"tool %q called %d times with identical arguments; treating last result as authoritative — change approach or give the final answer",
-					tc.Name, identical[key]-1,
-				)
+			if key != lastKey {
+				lastKey = key
+				consecutive = 0
 			}
+			consecutive++
 			argsPreview := qlog.Preview(string(tc.Arguments), 300)
 			if strings.TrimSpace(string(tc.Arguments)) == "" {
 				argsPreview = "{}"
@@ -281,7 +278,9 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			toolStart := time.Now()
 			var res llm.ToolResult
 			var err error
-			if denied[key] {
+			if consecutive > maxIdenticalToolCalls {
+				err = fmt.Errorf("skipped %q after %d consecutive calls with identical arguments. Use the previous result, change approach, or give the final answer", tc.Name, maxIdenticalToolCalls)
+			} else if denied[key] {
 				err = errToolDenied
 			} else {
 				res, err = a.executeTool(ctx, tc)

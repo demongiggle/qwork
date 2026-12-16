@@ -235,13 +235,17 @@ func TestRunIdenticalGuard(t *testing.T) {
 			{ID: "", Name: "read", Arguments: json.RawMessage(`{"path":"same.txt"}`)},
 		}}}
 	}
-	// More turns than the guard allows; loop must abort, not run forever.
+	// Repeated attempts stay blocked while the model can still finish.
 	p := &scriptProvider{resps: []llm.Response{mk(), mk(), mk(), mk(), mk(), mk()}}
 	ts := &stubToolset{schemas: []llm.Tool{testTool("read")}}
 	a := New(p, "m", ts, io.Discard, 10, "")
-	_, err := a.Run(context.Background(), "loop")
-	if err == nil || !strings.Contains(err.Error(), "identical") {
-		t.Fatalf("want identical-guard error, got %v", err)
+	answer, err := a.Run(context.Background(), "loop")
+	if err != nil || answer != "done" {
+		t.Fatalf("expected recovery, got %q, %v", answer, err)
+	}
+	msgs := p.last.Messages
+	if result := msgs[len(msgs)-1]; result.Role != "tool" || result.ToolCallID != "call_6_1" || !strings.Contains(result.Content, "3 consecutive calls") {
+		t.Fatalf("expected a warning for the sixth call, got %+v", result)
 	}
 	if len(ts.executed) != 3 {
 		t.Fatalf("guard should stop after 3 identical calls, got %d", len(ts.executed))
@@ -262,13 +266,31 @@ func TestRunIdenticalGuardKeyOrderInsensitive(t *testing.T) {
 		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
 			{ID: "4", Name: "read", Arguments: json.RawMessage(`{"b":2,"a":1}`)},
 		}}},
-		{Message: llm.Message{Role: "assistant", Content: "unreached"}},
+		{Message: llm.Message{Role: "assistant", Content: "recovered"}},
 	}}
 	ts := &stubToolset{schemas: []llm.Tool{testTool("read")}}
 	a := New(p, "m", ts, io.Discard, 10, "")
-	_, err := a.Run(context.Background(), "x")
-	if err == nil || !strings.Contains(err.Error(), "identical") {
-		t.Fatalf("key order should not bypass guard, got %v", err)
+	answer, err := a.Run(context.Background(), "x")
+	if err != nil || answer != "recovered" || len(ts.executed) != 3 {
+		t.Fatalf("expected recovery after 3 executions, got %q, %v, %d executions", answer, err, len(ts.executed))
+	}
+}
+
+func TestRunIdenticalGuardResetsAfterWrite(t *testing.T) {
+	p := &scriptProvider{}
+	for i := 1; i <= 4; i++ {
+		p.resps = append(p.resps, llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{Name: "write", Arguments: json.RawMessage(fmt.Sprintf(`{"path":"peek.py","content":"print(%d)"}`, i))},
+			{Name: "shell", Arguments: json.RawMessage(`{"command":"python peek.py"}`)},
+		}}})
+	}
+	ts := &stubToolset{schemas: []llm.Tool{testTool("write"), testTool("shell")}}
+	a := New(p, "m", ts, io.Discard, 10, "")
+	if _, err := a.Run(context.Background(), "run"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ts.executed) != 8 {
+		t.Fatalf("expected four write and run pairs, got %v", ts.executed)
 	}
 }
 
