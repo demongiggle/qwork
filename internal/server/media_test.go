@@ -186,6 +186,19 @@ func TestWorkspaceFileDownload(t *testing.T) {
 	}
 }
 
+func TestWebSystemPrefersInlineResults(t *testing.T) {
+	for _, guidance := range []string{
+		"present the primary result inline",
+		"Never give only a download link",
+		"unless the user explicitly asks for a file only",
+		"show a meaningful preview or summary",
+	} {
+		if !strings.Contains(webSystem, guidance) {
+			t.Errorf("webSystem missing guidance %q", guidance)
+		}
+	}
+}
+
 func TestChatRejectsCrossOriginWrites(t *testing.T) {
 	s, err := New(testConfig(), t.TempDir(), "test")
 	if err != nil {

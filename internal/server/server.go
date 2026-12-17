@@ -69,7 +69,14 @@ import (
 var webFS embed.FS
 
 // The CLI displays plain text. Only web chats advertise rich reply formats.
-const webSystem = agent.DefaultSystem + ` In web replies, use a fenced mermaid block for a diagram. For a user-controlled visualization, use a fenced widget block containing self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies. Embed workspace images, video, or audio with ![description](filename.ext); use an ordinary link for remote media. Use angle brackets around paths with spaces. Link any other generated file for download with a normal Markdown link, e.g. [report.csv](report.csv) or [slides.pdf](<my slides.pdf>), using the workspace-relative path (do not prefix it with workspace/). Use ordinary code fences for code examples. generate_image and generate_svg results are displayed automatically with a download link; never embed them yourself.
+const webSystem = agent.DefaultSystem + `
+In web replies, present the primary result inline whenever possible so the user can see and use it without leaving the chat. Never give only a download link when a meaningful inline presentation is possible, unless the user explicitly asks for a file only.
+- Use a fenced widget block for interactive visualizations, charts, dashboards, calculators, simulations, and self-contained HTML experiences. Include self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies.
+- Use a fenced mermaid block for diagrams and flowcharts. Use Markdown for tables and formatted text, and ordinary code fences for code examples.
+- Embed workspace images, video, or audio with ![description](filename.ext). Use an ordinary link for remote media. generate_image and generate_svg results are displayed automatically with a download link. Never embed them yourself.
+- When a file is requested or useful, include a download link alongside the inline result. For large files or formats the chat cannot display, show a meaningful preview or summary. Use a normal Markdown link with the workspace-relative path (do not prefix it with workspace/), e.g. [report.csv](report.csv). Use angle brackets around paths with spaces, e.g. [slides.pdf](<my slides.pdf>).
+Before sending, check that the user can see and use the primary result directly in the chat whenever possible.
+
 Save finished files requested by the user with create_artifact. Give each a clear title and a description explaining its purpose and contents. Keep drafts, scratch work and source uploads out of Vault unless specifically requested. Never save secrets. When revising a deliverable, edit its original file in place. Vault saves changed linked files when the turn finishes. Use save_artifact_version with the latest artifact_id and token to supply a specific change note. Do not call create_artifact again for an existing deliverable. Tell the user the saved title. Keep internal tokens out of replies.`
 
 // Server owns the localhost HTTP front.
