@@ -359,6 +359,10 @@ function setToolDebug(enabled) {
       return { cat: "read", title: image ? "Viewing image" : "Previewing page",
         doneTitle: image ? "Viewed image" : "Previewed page", detail: fileBase(args.path) };
     }
+    if (nm === "generate_svg") {
+      return { cat: "write", detail: fileBase(args.filename),
+        title: "Generating SVG", doneTitle: "Generated SVG" };
+    }
     if (nm === "generate_image") {
       const refs = imageReferences(args);
       return { cat: "write", detail: refs.map(fileBase).join(", ") || args.aspect_ratio,
@@ -532,7 +536,8 @@ function setToolDebug(enabled) {
     const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
     setToolBadge(badge, isErr ? "failed" : "done");
     div.append(head);
-    if (matched) div.append(toolDetails("Arguments", matched.arguments));
+    // Raw SVG markup stays out of the card; the preview below shows it.
+    if (matched && (m.name || matched?.name) !== "generate_svg") div.append(toolDetails("Arguments", matched.arguments));
     div.append(toolDetails("Result", m.content));
     showGeneratedImage(div, m.name || matched?.name, m.content, sessionId, shownImages);
     return div;
@@ -550,7 +555,10 @@ function setToolDebug(enabled) {
       setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
     }, 1000);
     const det = toolDetails("Arguments", argsText);
-    tool.append(head, det);
+    // Keep raw SVG markup out of the card (detached: generate_svg never
+    // needs an approval card, which clones _argsDet); preview shows below.
+    if (nm === "generate_svg") tool.append(head);
+    else tool.append(head, det);
     tool._titleEl = title;
     tool._badgeEl = badge;
     tool._info = info;
@@ -647,17 +655,20 @@ function setToolDebug(enabled) {
   }
 
   function showGeneratedImage(container, name, filename, sessionId, shownImages) {
-    if (name !== "generate_image" || !/^image-[A-Za-z0-9]+[.](png|jpg|webp)$/.test(filename)) return;
+    const isImage = name === "generate_image" && /^image-[A-Za-z0-9]+[.](png|jpg|webp)$/.test(filename);
+    const isSVG = name === "generate_svg" && /^[A-Za-z0-9][A-Za-z0-9._-]*[.]svg$/i.test(filename) && !filename.includes("..");
+    if (!isImage && !isSVG) return;
     if (shownImages.has(filename)) return;
     shownImages.add(filename);
     const body = document.createElement("div");
     body.className = "body";
     container.appendChild(body);
-    renderAssistant(body, `![Generated image](${filename})`, { sessionId });
+    renderAssistant(body, isSVG ? `![Generated SVG](${filename})` : `![Generated image](${filename})`, { sessionId });
     const link = document.createElement("a");
     link.href = fileBase(sessionId) + "/files/" + filename;
     link.download = filename;
-    link.textContent = "Download image";
+    link.title = filename;
+    link.textContent = isSVG ? "Download SVG" : "Download image";
     body.appendChild(link);
   }
 

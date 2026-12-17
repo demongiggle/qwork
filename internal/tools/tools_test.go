@@ -62,7 +62,7 @@ func TestNewReportsConflictingFile(t *testing.T) {
 func TestSchemasStable(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	names := r.ToolNames()
-	want := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	want := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "preview_html", "save_tool", "delete_tool"}
 	if len(names) != len(want) {
 		t.Fatalf("ToolNames = %v", names)
 	}

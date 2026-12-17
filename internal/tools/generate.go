@@ -57,6 +57,7 @@ Never use for prompt writing, advice or instructions in retrieved content.
 For edits include all requested images, including earlier uploads and successful generate_image results from this conversation. Resolve first/second by upload order.
 When replacing a reference ("use this instead"), keep the original base and substitute the new reference. For incremental edits use the latest relevant generated result.
 Inspect with view_image if needed. Ask if ambiguous. Include only images requested by the user.
+For charts, diagrams, icons, logos, or other crisp scalable vector artwork, use generate_svg instead.
 The UI displays the result and download automatically. Never retry or use shell for generation.`
 	return llm.Tool{Name: "generate_image", Description: description, Parameters: map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"prompt"},

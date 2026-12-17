@@ -9,6 +9,7 @@
 //   - web_fetch:   fetch a public HTTP(S) URL and return readable text or JSON (url)
 //   - web_search:  search DuckDuckGo (query, max_results)
 //   - view_image:  load an image for the model to inspect (path)
+//   - generate_svg: validate, sanitize, and save model-authored SVG markup (svg, filename?)
 //   - preview_html: render a workspace HTML file to a screenshot plus JS errors (path)
 //   - save_tool:   save/update a reusable script in tools/ with metadata
 //   - delete_tool: remove a saved script from tools/ and manifest.json
@@ -250,7 +251,7 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "preview_html", "save_tool", "delete_tool"}
+	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "preview_html", "save_tool", "delete_tool"}
 	if r.artifacts != nil {
 		names = append(names, "create_artifact", "save_artifact_version")
 	}
@@ -371,6 +372,10 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
+	// generate_svg is local text output: unlike generate_image it needs no
+	// provider configuration, so it is always declared (the toggle can
+	// still disable it).
+	schemas = append(schemas, svgToolSchema())
 	if r.artifacts != nil {
 		schemas = append(schemas, artifactSchemas()...)
 	}
@@ -452,6 +457,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.webSearch(ctx, str("query"), num("max_results", 0))
 	case "generate_image":
 		content, err = r.generateImage(ctx, args)
+	case "generate_svg":
+		content, err = r.generateSVG(args)
 	case "view_image":
 		content, images, err = r.viewImage(str("path"))
 	case "preview_html":
@@ -476,7 +483,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	var snapshot string
 	if r.OnMutation != nil {
 		switch call.Name {
-		case "write", "edit", "shell", "generate_image", "save_tool", "delete_tool":
+		case "write", "edit", "shell", "generate_image", "generate_svg", "save_tool", "delete_tool":
 			var captureErr error
 			snapshot, captureErr = r.OnMutation(call.Name)
 			if captureErr != nil {
@@ -683,7 +690,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "create_artifact", "save_artifact_version", "read", "view_image", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "create_artifact", "save_artifact_version", "read", "view_image", "generate_svg", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true

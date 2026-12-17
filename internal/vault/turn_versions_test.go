@@ -15,6 +15,7 @@ func TestTurnVersions(t *testing.T) {
 		{"edit", 2},
 		{"shell", 2},
 		{"generate_image", 2},
+		{"generate_svg", 2},
 		{"multiple edits", 2},
 		{"explicit", 2},
 		{"interrupted", 1},
@@ -74,7 +75,7 @@ func TestTurnVersions(t *testing.T) {
 			}
 			kind := "write"
 			switch tc.name {
-			case "edit", "shell", "generate_image":
+			case "edit", "shell", "generate_image", "generate_svg":
 				kind = tc.name
 			}
 			rev := write("second", kind)

@@ -67,7 +67,7 @@ func (c *Catalog) saveTurnVersions(reply Snapshot) error {
 			break
 		}
 		switch s.Kind {
-		case "write", "edit", "shell", "generate_image":
+		case "write", "edit", "shell", "generate_image", "generate_svg":
 			prior := c.Snapshots[s.Parent]
 			for name, rev := range s.Files {
 				if prior.Files[name] != rev {

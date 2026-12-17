@@ -91,6 +91,7 @@ Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x a
 - `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
+- `generate_svg(svg, filename?)` — validate and save model-authored SVG markup in the session workspace (no provider call). Markup must be well-formed XML with an `<svg>` root, ≤1 MiB, with no `<script>`, `<foreignObject>`, `on*` handlers, DOCTYPE, or external `href`/`src`/`style` references (internal `#id` references only); rejected markup writes no file and returns a fixable error. The result filename is displayed inline with a download link automatically. Always available unless toggled off; it never enters the paid-image approval flow
 - `preview_html(path)` — render a workspace HTML file in headless Chrome/Edge (1280x800 screenshot plus JS errors with file/line/column and source excerpt); reports directly when no browser is available. On errors use the excerpt or `read(path, offset, limit)`, fix with `edit`, then preview again
 - `create_artifact(path, title, description)` — save a finished web chat file to Vault
 - `save_artifact_version(path, artifact_id, token, change)` — save an updated file with a change note using the previous save’s ID and token in the same web chat
