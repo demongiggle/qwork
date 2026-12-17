@@ -159,3 +159,5 @@ qwork masks recognized text credentials before model calls and treats external c
 Official portable releases support **Settings → Software Update**, `./run.sh update` (Linux) and `run.bat update`
 (Windows). Restart qwork to use the new version. See [self-update](docs/self-update.md)
 for the one-time upgrade from an older package and how workspace data is handled.
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)
