@@ -101,6 +101,7 @@ function setupVault(api, sessions, current, followUps, attach) {
       const media = el(tag);
       media.controls = true;
       media.alt = base(rev.Path);
+      if (tag === "img") enableImagePreview(media);
       media.src = url(rev) + "/media";
       box.append(media);
     } else if (rev.Size) {
