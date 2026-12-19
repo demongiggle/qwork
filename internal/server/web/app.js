@@ -1221,6 +1221,7 @@ function setupSettings(api, picker, version) {
   }
 
   provider.onchange = loadProvider;
+  const theme = qworkThemes.picker();
   const button = document.getElementById("btn-settings");
   button.onclick = () => { location.hash = "settings"; };
   async function syncPage() {
@@ -1237,6 +1238,7 @@ function setupSettings(api, picker, version) {
     const ticket = ++loading;
     field("error").textContent = "";
     field("fields").disabled = save.disabled = true;
+    theme.reset();
     page.showModal();
     softwareUpdate("status");
     try {
@@ -1272,6 +1274,7 @@ function setupSettings(api, picker, version) {
     }
   }
   page.onclose = () => {
+    theme.restore();
     ++loading;
     if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
     button.focus();
@@ -1295,6 +1298,7 @@ function setupSettings(api, picker, version) {
     field("error").textContent = "";
     try {
       await api("/api/config", {method: "PUT", headers, body: JSON.stringify(next)});
+      theme.save();
       setToolDebug(field("debug").checked);
       await picker.refresh();
       page.close();

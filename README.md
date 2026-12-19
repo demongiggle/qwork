@@ -43,6 +43,7 @@ For a **one-shot CLI** prompt on Linux:
 
 ## What you can do
 
+- **Choose a theme.** Open **Settings → Appearance → Theme** to search 554 [Tinted Theming](https://github.com/tinted-theming/schemes) palettes, filter by light or dark, or follow your system appearance. Try Dracula, Nord, Tokyo Night, or Catppuccin Mocha. **Save changes** remembers your choice in this browser. **Cancel** restores the previous theme. The catalog works offline.
 - **Steer a running task.** In the main chat or a follow-up, type a text instruction and press **Enter** or click **Steer**. The current model call or running tool finishes first. qwork dismisses pending approval requests, skips remaining tools in the batch, and sends your update to the next model call. Use **Stop** to cancel instead.
 - **Work with files.** Attach inputs to a chat, let the model use built-in tools, and download the results from that session.
 - **Choose the model per turn.** Click the model pill or press **Ctrl/Cmd+P** to change the provider, model, or thinking level when supported.

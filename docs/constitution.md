@@ -157,3 +157,7 @@ approval. The chat UI must not automatically load remote media from model output
 Approval is not a sandbox: shell commands run with host permissions without
 an approval prompt. A model misled by untrusted content may still request a
 shell or web action.
+
+## Browser appearance
+
+The web interface offers offline themes and a system appearance option. Like debug mode, the saved theme is a browser-local display preference. It does not change workspace configuration or session data.

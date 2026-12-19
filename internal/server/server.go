@@ -398,6 +398,8 @@ func (s *Server) routes() {
 	for _, name := range []string{"viewer.js", "office-worker.js"} {
 		s.mux.HandleFunc("/"+name, s.serveFile("web/"+name, "text/javascript; charset=utf-8"))
 	}
+	s.mux.HandleFunc("/palettes.js", s.serveFile("web/vendor/themes.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/themes.js", s.serveFile("web/themes.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("GET /api/update/status", s.handleUpdate)
 	s.mux.HandleFunc("POST /api/update/check", s.handleUpdate)

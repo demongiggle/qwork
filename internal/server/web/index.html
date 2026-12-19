@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>qwork — Local AI Workbench</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/palettes.js"></script>
+<script src="/themes.js"></script>
 </head>
 <body>
 <div id="app">
@@ -132,8 +134,25 @@
   <form id="settings-form">
     <header><h1 id="settings-title">Settings</h1><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
     <div class="settings-content">
-      <p>Changes apply to new messages across this workspace.</p>
+      <p>Model changes apply to new messages across this workspace.</p>
       <fieldset id="settings-fields" disabled>
+        <section>
+          <h2>Appearance</h2>
+          <details id="theme-picker">
+            <summary>Theme <span id="theme-current"></span></summary>
+            <div>
+              <input type="search" id="theme-search" aria-label="Search themes" placeholder="Search themes…" autocomplete="off">
+              <select id="theme-filter" aria-label="Filter themes">
+                <option value="">All themes</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <fieldset id="theme-options" aria-label="Theme"></fieldset>
+            <p id="theme-count" role="status"></p>
+          </details>
+          <p>Preview a theme, then save it in this browser.</p>
+        </section>
         <section>
           <h2>Chat</h2>
           <label>Provider<select id="settings-provider"></select></label>
