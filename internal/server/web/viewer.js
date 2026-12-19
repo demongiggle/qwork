@@ -2,7 +2,6 @@
 window.documentViewer = (() => {
   const supports = path => /\.(xlsx|docx|pdf)$/i.test(path);
   const narrow = matchMedia("(max-width: 1099px)");
-  const limit = 32 * 1024 * 1024;
   let active;
 
   function bind(link, path) {
@@ -103,16 +102,14 @@ window.documentViewer = (() => {
       get(".doc-tools").hidden = true;
     }
     try {
-      if (local && source.size > limit) throw Error();
-      const response = local ? null : await fetch(url, {signal});
-      if (response && (!response.ok || Number(response.headers.get("Content-Length")) > limit)) throw Error();
-      const buffer = await (local ? source : response).arrayBuffer();
-      if (signal.aborted) return;
-      if (buffer.byteLength > limit) throw Error();
-      const context = {stage, footer, signal, fail, buffer, refresh: () => scale(fit ? null : zoom)};
+      const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom)};
       if (/\.pdf$/i.test(name)) {
-        ({resize, find} = await pdfView(context));
+        ({resize, find} = await pdfView(context, url));
       } else {
+        const response = local ? source : await fetch(url, {signal});
+        if (!local && !response.ok) throw Error();
+        const buffer = await response.arrayBuffer();
+        if (signal.aborted) return;
         const word = /\.docx$/i.test(name);
         const data = await parseOffice(buffer, word, signal);
         if (signal.aborted) return;
@@ -262,11 +259,11 @@ window.documentViewer = (() => {
     }};
   }
 
-  async function pdfView({stage, footer, signal, fail, buffer, refresh}) {
+  async function pdfView({stage, footer, signal, fail, refresh}, url) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
     pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
-    const task = pdf.getDocument({data:buffer, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
+    const task = pdf.getDocument({url, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
     signal.addEventListener("abort", () => task.destroy());
     const doc = await task.promise.catch(error => { task.destroy(); throw error; });
     footer.innerHTML = '<button aria-label="Previous page">‹</button><input aria-label="Page" type="number" min="1"><span></span><button aria-label="Next page">›</button>';

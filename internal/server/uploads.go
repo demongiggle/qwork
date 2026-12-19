@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	maxUploadBytes = 32 << 20
 	maxFiles       = 16
 	maxPromptBytes = 4 << 20
 )
@@ -43,7 +42,6 @@ func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, session
 		return msg, func(bool) {}, nil
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+maxPromptBytes+(128<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return msg, nil, err
@@ -68,7 +66,6 @@ func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, session
 			cleanup(false)
 		}
 	}()
-	remaining := int64(maxUploadBytes)
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -113,17 +110,13 @@ func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, session
 			if err != nil {
 				return msg, nil, err
 			}
-			n, copyErr := io.Copy(file, io.LimitReader(part, remaining+1))
+			_, copyErr := io.Copy(file, part)
 			closeErr := file.Close()
 			if copyErr != nil {
 				return msg, nil, copyErr
 			}
 			if closeErr != nil {
 				return msg, nil, closeErr
-			}
-			remaining -= n
-			if remaining < 0 {
-				return msg, nil, fmt.Errorf("attachments exceed 32 MiB: %w", &http.MaxBytesError{Limit: maxUploadBytes})
 			}
 			msg.Attachments = append(msg.Attachments, stored)
 		default:

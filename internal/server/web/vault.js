@@ -180,7 +180,6 @@ function setupVault(api, sessions, current, followUps, attach) {
       target.add(new Option((active ? "Current chat · " : "") + chat.title, chat.id, false, active));
     }
     form("Attach a copy of " + base(rev.Path), [["chat", "Chat", target]], "Add to draft", async ({chat}) => {
-      if (rev.Size > 32 * 1024 * 1024) throw new Error("Chat attachments are limited to 32 MiB.");
       const ticket = request;
       const blob = await (await api(url(rev) + "/files")).blob();
       if (!dialog.open || ticket !== request || !target.isConnected) return;

@@ -48,7 +48,7 @@ For a **one-shot CLI** prompt on Linux:
 - **Choose the model per turn.** Click the model pill or press **Ctrl/Cmd+P** to change the provider, model, or thinking level when supported.
 - **Keep finished work in Vault.** Open **Files** in a chat and save a file with a title and description. Compare or restore saved versions independently of chats. **Use in chat** attaches a copy to a draft. See [Vault behavior](docs/artifact-vault.md) and [implementation details](docs/artifact-vault-implementation.md).
 - **Keep your workspace portable.** Chat history, attachments, and scratch files live under the selected work directory. Reusable tools are shared between sessions.
-- **Preview documents.** Click a PDF, .xlsx or .docx filename in chat, or choose **Preview** in Files or Vault. Drag the divider to resize the viewer or choose **Expand**. Small screens open full screen. Previews run locally and are read-only, with a 32 MiB file limit. Excel shows stored cell values without recalculating formulas. Word layout may differ from the original.
+- **Preview documents.** Click a PDF, .xlsx or .docx filename in chat, or choose **Preview** in Files or Vault. Drag the divider to resize the viewer or choose **Expand**. Small screens open full screen. Previews run locally and are read-only. Chat uploads and previews have no fixed file size limit. Large documents can exhaust browser memory or available disk space. Excel shows stored cell values without recalculating formulas. Word layout may differ from the original.
 - **View rich replies.** View Mermaid diagrams, workspace media, and interactive HTML widgets inline. Widgets start automatically when visible.
 
 ## Model providers

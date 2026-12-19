@@ -160,9 +160,8 @@ function setToolDebug(enabled) {
 
   function attachFiles(files) {
     if (!canAttach() || !files.length) return;
-    const bytes = draft.files.reduce((n, item) => n + item.file.size, 0);
-    if (files.length + draft.files.length > 16 || bytes + files.reduce((n, file) => n + file.size, 0) > 32 * 1024 * 1024) {
-      status.textContent = "Choose up to 16 files totaling 32 MiB or less.";
+    if (files.length + draft.files.length > 16) {
+      status.textContent = "Choose up to 16 files.";
       return;
     }
     for (const file of files) {

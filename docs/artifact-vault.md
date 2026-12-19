@@ -45,7 +45,7 @@ You can do this even after deleting the original chat. No chat file changes.
 
 Select a version, choose **Use in chat**, choose an existing or new main chat,
 then **Add to draft**. Review the attachment and send your message when ready.
-The usual limits of 16 files and 32 MiB total per message apply. Download
+The usual limit of 16 files per message applies. Download
 larger files directly. To save a later edit, explicitly add another version.
 
 ## What happens when I delete something?

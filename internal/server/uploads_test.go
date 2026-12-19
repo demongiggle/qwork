@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -169,5 +170,56 @@ func TestChatAttachmentsInformModelFirstTurnSSEAndJSON(t *testing.T) {
 				t.Fatalf("session file leaked absolute path %q", abs)
 			}
 		})
+	}
+}
+
+func TestLargeAttachmentStreamsToWorkspace(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(testConfig(), root, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.store.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := s.tools.ForSession(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stream enough data to exceed both the old attachment and request limits.
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if _, err := writer.CreateFormFile("files", "large.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	prefix := body.String()
+	body.Reset()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const size = 38 << 20
+	chunk := make([]byte, 1<<20)
+	parts := []io.Reader{strings.NewReader(prefix)}
+	for n := 0; n < size; n += len(chunk) {
+		parts = append(parts, bytes.NewReader(chunk))
+	}
+	r := httptest.NewRequest(http.MethodPost, "/", io.MultiReader(append(parts, &body)...))
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+	msg, cleanup, err := s.readChatMessage(httptest.NewRecorder(), r, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup(false)
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("attachments: %v", msg.Attachments)
+	}
+	info, err := os.Stat(filepath.Join(root, "workspace", session.ID, msg.Attachments[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != size {
+		t.Fatalf("stored %d bytes, want %d", info.Size(), size)
 	}
 }
