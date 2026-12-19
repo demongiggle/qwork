@@ -690,7 +690,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "create_artifact", "save_artifact_version", "read", "view_image", "generate_svg", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true

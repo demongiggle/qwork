@@ -195,8 +195,8 @@ The runtime enforces approvals even if a model ignores those distinctions:
   without confirmation. They are confined to the current session's
   `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
   its own un-namespaced workspace and scratch directories as usual.
-- Shell and the built-in web fetch/search tools run without asking.
-  HTML preview, deleting saved tools, and new tools still need approval
+- Shell, HTML previews, and the built-in web fetch/search tools run without asking.
+  Deleting saved tools and using new tools still need approval
   of the exact call. Saving a script does not execute it.
 - The local Web UI shows the tool arguments and lets you allow once or deny.
   Pending requests expire after 90 seconds. For image generation and edits,
