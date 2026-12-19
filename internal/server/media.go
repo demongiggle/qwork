@@ -100,26 +100,28 @@ func (s *Server) handleSessionFile(w http.ResponseWriter, r *http.Request, id, n
 	http.ServeContent(w, r, base, info.ModTime(), file)
 }
 
-func serveMermaid(w http.ResponseWriter, r *http.Request) {
-	file, err := webFS.Open("web/vendor/mermaid-12.4.1.min.js.gz")
-	if err != nil {
-		http.NotFound(w, r)
-		return
+func compressedScript(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		file, err := webFS.Open("web/vendor/" + name + ".gz")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer file.Close()
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Vary", "Accept-Encoding")
+		if strings.Contains(", "+r.Header.Get("Accept-Encoding")+",", ", gzip,") {
+			w.Header().Set("Content-Encoding", "gzip")
+			io.Copy(w, file)
+			return
+		}
+		plain, err := gzip.NewReader(file)
+		if err != nil {
+			http.Error(w, "Invalid embedded script", http.StatusInternalServerError)
+			return
+		}
+		defer plain.Close()
+		io.Copy(w, plain)
 	}
-	defer file.Close()
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("Vary", "Accept-Encoding")
-	if strings.Contains(", "+r.Header.Get("Accept-Encoding")+",", ", gzip,") {
-		w.Header().Set("Content-Encoding", "gzip")
-		io.Copy(w, file)
-		return
-	}
-	plain, err := gzip.NewReader(file)
-	if err != nil {
-		http.Error(w, "Invalid embedded diagram library", http.StatusInternalServerError)
-		return
-	}
-	defer plain.Close()
-	io.Copy(w, plain)
 }

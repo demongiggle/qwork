@@ -53,6 +53,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   function select(id, tab = null) {
     if (tab?.folded) fold(tab, false);
     current = id;
+    if (selected !== tab) documentViewer.close();
     selected = tab;
     panels.parentElement.classList.toggle("in-follow-up", Boolean(tab));
     home = button("Main chat", "Main chat", () => select(id));

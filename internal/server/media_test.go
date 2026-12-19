@@ -214,3 +214,17 @@ func TestChatRejectsCrossOriginWrites(t *testing.T) {
 		t.Fatalf("opaque origin POST got %d", w.Code)
 	}
 }
+
+func TestDocumentViewerAssets(t *testing.T) {
+	s, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"viewer.js", "office-worker.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "xlsx-0.20.3.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+name, nil))
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") || w.Body.Len() < 100 || w.Body.Bytes()[0] == 0x1f {
+			t.Errorf("missing or invalid script %q", name)
+		}
+	}
+}

@@ -97,7 +97,9 @@ function setupVault(api, sessions, current, followUps, attach) {
     const ext = rev.Path.split(".").pop().toLowerCase();
     const tag = /^(png|jpg|jpeg|webp|avif|gif|svg)$/.test(ext) ? "img" :
       /^(mp4|m4v|webm|ogv)$/.test(ext) ? "video" : /^(mp3|wav|m4a|ogg|flac)$/.test(ext) ? "audio" : "";
-    if (tag) {
+    if (documentViewer.supports(rev.Path)) {
+      box.append(action("Preview", () => documentViewer.open(base(rev.Path), url(rev) + "/files", true)));
+    } else if (tag) {
       const media = el(tag);
       media.controls = true;
       media.alt = base(rev.Path);

@@ -392,7 +392,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
-	s.mux.HandleFunc("/mermaid-12.4.1.min.js", serveMermaid)
+	for _, name := range []string{"mermaid-12.4.1.min.js", "xlsx-0.20.3.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
+		s.mux.HandleFunc("/"+name, compressedScript(name))
+	}
+	for _, name := range []string{"viewer.js", "office-worker.js"} {
+		s.mux.HandleFunc("/"+name, s.serveFile("web/"+name, "text/javascript; charset=utf-8"))
+	}
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("GET /api/update/status", s.handleUpdate)
 	s.mux.HandleFunc("POST /api/update/check", s.handleUpdate)

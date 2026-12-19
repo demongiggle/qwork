@@ -36,7 +36,7 @@ function setToolDebug(enabled) {
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
-  function chip(name, url, remove, title = name) {
+  function chip(name, url, remove, title = name, file) {
     const el = document.createElement("div");
     el.className = "file-chip";
     if (url) {
@@ -50,6 +50,14 @@ function setToolDebug(enabled) {
     label.textContent = name;
     label.title = title;
     el.append(label);
+    if (file && documentViewer.supports(name)) {
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "document-link";
+      preview.append(label);
+      el.append(preview);
+      preview.onclick = () => documentViewer.open(name, file);
+    }
     if (remove) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -75,7 +83,7 @@ function setToolDebug(enabled) {
       status.textContent = "";
       renderDraft();
       inputEl.focus();
-    })));
+    }, entry.file.name, entry.file)));
   }
 
   function useDraft(id, carry = false) {
@@ -83,6 +91,7 @@ function setToolDebug(enabled) {
       drafts.set(currentId, draft);
       draft = drafts.get(id) || { text: "", files: [] };
     }
+    if (currentId !== id) documentViewer.close();
     currentId = id;
     drafts.set(id, draft);
     for (const [session, chat] of activeChats) chat.steering?.show(session === id);
@@ -90,15 +99,15 @@ function setToolDebug(enabled) {
     renderDraft();
   }
 
-  function showSentFiles(el, paths, sessionId = currentId) {
+  function showSentFiles(el, paths, sessionId = currentId, local = []) {
     if (!paths?.length) return;
     const base = fileBase(sessionId);
     const list = document.createElement("div");
     list.className = "sent-files";
-    for (const path of paths) {
+    for (const [index, path] of paths.entries()) {
       const url = base && /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path) && path.startsWith("uploads/") ?
         base + "/media/" + path.split("/").map(encodeURIComponent).join("/") : "";
-      list.append(chip(path.split("/").pop(), url, null, path));
+      list.append(chip(path.split("/").pop(), url, null, path, local[index]?.file));
     }
     // Non-image attachments get the same download link as generated files.
     const labelEls = list.querySelectorAll(".file-chip span");
@@ -109,6 +118,7 @@ function setToolDebug(enabled) {
         a.download = "";
         a.textContent = path.split("/").pop();
         a.title = path;
+        documentViewer.bind(a, path);
         labelEls[i].replaceWith(a);
       }
     });
@@ -823,7 +833,7 @@ function setToolDebug(enabled) {
     const user = document.createElement("div");
     user.className = "msg user";
     user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
-    showSentFiles(user, files.map(entry => entry.file.name), id);
+    showSentFiles(user, files.map(entry => entry.file.name), id, files);
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
     thinking.textContent = "Thinking…";

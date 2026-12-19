@@ -304,6 +304,9 @@ window.renderAssistant = (() => {
     for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {
       placeholder.replaceWith(env.embeds[placeholder.dataset.chatEmbed]());
     }
+    for (const link of body.querySelectorAll("a[download]")) {
+      documentViewer.bind(link, decodeURIComponent(link.pathname));
+    }
     for (const img of body.querySelectorAll("img")) {
       if (!img.closest("a")) enableImagePreview(img);
     }
