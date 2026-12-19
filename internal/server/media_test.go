@@ -189,6 +189,8 @@ func TestWorkspaceFileDownload(t *testing.T) {
 func TestWebSystemPrefersInlineResults(t *testing.T) {
 	for _, guidance := range []string{
 		"present the primary result inline",
+		"```widget\n<button",
+		"The sandbox blocks network requests",
 		"Never give only a download link",
 		"unless the user explicitly asks for a file only",
 		"show a meaningful preview or summary",

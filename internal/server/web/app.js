@@ -41,7 +41,8 @@ function setToolDebug(enabled) {
     el.className = "file-chip";
     if (url) {
       const img = document.createElement("img");
-      img.alt = "";
+      img.alt = name;
+      enableImagePreview(img);
       img.src = url;
       el.append(img);
     }
@@ -595,6 +596,7 @@ function setToolDebug(enabled) {
         const label = document.createElement("figcaption");
         label.textContent = (index + 1) + ". " + path.split("/").pop();
         label.title = path;
+        enableImagePreview(img);
         figure.append(img, label);
         previews.append(figure);
       });
@@ -1053,7 +1055,7 @@ function setToolDebug(enabled) {
   cancelBtn.onclick = cancelChat;
   // Escape also cancels while sending (same rule: only after Send).
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && activeChats.has(currentId) && !document.querySelector("dialog[open]") && !followUps.active()) cancelChat();
+    if (e.key === "Escape" && activeChats.has(currentId) && !document.querySelector("dialog:modal") && !followUps.active()) cancelChat();
   });
   setupVault(api, () => sessions, () => currentId, followUps, async (file, id) => {
     if (id) await selectSession(id);

@@ -117,6 +117,8 @@ Use a widget fence for a self-contained interactive example. The frame allows in
 ```
 ````
 
+If a model labels a scripted HTML page or a styled interactive fragment as `html`, the chat also previews it in the widget sandbox. **View HTML source** shows the original code. Network requests are blocked inside widgets, so include the data they need in the reply.
+
 ## HTTP API (same-origin, no auth, localhost only by default)
 
 | Method | Path | Description |

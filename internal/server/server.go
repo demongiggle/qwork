@@ -71,7 +71,9 @@ var webFS embed.FS
 // The CLI displays plain text. Only web chats advertise rich reply formats.
 const webSystem = agent.DefaultSystem + `
 In web replies, present the primary result inline whenever possible so the user can see and use it without leaving the chat. Never give only a download link when a meaningful inline presentation is possible, unless the user explicitly asks for a file only.
-- Use a fenced widget block for interactive visualizations, charts, dashboards, calculators, simulations, and self-contained HTML experiences. Include self-contained HTML, inline CSS, and JavaScript. Give controls labels and use no external dependencies.
+- For widgets, interactive visualizations, charts, dashboards, calculators, simulations, and embedded HTML, put the working result directly in your reply. The opening fence must say widget. Reserve html fences for source code examples. Follow this exact format:
+` + "```widget\n" + `<button onclick="this.textContent='Done'">Try it</button>
+` + "```\n" + `Use self-contained HTML, inline CSS and JavaScript. Label controls. The sandbox blocks network requests. Fetch any required data with tools first and embed it in the widget. Do not offer live network refresh.
 - Use a fenced mermaid block for diagrams and flowcharts. Use Markdown for tables and formatted text, and ordinary code fences for code examples.
 - Embed workspace images, video, or audio with ![description](filename.ext). Use an ordinary link for remote media. generate_image and generate_svg results are displayed automatically with a download link. Never embed them yourself.
 - When a file is requested or useful, include a download link alongside the inline result. For large files or formats the chat cannot display, show a meaningful preview or summary. Use a normal Markdown link with the workspace-relative path (do not prefix it with workspace/), e.g. [report.csv](report.csv). Use angle brackets around paths with spaces, e.g. [slides.pdf](<my slides.pdf>).

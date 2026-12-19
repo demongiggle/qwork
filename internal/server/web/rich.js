@@ -105,10 +105,15 @@ window.renderAssistant = (() => {
     return load;
   }
 
-  // Sandboxed frames have opaque origins. Accept only a bounded height from
-  // the matching visible frame, never HTML or commands.
+  // A sandboxed frame can only resize or dismiss its own preview.
   window.addEventListener("message", event => {
-    if (event.origin !== "null" || !Number.isFinite(event.data?.qworkHeight)) return;
+    if (event.origin !== "null") return;
+    if (event.data === "qwork:escape") {
+      const frame = document.querySelector(".frame-preview:modal > iframe");
+      if (frame && frame.contentWindow === event.source) frame.parentElement.close();
+      return;
+    }
+    if (!Number.isFinite(event.data?.qworkHeight)) return;
     for (const frame of document.querySelectorAll("iframe.rich-frame")) {
       if (frame.contentWindow === event.source) {
         frame.style.height = Math.min(720, Math.max(64, Math.ceil(event.data.qworkHeight))) + "px";
@@ -129,6 +134,9 @@ window.renderAssistant = (() => {
       (diagram ? "'nonce-" + nonce + "'" : "'unsafe-inline'");
     const head = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:8px;font:16px system-ui,sans-serif}svg,canvas,img{max-width:100%}pre{white-space:pre-wrap}</style>
       <script nonce="${nonce}">
+        addEventListener("keydown", event => {
+          if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage("qwork:escape", "*");
+        });
         addEventListener("DOMContentLoaded", () => {
           new ResizeObserver(() => parent.postMessage({qworkHeight: document.body.offsetHeight + 20}, "*")).observe(document.body);
         });
@@ -157,6 +165,51 @@ window.renderAssistant = (() => {
     return frame;
   }
 
+  // Keep the iframe mounted in the same dialog when it enters the top layer.
+  // Moving it to another parent would reload the widget and discard its state.
+  function framePreview(language, source) {
+    const slot = document.createElement("div");
+    const dialog = document.createElement("dialog");
+    dialog.className = "frame-preview";
+    dialog.open = true;
+    const frame = richFrame(language, source);
+    dialog.setAttribute("aria-label", frame.title);
+    const actions = document.createElement("div");
+    actions.className = "preview-actions";
+    if (language === "widget") {
+      const restart = document.createElement("button");
+      restart.type = "button";
+      restart.textContent = "Restart";
+      restart.title = "Restart widget";
+      restart.onclick = () => dialog.querySelector("iframe").replaceWith(richFrame(language, source));
+      actions.append(restart);
+    }
+    const expand = document.createElement("button");
+    expand.type = "button";
+    expand.textContent = "Expand";
+    expand.onclick = () => {
+      if (dialog.matches(":modal")) {
+        dialog.close();
+        return;
+      }
+      slot.style.height = slot.offsetHeight + "px";
+      dialog.open = false;
+      expand.textContent = "Close";
+      dialog.showModal();
+      expand.focus();
+    };
+    dialog.onclose = () => {
+      dialog.open = true;
+      slot.style.height = "";
+      expand.textContent = "Expand";
+      expand.focus({ preventScroll: true });
+    };
+    actions.append(expand);
+    dialog.append(actions, frame);
+    slot.append(dialog);
+    return slot;
+  }
+
   const markdown = window.markdownit({ html: false, breaks: true });
   const codeFence = markdown.renderer.rules.fence;
 
@@ -173,12 +226,7 @@ window.renderAssistant = (() => {
       this.observer = new IntersectionObserver(entries => {
         if (!this.isConnected || !entries.some(entry => entry.isIntersecting)) return;
         this.observer.disconnect();
-        const restart = document.createElement("button");
-        restart.type = "button";
-        restart.textContent = "Restart";
-        restart.title = "Restart widget";
-        restart.onclick = () => this.firstElementChild.replaceWith(richFrame("widget", this.source));
-        this.replaceChildren(richFrame("widget", this.source), restart);
+        this.append(framePreview("widget", this.source));
       });
       this.observer.observe(this);
     }
@@ -208,7 +256,6 @@ window.renderAssistant = (() => {
     return slot(env, () => media(label, target, env.sessionId) || document.createTextNode(label || target));
   };
 
-  const linkOpen = markdown.renderer.rules.link_open;
   markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
     const href = tokens[index].attrGet("href");
     // Local session workspace files download via /api/sessions/{id}/files/;
@@ -220,19 +267,31 @@ window.renderAssistant = (() => {
         return `<a href="${markdown.utils.escapeHtml(targetURL)}"${mediaExt.test(path) ? "" : " download"}>`;
       }
     }
-    return linkOpen(tokens, index, options, env, self);
+    return self.renderToken(tokens, index, options);
   };
+
+  // Models sometimes label a complete widget as HTML. Leave ordinary
+  // examples (including standalone script tags) as code.
+  function looksLikeWidget(source) {
+    return /<script\b[^>]*>[\s\S]*?<\/script\s*>/i.test(source) &&
+      (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(source) ||
+        (/<style\b/i.test(source) && /<(?:div|section|main|article|button|input|canvas|svg|form)\b/i.test(source)));
+  }
 
   markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index];
     const language = token.info.trim().toLowerCase();
-    if (!env.streaming && (language === "widget" || language === "mermaid")) {
+    if (!env.streaming && (language === "widget" || language === "mermaid" || language === "html")) {
       // The source range includes both fence lines only when the fence is closed.
       const contentLines = token.content.split("\n").length - 1;
       if (token.map[1] - token.map[0] === contentLines + 2) {
-        return slot(env, () => language === "mermaid"
-          ? richFrame(language, token.content)
-          : new ChatWidget(token.content));
+        if (language === "mermaid") return slot(env, () => framePreview(language, token.content));
+        if (language === "widget") return slot(env, () => new ChatWidget(token.content));
+        if (looksLikeWidget(token.content)) {
+          const code = codeFence(tokens, index, options, env, renderer);
+          return slot(env, () => new ChatWidget(token.content)) +
+            `<details><summary>View HTML source</summary>${code}</details>`;
+        }
       }
     }
     return codeFence(tokens, index, options, env, renderer);
@@ -245,6 +304,87 @@ window.renderAssistant = (() => {
     for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {
       placeholder.replaceWith(env.embeds[placeholder.dataset.chatEmbed]());
     }
+    for (const img of body.querySelectorAll("img")) {
+      if (!img.closest("a")) enableImagePreview(img);
+    }
   };
 })();
 
+
+// One viewer shared by chat images, attachments, and Vault previews.
+window.enableImagePreview = (() => {
+  const viewer = document.getElementById("image-viewer");
+  const stage = viewer.querySelector(".image-stage");
+  const image = stage.querySelector("img");
+  const minus = viewer.querySelector("#zoom-out");
+  const plus = viewer.querySelector("#zoom-in");
+  const level = viewer.querySelector("#zoom-level");
+  let zoom = 1;
+  let drag;
+
+  // Keep the point under the pointer (or the viewport centre) in place.
+  function scale(value, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+    if (!image.naturalWidth || !image.naturalHeight) return;
+    const fit = Math.min(stage.clientWidth / image.naturalWidth, stage.clientHeight / image.naturalHeight);
+    const px = (stage.scrollLeft + x - image.offsetLeft) / image.offsetWidth;
+    const py = (stage.scrollTop + y - image.offsetTop) / image.offsetHeight;
+    zoom = Math.max(0.25, Math.min(8, value));
+    image.style.width = Math.max(1, image.naturalWidth * fit * zoom) + "px";
+    image.style.height = Math.max(1, image.naturalHeight * fit * zoom) + "px";
+    stage.scrollLeft = image.offsetLeft + px * image.offsetWidth - x;
+    stage.scrollTop = image.offsetTop + py * image.offsetHeight - y;
+    level.textContent = Math.round(zoom * 100) + "%";
+    minus.disabled = zoom === 0.25;
+    plus.disabled = zoom === 8;
+    stage.classList.toggle("can-pan", zoom > 1);
+  }
+
+  image.onload = () => scale(1);
+  new ResizeObserver(() => {
+    if (viewer.open) scale(zoom);
+  }).observe(stage);
+  minus.onclick = () => scale(zoom / 1.25);
+  plus.onclick = () => scale(zoom * 1.25);
+  viewer.querySelector("#zoom-fit").onclick = () => scale(1);
+  viewer.querySelector("#image-close").onclick = () => viewer.close();
+  viewer.onclose = () => {
+    image.removeAttribute("src");
+    drag = null;
+  };
+  stage.addEventListener("wheel", event => {
+    event.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    scale(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - rect.left, event.clientY - rect.top);
+  }, { passive: false });
+  stage.onpointerdown = event => {
+    if (event.pointerType !== "mouse" || event.button !== 0 || zoom <= 1) return;
+    stage.setPointerCapture(event.pointerId);
+    drag = { x: stage.scrollLeft + event.clientX, y: stage.scrollTop + event.clientY };
+  };
+  stage.onpointermove = event => {
+    if (!drag) return;
+    stage.scrollLeft = drag.x - event.clientX;
+    stage.scrollTop = drag.y - event.clientY;
+  };
+  stage.onlostpointercapture = () => { drag = null; };
+
+  return function enableImagePreview(img) {
+    img.classList.add("zoomable");
+    img.tabIndex = 0;
+    img.setAttribute("role", "button");
+    img.setAttribute("aria-haspopup", "dialog");
+    img.setAttribute("aria-label", "Expand " + (img.alt || "image"));
+    img.onclick = () => {
+      zoom = 1;
+      image.alt = img.alt;
+      image.src = img.src;
+      viewer.showModal();
+    };
+    img.onkeydown = event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        img.click();
+      }
+    };
+  };
+})();

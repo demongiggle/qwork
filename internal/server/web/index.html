@@ -188,6 +188,16 @@
     <article id="vault-detail" aria-label="Details"></article>
   </div>
 </dialog>
+<dialog id="image-viewer" aria-label="Image preview">
+  <div class="preview-actions">
+    <button type="button" aria-label="Zoom out" id="zoom-out">−</button>
+    <output id="zoom-level"></output>
+    <button type="button" aria-label="Zoom in" id="zoom-in">+</button>
+    <button type="button" id="zoom-fit">Fit</button>
+    <button type="button" autofocus id="image-close">Close</button>
+  </div>
+  <div class="image-stage"><img alt="" draggable="false"></div>
+</dialog>
 <script src="/vault.js"></script>
 <script src="/rich.js"></script>
 <script src="/picker.js"></script>
