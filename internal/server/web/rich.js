@@ -256,7 +256,6 @@ window.renderAssistant = (() => {
     return slot(env, () => media(label, target, env.sessionId) || document.createTextNode(label || target));
   };
 
-  const linkOpen = markdown.renderer.rules.link_open;
   markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
     const href = tokens[index].attrGet("href");
     // Local session workspace files download via /api/sessions/{id}/files/;
@@ -268,19 +267,31 @@ window.renderAssistant = (() => {
         return `<a href="${markdown.utils.escapeHtml(targetURL)}"${mediaExt.test(path) ? "" : " download"}>`;
       }
     }
-    return linkOpen(tokens, index, options, env, self);
+    return self.renderToken(tokens, index, options);
   };
+
+  // Models sometimes label a complete widget as HTML. Leave ordinary
+  // examples (including standalone script tags) as code.
+  function looksLikeWidget(source) {
+    return /<script\b[^>]*>[\s\S]*?<\/script\s*>/i.test(source) &&
+      (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(source) ||
+        (/<style\b/i.test(source) && /<(?:div|section|main|article|button|input|canvas|svg|form)\b/i.test(source)));
+  }
 
   markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index];
     const language = token.info.trim().toLowerCase();
-    if (!env.streaming && (language === "widget" || language === "mermaid")) {
+    if (!env.streaming && (language === "widget" || language === "mermaid" || language === "html")) {
       // The source range includes both fence lines only when the fence is closed.
       const contentLines = token.content.split("\n").length - 1;
       if (token.map[1] - token.map[0] === contentLines + 2) {
-        return slot(env, () => language === "mermaid"
-          ? framePreview(language, token.content)
-          : new ChatWidget(token.content));
+        if (language === "mermaid") return slot(env, () => framePreview(language, token.content));
+        if (language === "widget") return slot(env, () => new ChatWidget(token.content));
+        if (looksLikeWidget(token.content)) {
+          const code = codeFence(tokens, index, options, env, renderer);
+          return slot(env, () => new ChatWidget(token.content)) +
+            `<details><summary>View HTML source</summary>${code}</details>`;
+        }
       }
     }
     return codeFence(tokens, index, options, env, renderer);
