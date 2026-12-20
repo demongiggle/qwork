@@ -154,7 +154,7 @@ body {
 }
 .tool-icons .tool-icon[data-state] {
   width: 21px; height: 21px; border-radius: 5px;
-  border: 1px solid var(--panel);
+  border: 1px solid color-mix(in srgb, currentColor 65%, var(--panel));
 }
 .tool-icons .tool-icon svg { width: 12px; height: 12px; }
 .tool-icons .tool-icon + .tool-icon { margin-left: -7px; }
