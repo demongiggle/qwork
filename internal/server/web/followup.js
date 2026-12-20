@@ -133,7 +133,6 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       bar.append(hidden);
     }
     refreshActivity();
-    bar.parentElement.hidden = bar.children.length === 1;
     if (tab) {
       tab.group.scrollIntoView({block: "nearest", inline: "nearest"});
       tab.input.focus({preventScroll: true});
@@ -146,6 +145,13 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   function drawTimeline(center = false) {
     const messages = document.getElementById("messages");
     const main = mainTimeline(messages.querySelectorAll(":scope > .msg, :scope > .stream-view > .msg"));
+    if (!main.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "Your prompts will appear here after you send a message.";
+      nav.replaceChildren(empty);
+      if (center) tree.showModal();
+      return;
+    }
     const lanes = timelineLanes(main, [...tabs].filter(tab => tab.id === current), selected, selectedTurn);
     const canvas = document.createElement("div");
     const headings = document.createElement("div");
@@ -156,8 +162,8 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     const width = 232, height = 68, header = 42;
     const x = lane => lane.column * width + 20;
     const y = row => header + row * height + height / 2;
-    canvas.style.width = lanes.length * width + "px";
-    canvas.style.setProperty("--lane-width", width + "px");
+    if (lanes.length > 1) canvas.style.width = lanes.length * width + "px";
+    canvas.style.setProperty("--lane-width", lanes.length === 1 ? "100%" : width + "px");
     headings.style.height = header + "px";
     let rows = 0, active;
     function path(d, highlighted) {

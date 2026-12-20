@@ -77,8 +77,8 @@ prior tool calls and attachments) plus its own follow-ups, and can run the
 session's tools with the same approval flow as the main chat. Questions, tool
 calls, and completed answers survive reloads and restarts.
 
-Choose **Tree map** beside the tabs to see each question in **Main chat**
-and its follow-ups. Read down each lane in conversation order. A follow-up
+Choose **Tree map** to review your prompts in **Main chat**, even before
+you create a follow-up. Read down each lane in conversation order. A follow-up
 starts one row below the reply it branches from. Questions on the same row
 may have been asked at different times. Select a question to jump to it.
 The × hides a tab in this browser. Selecting any of its questions reopens
