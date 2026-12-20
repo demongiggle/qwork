@@ -43,6 +43,8 @@ body {
   display: flex;
   flex-direction: column;
 }
+#sidebar[hidden] { display: none; }
+#btn-sidebar[aria-expanded="false"] .chevron { transform-box: fill-box; transform-origin: center; transform: scaleX(-1); }
 .side-top { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 #btn-new {
   padding: 10px;

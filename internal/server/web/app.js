@@ -1075,6 +1075,20 @@ function setToolDebug(enabled) {
     if (draft.files.length === before) throw new Error(status.textContent);
     inputEl.focus();
   });
+  const sidebar = $("sidebar");
+  const sidebarBtn = $("btn-sidebar");
+  function setSidebarCollapsed(collapsed) {
+    sidebar.hidden = collapsed;
+    sidebarBtn.setAttribute("aria-expanded", String(!collapsed));
+    sidebarBtn.title = collapsed ? "Expand sessions panel" : "Collapse sessions panel";
+    sidebarBtn.setAttribute("aria-label", sidebarBtn.title);
+  }
+  try { setSidebarCollapsed(localStorage.getItem("qwork.sidebarCollapsed") === "true"); } catch {}
+  sidebarBtn.onclick = () => {
+    setSidebarCollapsed(!sidebar.hidden);
+    try { localStorage.setItem("qwork.sidebarCollapsed", String(sidebar.hidden)); } catch {}
+  };
+
   newBtn.onclick = newChat;
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
