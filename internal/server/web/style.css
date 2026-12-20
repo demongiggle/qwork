@@ -21,6 +21,7 @@
 }
 * { box-sizing: border-box; }
 :where(input, textarea, select, button, dialog) { background: var(--panel); color: var(--text); }
+dialog:modal { border: 1px solid var(--muted); }
 :where(input, textarea)::placeholder { color: var(--muted); }
 a { color: var(--secondary); }
 input { accent-color: var(--accent); }
@@ -375,7 +376,7 @@ body {
   width: min(520px, var(--picker-width)); max-width: calc(100vw - 16px);
   max-height: var(--picker-space); overflow-y: auto; overscroll-behavior: contain;
   padding: 16px; color: var(--text); background: var(--panel);
-  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 16px 40px rgb(0 0 0 / 14%);
+  border-radius: 14px; box-shadow: 0 16px 40px rgb(0 0 0 / 14%);
 }
 #selection-picker::backdrop { background: transparent; }
 #selection-picker section + section { margin-top: 16px; }
@@ -559,7 +560,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #btn-settings:hover { background: var(--hover); }
 #settings-page {
   width: min(600px, 96vw); max-width: none; max-height: none;
-  padding: 0; border: 0; border-radius: 16px; color: var(--text);
+  padding: 0; border-radius: 16px; color: var(--text);
   background: var(--panel); box-shadow: 0 18px 70px #1c19172b;
 }
 #settings-page::backdrop { background: #1c19175c; }
@@ -631,7 +632,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
   #show-tree span { display: none; }
 }
 #follow-tree {
-  width: min(960px, 94vw); max-width: 96vw; padding: 0; border: 0;
+  width: min(960px, 94vw); max-width: 96vw; padding: 0;
   border-radius: 16px; color: var(--text); background: var(--panel);
   box-shadow: 0 16px 60px #1c19172b;
 }
@@ -706,7 +707,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #follow-prompt {
   position: fixed; inset: 0; margin: auto; padding: 12px 14px; width: min(410px, 96vw);
   max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); color: var(--text);
-  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 34px #1c191724;
+  border-radius: 14px; box-shadow: 0 8px 34px #1c191724;
 }
 #follow-prompt::backdrop { background: #1c19170a; }
 .follow-heading, .follow-submit { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -723,7 +724,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .follow-source div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-left: 2px solid var(--muted); }
 .follow-messages { padding: 16px; gap: 12px; overflow: auto; }
 .follow-panel form { margin-bottom: 16px; }
-#follow-prompt:focus-within { border-color: var(--muted); }
+#follow-prompt:focus-within { border-color: var(--accent); }
 #follow-tabs select {
   max-width: 170px; margin: 3px 0 5px auto; padding: 4px 8px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
@@ -745,7 +746,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .library-links button:hover, #vault :is(button, a):hover { background: var(--bg); }
 #vault {
   width: min(1000px, 96vw); max-width: 96vw; max-height: 94dvh; padding: 0;
-  color: var(--text); background: var(--panel); border: 0; border-radius: 16px; font-size: 14px;
+  color: var(--text); background: var(--panel); border-radius: 16px; font-size: 14px;
 }
 #vault::backdrop { background: #1c19175c; }
 #vault header, .vault-controls, .vault-actions { display: flex; align-items: center; gap: 8px; }
@@ -816,7 +817,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .frame-preview:modal, #image-viewer:modal {
   position: fixed; inset: 0; margin: auto; width: 96vw; height: 94dvh;
   max-width: none; max-height: none; padding: 8px 12px 12px;
-  border: none; border-radius: var(--radius); background: var(--panel); color: var(--text);
+  border-radius: var(--radius); background: var(--panel); color: var(--text);
   display: flex; flex-direction: column; gap: 4px; overflow: hidden;
 }
 .frame-preview::backdrop, #image-viewer::backdrop { background: rgb(0 0 0 / 65%); }
