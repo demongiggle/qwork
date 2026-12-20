@@ -89,7 +89,30 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
   }
 
+  // Draw from card centers after layout so wrapped questions and uneven subtrees align.
+  const treeLayout = new ResizeObserver(() => {
+    if (!tree.open) return;
+    const lines = tree.querySelector("nav svg");
+    const origin = lines.getBoundingClientRect();
+    const paths = [];
+    for (const [tab, child] of treeButtons) {
+      if (!tab || !child.isConnected) continue;
+      const parent = child.parentElement.parentElement.previousElementSibling;
+      const from = parent.getBoundingClientRect();
+      const to = child.getBoundingClientRect();
+      const x = from.right - origin.left, y = from.top + from.height / 2 - origin.top;
+      const end = to.left - origin.left, bottom = to.top + to.height / 2 - origin.top;
+      const mid = (x + end) / 2;
+      const path = document.createElementNS(lines.namespaceURI, "path");
+      path.setAttribute("d", `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`);
+      if (child.parentElement.matches(":has([aria-current])")) path.classList.add("current-path");
+      paths.push(path);
+    }
+    lines.replaceChildren(...paths);
+  });
+
   tree.onclose = () => {
+    treeLayout.disconnect();
     treeButtons.clear();
     tree.querySelector("nav").replaceChildren();
   };
@@ -106,12 +129,16 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       });
       const text = document.createElement("span");
       text.textContent = label;
-      open.append(text);
+      const meta = document.createElement("span");
+      meta.className = "tree-meta";
+      meta.textContent = tab ? `Branch ${nodes.size + 1}` : "Origin";
+      open.append(meta, text);
+      open.classList.toggle("folded", Boolean(tab?.folded));
       if (tab === selected) open.setAttribute("aria-current", "true");
       if (tab?.folded || tab === selected) {
         const status = document.createElement("small");
         status.textContent = tab?.folded ? "Hidden" : "Current";
-        open.append(status);
+        meta.append(status);
         open.setAttribute("aria-label", label + (tab?.folded ? " (reopen hidden tab)" : " (current)"));
       }
       treeButtons.set(tab, open);
@@ -139,12 +166,18 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       }
       children.append(item);
     }
-    tree.querySelector("nav").replaceChildren(list);
+    const canvas = document.createElement("div");
+    const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    lines.setAttribute("aria-hidden", "true");
+    canvas.append(lines, list);
+    tree.querySelector("nav").replaceChildren(canvas);
+    treeLayout.observe(canvas);
+    for (const card of treeButtons.values()) treeLayout.observe(card);
     refreshActivity();
     tree.showModal();
     const active = tree.querySelector("[aria-current]");
     active.focus({preventScroll: true});
-    active.scrollIntoView({block: "nearest", inline: "nearest"});
+    active.scrollIntoView({block: "center", inline: "center"});
   };
 
   function fold(tab, value) {
