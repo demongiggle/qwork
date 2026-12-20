@@ -335,7 +335,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           const user = appendUser(list, m.content || "");
           firstUser ??= user;
         } else if (m.role === "tool" && toolUI.renderToolMessage) {
-          list.append(toolUI.renderToolMessage(m, callById, fileSource(id, m.snapshot || turn.snapshot), shownImages));
+          toolUI.appendTool(list, toolUI.renderToolMessage(m, callById, fileSource(id, m.snapshot || turn.snapshot), shownImages));
         } else if (m.role === "assistant") {
           if (m.tool_calls?.length && !m.content?.trim()) continue;
           const {answer, body} = appendAssistant(list);
@@ -485,7 +485,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             thinking.remove();
             if (toolUI.startToolCard) {
               tool = toolUI.startToolCard(part.tool_start);
-              messages.append(tool);
+              toolUI.appendTool(messages, tool);
             }
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;

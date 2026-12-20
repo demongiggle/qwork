@@ -139,6 +139,49 @@ body {
   border-color: var(--tool-border);
   background: var(--tool-bg);
 }
+.tool-group { display: contents; }
+.tool-debug .tool-strip { display: none; }
+:root:not(.tool-debug) .tool-group .tool-head,
+:root:not(.tool-debug) .tool-group .msg.tool:not(:has(> .body, > .tool-approval)) { display: none; }
+.tool-strip {
+  display: flex; align-items: center; flex: none; gap: 8px;
+  width: 100%; max-width: 860px; padding-inline: 6px;
+}
+.tool-icons {
+  display: flex; overflow-x: auto; padding: 2px; scrollbar-width: thin;
+  /* Reserve label space so hovering never moves an icon out from under the pointer. */
+  flex: none; max-width: min(60%, max(39px, 100% - 10em));
+}
+.tool-icons .tool-icon[data-state] {
+  width: 21px; height: 21px; border-radius: 5px;
+  border: 1px solid var(--panel);
+}
+.tool-icons .tool-icon svg { width: 12px; height: 12px; }
+.tool-icons .tool-icon + .tool-icon { margin-left: -7px; }
+.tool-icons .tool-icon:hover { z-index: 1; }
+.tool-icons .tool-icon[data-state=failed] { border-color: var(--danger); }
+.tool-icons .tool-icon[data-state=cancelled] { border: 1px dashed var(--muted); }
+@property --tool-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes tool-border {
+  to { --tool-angle: 360deg; }
+}
+.tool-icons [data-state=running]::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit;
+  padding: 2px; pointer-events: none;
+  background: conic-gradient(from var(--tool-angle), transparent 25%, var(--secondary) 85%);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: tool-border 1.2s linear infinite;
+}
+.tool-live {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; color: var(--subtle);
+}
+.tool-live:empty { display: none; }
 .tool-head {
   display: flex;
   align-items: center;
@@ -504,6 +547,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .msg.tool.running::before,
   .msg.tool.running .tool-icon,
+  .tool-icons [data-state=running]::after,
   .session-item[aria-busy=true] .t::before,
   #follow-tabs button[aria-busy=true]::before,
   #follow-tree nav button[aria-busy=true] .tree-meta::before,

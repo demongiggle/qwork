@@ -67,10 +67,9 @@ On startup the server creates `workspace/`, `tmp/`, `tools/`, and `.qwork/sessio
 - `Send` is disabled while running; `Cancel` is only enabled after Send (idle clicks do nothing).
   Cancel aborts the fetch (`AbortController`) and best-effort `POST /cancel` so the agent loop halts;
   the partial transcript stays on disk and the UI shows `⏹ Cancelled`.
-- Streaming: after sending you see `echo`-like deltas grow in live; a tool call inserts
-  a `Calling tool: read …` line; after a run completes, the full transcript is redrawn once.
+- In Main chat and follow-ups, consecutive tool calls share a row of overlapping icons. The active call shows a short argument summary until it finishes. Hover over an icon to show its argument summary at the end of the row. Moving away restores the active summary or clears the label if all calls have finished. A new message starts a fresh group.
+- Enable **Debug mode** in Settings for a separate card per tool call with expandable arguments and results. Approval requests always show the exact proposed arguments.
 - Assistant Markdown renders as it streams and when a chat is reopened. Replies support bold and italic text, headings, lists, links, blockquotes, tables, and code. When the turn finishes, the browser renders rich content from the saved message.
-- Tool results show the tool name and result length. Select the result summary to expand it.
 
 Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
 multi-select delete not yet done.

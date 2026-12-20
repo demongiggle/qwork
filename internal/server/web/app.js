@@ -39,7 +39,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
+  const followUps = createFollowUps(api, { appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
@@ -393,23 +393,23 @@ function setToolDebug(enabled) {
     }
     if (nm === "read") {
       const f = fileBase(args.path);
-      return { cat: "read", title: f ? `Reading ${f}` : "Reading file", doneTitle: f ? `Read ${f}` : "Read file" };
+      return { cat: "read", target: f, title: f ? `Reading ${f}` : "Reading file", doneTitle: f ? `Read ${f}` : "Read file" };
     }
     if (nm === "write") {
       const f = fileBase(args.path);
-      return { cat: "write", title: f ? `Writing ${f}` : "Writing file", doneTitle: f ? `Wrote ${f}` : "Wrote file" };
+      return { cat: "write", target: f, title: f ? `Writing ${f}` : "Writing file", doneTitle: f ? `Wrote ${f}` : "Wrote file" };
     }
     if (nm === "edit") {
       const f = fileBase(args.path);
-      return { cat: "write", title: f ? `Editing ${f}` : "Editing file", doneTitle: f ? `Edited ${f}` : "Edited file" };
+      return { cat: "write", target: f, title: f ? `Editing ${f}` : "Editing file", doneTitle: f ? `Edited ${f}` : "Edited file" };
     }
     if (nm === "save_tool") {
       const f = fileBase(args.name);
-      return { cat: "write", title: f ? `Saving tool ${f}` : "Saving tool", doneTitle: f ? `Saved tool ${f}` : "Saved tool" };
+      return { cat: "write", target: f, title: f ? `Saving tool ${f}` : "Saving tool", doneTitle: f ? `Saved tool ${f}` : "Saved tool" };
     }
     if (nm === "delete_tool") {
       const f = fileBase(args.name);
-      return { cat: "tool", title: f ? `Deleting tool ${f}` : "Deleting tool", doneTitle: f ? `Deleted tool ${f}` : "Deleted tool" };
+      return { cat: "tool", target: f, title: f ? `Deleting tool ${f}` : "Deleting tool", doneTitle: f ? `Deleted tool ${f}` : "Deleted tool" };
     }
     if (nm === "shell") {
       const cmd = String(args.command || "").trim();
@@ -534,7 +534,7 @@ function setToolDebug(enabled) {
         renderPrompt(div, m.content || "", "you");
         showSentFiles(div, m.attachments, source);
       } else if (m.role === "tool") {
-        msgsEl.appendChild(renderToolMessage(m, callById, source, shownImages));
+        appendTool(msgsEl, renderToolMessage(m, callById, source, shownImages));
         continue;
       } else {
         div.className = "msg assistant";
@@ -551,16 +551,61 @@ function setToolDebug(enabled) {
     if (!appendTurn || !activeChat.readingHistory) msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
+  // Only adjacent calls share a strip. Keep each original card for debug mode,
+  // approval controls and generated media, even when the mode changes mid-run.
+  function appendTool(list, tool) {
+    let group = list.lastElementChild;
+    if (!group?.classList.contains("tool-group")) {
+      group = document.createElement("div");
+      group.className = "tool-group";
+      group.innerHTML = '<div class="tool-strip"><div class="tool-icons"></div><span class="tool-live"></span></div>';
+      list.append(group);
+    }
+    group.append(tool);
+    const icons = group.querySelector(".tool-icons");
+    const icon = tool.querySelector(".tool-icon").cloneNode(true);
+    icon.setAttribute("role", "img");
+    icons.append(icon);
+    tool._compactIcon = icon;
+    const {title, detail, target} = tool._info;
+    const argument = target || detail || title;
+    const live = group.querySelector(".tool-live");
+    icon.onmouseenter = () => { live.textContent = argument; };
+    icon.onmouseleave = () => { live.textContent = live.dataset.running || ""; };
+    if (tool.classList.contains("running")) {
+      updateToolIcon(tool, "running");
+      tool._live = live;
+      live.dataset.running = argument;
+      if (!icons.querySelector(".tool-icon:hover")) live.textContent = argument;
+      icons.scrollLeft = icons.scrollWidth;
+    } else {
+      updateToolIcon(tool, tool.classList.contains("failed") ? "failed" : "done");
+    }
+  }
+
+  function updateToolIcon(tool, state) {
+    const icon = tool._compactIcon;
+    const status = {running: "Running", done: "Completed", failed: "Failed", cancelled: "Stopped"};
+    const {title, doneTitle, detail} = tool._info;
+    const label = [state === "done" ? doneTitle : title, detail, status[state]].filter(Boolean).join(" · ");
+    icon.dataset.state = state;
+    icon.setAttribute("aria-label", label);
+    if (state !== "running" && tool._live) {
+      delete tool._live.dataset.running;
+      if (!icon.parentElement.querySelector(".tool-icon:hover")) tool._live.textContent = "";
+    }
+  }
+
   function renderToolMessage(m, callById, sessionId, shownImages) {
     const div = document.createElement("div");
     const isErr = typeof m.content === "string" && m.content.startsWith("error:");
     div.className = "msg tool " + (isErr ? "failed" : "done");
     const matched = m.tool_call_id ? callById.get(m.tool_call_id) : null;
-    const { head, badge } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
+    const { head, badge, info } = buildToolHeader(m.name || matched?.name || "tool", m.tool_call_id, matched?.arguments, isErr ? "failed" : "done");
+    div._info = info;
     setToolBadge(badge, isErr ? "failed" : "done");
     div.append(head);
-    // Raw SVG markup stays out of the card; the preview below shows it.
-    if (matched && (m.name || matched?.name) !== "generate_svg") div.append(toolDetails("Arguments", matched.arguments));
+    if (matched) div.append(toolDetails("Arguments", matched.arguments));
     div.append(toolDetails("Result", m.content));
     showGeneratedImage(div, m.name || matched?.name, m.content, sessionId, shownImages);
     return div;
@@ -578,10 +623,7 @@ function setToolDebug(enabled) {
       setToolBadge(badge, "running", Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
     }, 1000);
     const det = toolDetails("Arguments", argsText);
-    // Keep raw SVG markup out of the card (detached: generate_svg never
-    // needs an approval card, which clones _argsDet); preview shows below.
-    if (nm === "generate_svg") tool.append(head);
-    else tool.append(head, det);
+    tool.append(head, det);
     tool._titleEl = title;
     tool._badgeEl = badge;
     tool._info = info;
@@ -667,6 +709,7 @@ function setToolDebug(enabled) {
     cur.classList.remove("running");
     if (state) {
       cur.classList.add(state);
+      updateToolIcon(cur, state);
       if (cur._titleEl && cur._info) cur._titleEl.textContent = cur._info.doneTitle;
       setToolBadge(cur._badgeEl, state, sec);
     }
@@ -968,7 +1011,7 @@ function setToolDebug(enabled) {
             stopActiveTool("done");
             try { thinking.remove(); } catch {}
             tool = startToolCard(payload);
-            view.appendChild(tool);
+            appendTool(view, tool);
             scrollToLatest();
           } else if (ev === "tool_approval") {
             if (attachToolApproval(tool, id, payload)) {
