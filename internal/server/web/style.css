@@ -347,18 +347,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#composer-status:empty, .steer-status:empty, .composer-actions .btn-steer[hidden] { display: none; }
-.composer-actions .btn-steer {
-  background: #1d4ed8;
-  color: white;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  width: auto;
-  padding: 0 14px;
-}
-.composer-actions .btn-steer:hover { background: #1e40af; }
-.composer-actions .btn-steer:disabled { opacity: .6; cursor: wait; }
+#composer-status:empty, .steer-status:empty { display: none; }
 .composer-actions { flex-wrap: wrap; }
 .composer-actions > .btn-send, .composer-actions > .btn-cancel { margin-left: auto; flex-shrink: 0; }
 #selection-pills { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
@@ -443,7 +432,8 @@ body {
   color: #ffffff;
 }
 .composer-actions .btn-cancel:hover:not(:disabled) { background: #b91c1c; }
-.composer-actions .btn-cancel:disabled, .composer-actions .btn-send:disabled { display: none; }
+.composer-actions .btn-cancel:disabled, .composer-actions .btn-send[hidden] { display: none; }
+.composer-actions .btn-send:disabled { opacity: .6; cursor: wait; }
 #attachment-list, .sent-files { display: flex; flex-wrap: wrap; gap: 6px; }
 #attachment-list { max-height: 20vh; overflow: auto; padding-bottom: 2px; }
 #attachment-list:empty { display: none; }

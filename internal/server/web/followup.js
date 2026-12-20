@@ -323,8 +323,9 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
     refreshActivity();
-    send.disabled = true;
-    cancel.disabled = false;
+    const updateAction = () => updateComposerAction(input, send, cancel, tab.controller && tab);
+    input.oninput = updateAction;
+    updateAction();
     cancel.onclick = () => tab.controller?.abort();
 
     let live = null;
@@ -364,9 +365,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         body: JSON.stringify({index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision}),
         signal: tab.controller.signal
       });
-      tab.steering = createSteering(api, id, res, input, cancel, prompt => {
+      tab.steering = createSteering(api, id, res, input, cancel, updateAction, prompt => {
         input.value = [prompt, input.value].filter(Boolean).join("\n");
       });
+      updateAction();
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       while (true) {
         const {value, done} = await reader.read();
@@ -462,8 +464,8 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       tab.controller = null;
       refreshActivity();
       cancel.onclick = null;
-      cancel.disabled = true;
-      send.disabled = false;
+      input.oninput = null;
+      updateAction();
     }
   }
 
@@ -478,26 +480,30 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   }};
 }
 
+function updateComposerAction(input, send, cancel, active, creating = false) {
+  const steer = Boolean(active && input.value.trim());
+  cancel.disabled = !active || steer;
+  send.hidden = creating || Boolean(active && !steer);
+  send.disabled = send.hidden || (steer && (!active.steering || active.steering.sending));
+  send.setAttribute("aria-label", steer ? "Steer" : "Send");
+  send.title = steer ? "Steer (Enter)" : "Send (Enter)";
+}
+
 // Keep pending instructions with this stream, including while its tab is hidden.
 // The stream can acknowledge an instruction before its POST returns.
-function createSteering(api, id, response, input, cancel, restore) {
+function createSteering(api, id, response, input, cancel, updateAction, restore) {
   const run = response.headers.get("X-Qwork-Run");
   if (!run) return null;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn-steer";
-  button.textContent = "Steer";
-  button.title = "Send instructions for the next model step (Enter)";
+  let sending = false;
   const notice = document.createElement("span");
   notice.className = "steer-status";
   notice.setAttribute("role", "status");
-  cancel.after(button);
   cancel.parentElement.after(notice);
   const pending = [];
   let closed = false;
 
   function show(visible) {
-    button.hidden = notice.hidden = !visible;
+    notice.hidden = !visible;
   }
 
   function update() {
@@ -506,8 +512,8 @@ function createSteering(api, id, response, input, cancel, restore) {
 
   async function submit() {
     const prompt = input.value.trim();
-    if (!prompt || closed || button.hidden || button.disabled) return;
-    button.disabled = true;
+    if (!prompt || closed || notice.hidden || sending) return;
+    sending = true;
     input.value = "";
     input.dispatchEvent(new Event("input"));
     input.focus();
@@ -525,17 +531,16 @@ function createSteering(api, id, response, input, cancel, restore) {
         notice.textContent = err.message;
       }
     } finally {
-      button.disabled = false;
+      sending = false;
+      if (!closed) updateAction();
     }
   }
 
-  button.onclick = submit;
-  return {show, submit, hasPending: () => pending.length > 0, applied() {
+  return {show, submit, get sending() { return sending; }, hasPending: () => pending.length > 0, applied() {
     pending.shift();
     update();
   }, close() {
     closed = true;
-    button.remove();
     notice.remove();
     if (pending.length) restore(pending.join("\n"));
   }};

@@ -70,11 +70,14 @@ function setToolDebug(enabled) {
     return el;
   }
 
+  function updateAction() {
+    updateComposerAction(inputEl, sendBtn, cancelBtn, activeChats.get(currentId), draft.creating);
+  }
+
   function renderDraft() {
     if (inputEl.value !== draft.text) inputEl.value = draft.text;
     const active = activeChats.has(currentId);
-    sendBtn.disabled = active || Boolean(draft.creating);
-    cancelBtn.disabled = !active;
+    updateAction();
     inputEl.readOnly = Boolean(draft.creating || draft.uploading);
     attachBtn.disabled = active || Boolean(draft.creating);
     $("attachment-list").replaceChildren(...draft.files.map(entry => chip(entry.file.name, entry.url, () => {
@@ -125,7 +128,10 @@ function setToolDebug(enabled) {
     el.append(list);
   }
 
-  inputEl.oninput = () => { draft.text = inputEl.value; };
+  inputEl.oninput = () => {
+    draft.text = inputEl.value;
+    updateAction();
+  };
   inputEl.addEventListener("paste", event => {
     const files = event.clipboardData?.files;
     if (!files?.length) return;
@@ -911,11 +917,12 @@ function setToolDebug(enabled) {
         if (currentId === id) renderMessages(j.messages);
         return;
       }
-      run.steering = createSteering(api, id, resp, inputEl, cancelBtn, prompt => {
+      run.steering = createSteering(api, id, resp, inputEl, cancelBtn, updateAction, prompt => {
         outgoing.text = [prompt, outgoing.text].filter(Boolean).join("\n");
         if (outgoing === draft) renderDraft();
       });
       run.steering?.show(currentId === id);
+      if (currentId === id) updateAction();
       const reader = resp.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
