@@ -868,8 +868,13 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .doc-stage table { border-collapse: collapse; width: 100%; }
 .doc-stage :is(td,th) { border: 1px solid #ccc; padding: 5px; }
 .doc-stage:has(.doc-grid) { padding: 0; background: var(--panel); }
-.doc-grid { position: relative; }
-.doc-grid > * { position: absolute; width: var(--cw); height: var(--rh); line-height: var(--rh); padding: 0 6px; border: 1px solid var(--border); border-width: 0 1px 1px 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.doc-grid { position: relative; overflow: clip; }
+.doc-grid > :is(b,span) { position: absolute; height: var(--rh); line-height: var(--rh); padding: 0 6px; border: 1px solid var(--border); border-width: 0 1px 1px 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.doc-column-resize {
+  position: absolute; z-index: 2; width: 10px; height: var(--rh);
+  cursor: col-resize; touch-action: none; user-select: none;
+}
+.doc-column-resize:hover { background: linear-gradient(to right, transparent 4px, var(--accent) 4px 6px, transparent 6px); }
 .doc-grid b { background: var(--bg); text-align: center; z-index: 1; }
 .doc-paper { position: relative; width: max-content; }
 .doc-paper canvas { display: block; }

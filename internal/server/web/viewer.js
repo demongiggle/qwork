@@ -186,26 +186,85 @@ window.documentViewer = (() => {
   }
 
   function sheetView({stage, footer, signal, refresh}, sheets) {
-    let sheet, rowHeight, colWidth, previous, match;
+    let sheet, rowHeight, scale, previous, match, drag;
+    const offsets = [0];
+    const gutter = 56;
+    const defaultWidth = 140;
+    const cellInsets = 13; // Horizontal padding and right border
     const grid = document.createElement("div");
     grid.className = "doc-grid";
     stage.replaceChildren(grid);
     function column(i) {
       return (i >= 26 ? column(Math.floor(i/26)-1) : "") + String.fromCharCode(65 + i%26);
     }
+    function layoutColumns() {
+      for (let c = 0; c < sheet.width; c++) {
+        const fitted = sheet.fitted.get(c);
+        const pixels = fitted == null ? sheet.widths[c] * scale : Math.ceil(fitted * scale) + cellInsets;
+        const width = Math.max(24, Math.round(pixels));
+        offsets[c + 1] = offsets[c] + width;
+      }
+      grid.style.width = gutter + offsets[sheet.width] + "px";
+      draw();
+    }
+
+    function setWidth(c, pixels) {
+      sheet.fitted.delete(c);
+      sheet.widths[c] = Math.max(24, pixels) / scale;
+      layoutColumns();
+    }
+
+    function autoFit(c) {
+      const context = document.createElement("canvas").getContext("2d");
+      context.font = getComputedStyle(grid).font;
+      let widest = 0;
+      for (const row of sheet.rows) {
+        const text = row?.[c];
+        if (!text) continue;
+        for (const line of text.split(/\r?\n/)) {
+          widest = Math.max(widest, context.measureText(line).width);
+        }
+      }
+      if (!widest) return setWidth(c, defaultWidth * scale);
+      sheet.fitted.set(c, widest / scale);
+      sheet.widths[c] = widest / scale + cellInsets;
+      layoutColumns();
+    }
+
+    // Capture on the grid because draw() replaces the handles during a drag.
+    grid.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0 || !event.target.matches(".doc-column-resize")) return;
+      const c = Number(event.target.dataset.column);
+      drag = {c, x: event.clientX, width: offsets[c + 1] - offsets[c]};
+      grid.setPointerCapture(event.pointerId);
+    };
+    grid.onpointermove = event => {
+      if (drag && grid.hasPointerCapture(event.pointerId)) {
+        setWidth(drag.c, drag.width + event.clientX - drag.x);
+      }
+    };
+    grid.onlostpointercapture = () => { drag = null; };
+    grid.ondblclick = event => {
+      const handle = document.elementFromPoint(event.clientX, event.clientY);
+      if (handle?.matches(".doc-column-resize")) autoFit(Number(handle.dataset.column));
+    };
+
     // Keep only the visible rows and columns in the DOM.
     function draw() {
       if (!rowHeight) return;
       const top = Math.floor(stage.scrollTop / rowHeight);
-      const left = Math.floor(stage.scrollLeft / colWidth);
+      let left = 0;
+      while (left < sheet.width && offsets[left + 1] <= stage.scrollLeft) left++;
       const end = Math.min(sheet.rows.length, top + Math.ceil(stage.clientHeight / rowHeight) + 1);
-      const right = Math.min(sheet.width, left + Math.ceil(stage.clientWidth / colWidth) + 1);
+      let right = left;
+      const limit = stage.scrollLeft + stage.clientWidth - gutter;
+      while (right < sheet.width && offsets[right] < limit) right++;
       const cells = document.createDocumentFragment();
       function cell(r, c, text) {
         const el = document.createElement(r < 0 || c < 0 ? "b" : "span");
-        el.style.left = (c < 0 ? stage.scrollLeft : c * colWidth + 56) + "px";
+        el.style.left = (c < 0 ? stage.scrollLeft : offsets[c] + gutter) + "px";
         el.style.top = (r < 0 ? stage.scrollTop : (r + 1) * rowHeight) + "px";
-        if (c < 0) el.style.width = "56px";
+        el.style.width = (c < 0 ? gutter : offsets[c + 1] - offsets[c]) + "px";
         if (match?.r === r && match.c === c) el.className = "found";
         el.textContent = el.title = text;
         cells.append(el);
@@ -214,19 +273,30 @@ window.documentViewer = (() => {
         for (let c = left; c < right; c++) cell(r,c,sheet.rows[r]?.[c] ?? "");
         cell(r,-1,String(r+1));
       }
-      for (let c = left; c < right; c++) cell(-1,c,column(c));
+      for (let c = left; c < right; c++) {
+        cell(-1,c,column(c));
+        const handle = document.createElement("div");
+        handle.className = "doc-column-resize";
+        handle.dataset.column = c;
+        handle.title = "Drag to resize column " + column(c) + " or double-click to auto-fit";
+        handle.style.left = gutter + offsets[c + 1] - 5 + "px";
+        handle.style.top = stage.scrollTop + "px";
+        cells.append(handle);
+      }
       cell(-1,-1,"");
       grid.replaceChildren(cells);
     }
     function resize(value) {
-      const scale = value ?? Math.max(.6,Math.min(1,(stage.clientWidth - 72)/(140*sheet.width)));
+      const total = sheet.widths.reduce((sum, width) => sum + width, 0);
+      scale = value ?? Math.max(.6, Math.min(1, (stage.clientWidth - 72) / total));
       rowHeight = Math.round(30*scale);
-      colWidth = Math.round(140*scale);
-      grid.style.cssText = `width:${56+sheet.width*colWidth}px;height:${(sheet.rows.length+1)*rowHeight}px;--cw:${colWidth}px;--rh:${rowHeight}px;font-size:${14*scale}px`;
-      draw();
+      grid.style.cssText = `height:${(sheet.rows.length+1)*rowHeight}px;--rh:${rowHeight}px;font-size:${14*scale}px`;
+      layoutColumns();
       return scale;
     }
     for (const item of sheets) {
+      item.widths = new Array(item.width).fill(defaultWidth);
+      item.fitted = new Map();
       const button = document.createElement("button");
       button.textContent = item.name;
       button.onclick = () => {
@@ -250,7 +320,7 @@ window.documentViewer = (() => {
         if (c >= 0) {
           match = {r,c};
           previous = query;
-          stage.scrollTo(c*colWidth,r*rowHeight);
+          stage.scrollTo(offsets[c],r*rowHeight);
           draw();
           return true;
         }
