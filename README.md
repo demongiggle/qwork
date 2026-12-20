@@ -77,10 +77,12 @@ prior tool calls and attachments) plus its own follow-ups, and can run the
 session's tools with the same approval flow as the main chat. Questions, tool
 calls, and completed answers survive reloads and restarts.
 
-Choose **Tree map** beside the tabs to see how follow-ups branch from
-**Main chat**. Each node shows the tab's opening question. Select a node to
-switch to that tab. The × hides a tab in this browser. Selecting its node
-reopens it, even if its parent is hidden. You can also use **Reopen…**.
+Choose **Tree map** beside the tabs to see each question in **Main chat**
+and its follow-ups. Read down each lane in conversation order. A follow-up
+starts one row below the reply it branches from. Questions on the same row
+may have been asked at different times. Select a question to jump to it.
+The × hides a tab in this browser. Selecting any of its questions reopens
+it, even if its parent is hidden. You can also use **Reopen…**.
 Each new tab gets a writable copy of the selected reply’s files. Deleting the main chat removes conversations and working copies while preserving Vault history and shared tool versions.
 
 The server stores branches in `.qwork/sessions/<session-id>.json.branches`.

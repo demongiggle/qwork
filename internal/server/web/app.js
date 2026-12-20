@@ -27,6 +27,13 @@ function setToolDebug(enabled) {
   let sessionListRequest = 0;
   let currentId = null;
   const activeChats = new Map();
+  // A timeline jump can leave the reader several turns above a live reply.
+  msgsEl.addEventListener("scroll", () => {
+    const run = activeChats.get(currentId);
+    if (run && msgsEl.clientHeight) {
+      run.readingHistory = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight > 64;
+    }
+  });
   let shownMessages = [];
 
   const picker = $("file-picker");
@@ -536,12 +543,13 @@ function setToolDebug(enabled) {
         div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
         renderAssistant(div.querySelector(".body"), m.content, { sessionId: source, shownImages });
         if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
+          div.dataset.replyIndex = index;
           followUps.attach(div, sessionId, index, m.content);
         }
       }
       msgsEl.appendChild(div);
     }
-    msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (!appendTurn || !activeChat.readingHistory) msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
   function renderToolMessage(m, callById, sessionId, shownImages) {
@@ -845,6 +853,9 @@ function setToolDebug(enabled) {
     view.append(user, thinking);
     msgsEl.scrollTop = msgsEl.scrollHeight;
 
+    function scrollToLatest() {
+      if (currentId === id && !run.readingHistory) msgsEl.scrollTop = msgsEl.scrollHeight;
+    }
     let live = null;
     let text = "";
     let frame = 0;
@@ -859,7 +870,7 @@ function setToolDebug(enabled) {
     function paint() {
       frame = 0;
       if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true, sessionId: id, shownImages });
-      if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+      scrollToLatest();
     }
     function finishBubble() {
       if (!live) return;
@@ -953,7 +964,7 @@ function setToolDebug(enabled) {
             instruction.innerHTML = '<div class="role">you · steer</div><div class="body"></div>';
             instruction.querySelector(".body").textContent = payload.prompt;
             view.append(instruction, thinking);
-            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+            scrollToLatest();
           } else if (ev === "delta") {
             appendDelta(payload.delta);
           } else if (ev === "tool_start") {
@@ -962,15 +973,15 @@ function setToolDebug(enabled) {
             try { thinking.remove(); } catch {}
             tool = startToolCard(payload);
             view.appendChild(tool);
-            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+            scrollToLatest();
           } else if (ev === "tool_approval") {
-            if (attachToolApproval(tool, id, payload) && view.isConnected) {
-              msgsEl.scrollTop = msgsEl.scrollHeight;
+            if (attachToolApproval(tool, id, payload)) {
+              scrollToLatest();
             }
           } else if (ev === "tool_end" && tool) {
             stopActiveTool(payload.ok ? "done" : "failed", payload);
             view.appendChild(thinking);
-            if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+            scrollToLatest();
           } else if (ev === "done") {
             donePayload = payload;
           } else if (ev === "cancelled") {
@@ -1010,7 +1021,7 @@ function setToolDebug(enabled) {
         note.textContent = "\u23F9 Cancelled — partial progress kept, send again to continue.";
         if (currentId === id) msgsEl.appendChild(note);
         else view.appendChild(note);
-        if (view.isConnected) msgsEl.scrollTop = msgsEl.scrollHeight;
+        scrollToLatest();
         return;
       }
       if (!donePayload?.messages) throw new Error("Response stream ended early");
@@ -1050,7 +1061,7 @@ function setToolDebug(enabled) {
               msgsEl.appendChild(note);
             }
           } catch {}
-          if (currentId === id) msgsEl.scrollTop = msgsEl.scrollHeight;
+          scrollToLatest();
         }
         return;
       }
@@ -1060,7 +1071,7 @@ function setToolDebug(enabled) {
       view.appendChild(error);
       if (view.isConnected) {
         view.replaceWith(...view.childNodes);
-        msgsEl.scrollTop = msgsEl.scrollHeight;
+        scrollToLatest();
       }
     } finally {
       stopActiveTool("cancelled");

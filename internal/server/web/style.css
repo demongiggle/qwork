@@ -627,7 +627,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
   background: transparent; color: var(--text); font: inherit; cursor: pointer;
 }
 #show-tree { padding: 7px 9px; font-size: 13px; font-weight: 600; white-space: nowrap; }
-#show-tree:hover, #follow-tree button:hover { background: var(--bg); }
+#show-tree:hover, #follow-tree header button:hover { background: var(--bg); }
 @media (max-width: 720px) {
   #show-tree span { display: none; }
 }
@@ -645,53 +645,43 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #follow-tree header button { padding: 3px 9px; font-size: 22px; }
 #follow-tree nav {
   max-height: min(72dvh, 720px); overflow: auto; overscroll-behavior: contain;
-  background: radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 18px 18px var(--bg);
+  scroll-padding-top: 46px;
 }
-#follow-tree nav > div {
-  position: relative; display: grid; place-items: center; width: max-content;
-  min-width: 100%; min-height: min(40dvh, 320px); padding: 36px;
+#follow-tree nav > div { position: relative; min-width: 100%; }
+#follow-tree .lane-headings {
+  display: flex; position: sticky; top: 0; z-index: 1;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+#follow-tree strong {
+  flex: none; width: var(--lane-width); padding: 12px 14px; font-size: 13px;
 }
 #follow-tree nav svg {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
-  fill: none; stroke: color-mix(in srgb, var(--muted) 55%, var(--border)); stroke-width: 2;
+  fill: none; stroke: color-mix(in srgb, var(--muted) 55%, var(--border)); stroke-width: 1.5;
 }
-#follow-tree .current-path { stroke: var(--secondary); stroke-width: 3; }
-#follow-tree ul { display: grid; gap: 18px; list-style: none; padding: 0; margin: 0; }
-#follow-tree li { display: flex; align-items: center; gap: clamp(44px, 6vw, 76px); }
+#follow-tree path.current-path { stroke: var(--secondary); stroke-width: 2; }
 #follow-tree nav button {
-  position: relative; flex-direction: column; align-items: stretch; text-align: left;
-  width: clamp(172px, 23vw, 218px); padding: 14px 16px; border-radius: 14px;
-  border: 1px solid var(--border); background: var(--panel); box-shadow: 0 3px 9px #0000000c;
-  font-size: 14px; line-height: 1.45; font-weight: 500;
+  position: absolute; width: var(--lane-width); height: 46px;
+  padding: 0 12px 0 14px; text-align: left; font-size: 14px; line-height: 18px;
 }
-#follow-tree nav button.folded { border: 1px dashed var(--muted); color: var(--subtle); }
 #follow-tree nav button > span:last-child {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
-  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
 }
 #follow-tree .tree-meta {
-  display: flex; align-items: center; gap: 6px; color: var(--muted);
-  font-size: 11px; font-weight: 600; line-height: 20px;
+  display: grid; place-items: center; flex: none; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--panel); color: var(--muted);
 }
 #follow-tree .tree-meta::before {
-  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--border);
+  content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor;
 }
-#follow-tree li:has([aria-current]) > button { border-color: var(--secondary); }
-#follow-tree li:has([aria-current]) > button .tree-meta { color: var(--secondary); }
-#follow-tree li:has([aria-current]) > button .tree-meta::before { background: currentColor; }
+#follow-tree .current-path .tree-meta, #follow-tree button[aria-current] { color: var(--secondary); }
+#follow-tree button[aria-current] { font-weight: 600; }
+#follow-tree button[aria-current] .tree-meta { box-shadow: 0 0 0 3px color-mix(in srgb, var(--secondary) 20%, transparent); }
+#follow-tree .interrupted b { color: var(--danger); }
+#follow-tree .interrupted .tree-meta::before { border-radius: 2px; transform: rotate(45deg); }
 #follow-tree nav button[aria-busy=true] .tree-meta::before { background: none; margin: 0; color: inherit; }
-#follow-tree small {
-  margin-left: auto; padding: 0 7px; border-radius: 10px; background: var(--bg); font-size: 11px;
-}
-#follow-tree nav button[aria-current] {
-  background: var(--secondary); color: var(--accent-text);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--secondary) 24%, transparent);
-}
-#follow-tree nav button[aria-current] .tree-meta { color: inherit; }
-#follow-tree button[aria-current] small { background: color-mix(in srgb, currentColor 15%, transparent); }
-#follow-tree nav button:is(:hover, :focus-visible) {
-  outline: 2px solid var(--secondary); outline-offset: 3px;
-}
+#follow-tree nav button:focus-visible { outline: 2px solid var(--secondary); outline-offset: -2px; }
 #follow-tabs > div { display: flex; flex: none; }
 #follow-tabs button, .follow-icon, #follow-prompt button {
   display: inline-flex; align-items: center; justify-content: center;

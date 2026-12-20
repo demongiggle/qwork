@@ -1,3 +1,54 @@
+// Main reply indexes refer to raw messages. Branch indexes refer to saved turns.
+function mainTimeline(messages) {
+  const turns = [];
+  for (const element of messages) {
+    if (element.classList.contains("user")) {
+      const question = element.querySelector(".body").textContent || "Attachments";
+      turns.push({question, element, interrupted: true});
+    } else if (turns.length && element.dataset.replyIndex !== undefined) {
+      const turn = turns.at(-1);
+      turn.index = Number(element.dataset.replyIndex);
+      turn.interrupted = false;
+    }
+  }
+  return turns;
+}
+
+function timelineLanes(main, tabs, selected, selectedTurn) {
+  const root = {tab: null, turns: main, start: 0, children: []};
+  const branches = tabs.map(tab => ({tab, turns: tab.turns, children: []}));
+  const byID = new Map(branches.map(lane => [lane.tab.branchID, lane]));
+  for (const lane of branches) {
+    const {parentID, index} = lane.tab;
+    const parent = parentID ? byID.get(parentID) : root;
+    if (!parent) continue;
+    const fork = parent.turns.findIndex(turn => turn.index === index);
+    if (fork < 0) continue;
+    lane.parent = parent;
+    lane.fork = fork;
+    parent.children.push(lane);
+  }
+  const lanes = [];
+  function place(lane) {
+    lane.column = lanes.length;
+    lanes.push(lane);
+    // Later forks stay closer to the trunk so connectors don't cross older lanes.
+    lane.children.sort((a, b) => b.fork - a.fork);
+    for (const child of lane.children) {
+      child.start = lane.start + child.fork + 1;
+      place(child);
+    }
+  }
+  place(root);
+  let lane = lanes.find(item => item.tab === selected) || root;
+  lane.highlight = lane.turns[selectedTurn] ? selectedTurn : lane.turns.length - 1;
+  while (lane.parent) {
+    lane.parent.highlight = lane.fork;
+    lane = lane.parent;
+  }
+  return lanes;
+}
+
 // Branch content lives on the server. Only collapsed tabs are browser-local.
 function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const bar = document.getElementById("follow-tabs");
@@ -8,22 +59,21 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const sendIcon = document.getElementById("btn-send").innerHTML;
   const cancelIcon = document.getElementById("btn-cancel").innerHTML;
   const tabs = new Set();
-  let current, selected, source;
-  const treeButtons = new Map();
+  let current, selected, selectedTurn, source;
+  let mainBusy = false;
   let home, hidden;
   const folded = [];
 
   function updateActivity(mainIDs) {
     const working = new Set(mainIDs);
-    const mainBusy = working.has(current);
+    if (!selected && !mainBusy && working.has(current)) selectedTurn = undefined;
+    mainBusy = working.has(current);
     for (const tab of tabs) {
       if (tab.controller) working.add(tab.id);
       tab.open.setAttribute("aria-busy", String(Boolean(tab.controller)));
     }
     home?.setAttribute("aria-busy", String(mainBusy));
-    for (const [tab, button] of treeButtons) {
-      button.setAttribute("aria-busy", String(tab ? Boolean(tab.controller) : mainBusy));
-    }
+    if (tree.open) drawTimeline();
     if (folded.length) {
       hidden.options[0].text = folded.some(tab => tab.controller) ? "Reopen… (working)" : "Reopen…";
       folded.forEach((tab, index) => {
@@ -52,6 +102,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
 
   function select(id, tab = null) {
     if (tab?.folded) fold(tab, false);
+    if (current !== id || selected !== tab) selectedTurn = undefined;
     current = id;
     if (selected !== tab) documentViewer.close();
     selected = tab;
@@ -89,96 +140,94 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
   }
 
-  // Draw from card centers after layout so wrapped questions and uneven subtrees align.
-  const treeLayout = new ResizeObserver(() => {
-    if (!tree.open) return;
-    const lines = tree.querySelector("nav svg");
-    const origin = lines.getBoundingClientRect();
-    const paths = [];
-    for (const [tab, child] of treeButtons) {
-      if (!tab || !child.isConnected) continue;
-      const parent = child.parentElement.parentElement.previousElementSibling;
-      const from = parent.getBoundingClientRect();
-      const to = child.getBoundingClientRect();
-      const x = from.right - origin.left, y = from.top + from.height / 2 - origin.top;
-      const end = to.left - origin.left, bottom = to.top + to.height / 2 - origin.top;
-      const mid = (x + end) / 2;
-      const path = document.createElementNS(lines.namespaceURI, "path");
-      path.setAttribute("d", `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`);
-      if (child.parentElement.matches(":has([aria-current])")) path.classList.add("current-path");
-      paths.push(path);
-    }
-    lines.replaceChildren(...paths);
-  });
+  const nav = tree.querySelector("nav");
+  tree.onclose = () => nav.replaceChildren();
 
-  tree.onclose = () => {
-    treeLayout.disconnect();
-    treeButtons.clear();
-    tree.querySelector("nav").replaceChildren();
-  };
-  document.getElementById("show-tree").onclick = () => {
-    const id = current;
-    const nodes = new Map();
-    function node(tab) {
-      const item = document.createElement("li");
-      const label = tab ? tab.open.title : "Main chat";
-      const open = button("", label, () => {
-        tree.close();
-        select(id, tab);
-        if (!tab) document.getElementById("input").focus({preventScroll: true});
-      });
-      const text = document.createElement("span");
-      text.textContent = label;
-      const meta = document.createElement("span");
-      meta.className = "tree-meta";
-      meta.textContent = tab ? `Branch ${nodes.size + 1}` : "Origin";
-      open.append(meta, text);
-      open.classList.toggle("folded", Boolean(tab?.folded));
-      if (tab === selected) open.setAttribute("aria-current", "true");
-      if (tab?.folded || tab === selected) {
-        const status = document.createElement("small");
-        status.textContent = tab?.folded ? "Hidden" : "Current";
-        meta.append(status);
-        open.setAttribute("aria-label", label + (tab?.folded ? " (reopen hidden tab)" : " (current)"));
-      }
-      treeButtons.set(tab, open);
-      item.append(open);
-      return item;
-    }
-
-    const root = node(null);
-    const list = document.createElement("ul");
-    list.append(root);
-    // Index first so restored children can precede their parents.
-    const parents = new Map();
-    for (const tab of tabs) {
-      if (tab.id !== id) continue;
-      const item = node(tab);
-      nodes.set(tab, item);
-      if (tab.branchID) parents.set(tab.branchID, item);
-    }
-    for (const [tab, item] of nodes) {
-      const parent = parents.get(tab.parentID) || root;
-      let children = parent.querySelector(":scope > ul");
-      if (!children) {
-        children = document.createElement("ul");
-        parent.append(children);
-      }
-      children.append(item);
-    }
+  function drawTimeline(center = false) {
+    const messages = document.getElementById("messages");
+    const main = mainTimeline(messages.querySelectorAll(":scope > .msg, :scope > .stream-view > .msg"));
+    const lanes = timelineLanes(main, [...tabs].filter(tab => tab.id === current), selected, selectedTurn);
     const canvas = document.createElement("div");
+    const headings = document.createElement("div");
+    headings.className = "lane-headings";
     const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     lines.setAttribute("aria-hidden", "true");
-    canvas.append(lines, list);
-    tree.querySelector("nav").replaceChildren(canvas);
-    treeLayout.observe(canvas);
-    for (const card of treeButtons.values()) treeLayout.observe(card);
-    refreshActivity();
-    tree.showModal();
-    const active = tree.querySelector("[aria-current]");
-    active.focus({preventScroll: true});
-    active.scrollIntoView({block: "center", inline: "center"});
-  };
+    canvas.append(headings, lines);
+    const width = 232, height = 68, header = 42;
+    const x = lane => lane.column * width + 20;
+    const y = row => header + row * height + height / 2;
+    canvas.style.width = lanes.length * width + "px";
+    canvas.style.setProperty("--lane-width", width + "px");
+    headings.style.height = header + "px";
+    let rows = 0, active;
+    function path(d, highlighted) {
+      const line = document.createElementNS(lines.namespaceURI, "path");
+      line.setAttribute("d", d);
+      if (highlighted) line.classList.add("current-path");
+      lines.append(line);
+    }
+
+    for (const lane of lanes) {
+      const {tab, turns, start, column, parent, highlight} = lane;
+      const name = tab ? "Follow-up " + column : "Main chat";
+      const heading = document.createElement("strong");
+      heading.textContent = name + (tab?.folded ? " · Hidden" : tab === selected ? " · Current" : "");
+      headings.append(heading);
+      rows = Math.max(rows, start + turns.length);
+      if (parent) {
+        const mid = y(start) - height / 2;
+        path(`M${x(parent)} ${y(start - 1)} V${mid - 10} q0 10 10 10 H${x(lane) - 10} q10 0 10 10 V${y(start)}`, highlight !== undefined);
+      }
+      if (turns.length > 1) path(`M${x(lane)} ${y(start)} V${y(start + turns.length - 1)}`, false);
+      if (highlight > 0) path(`M${x(lane)} ${y(start)} V${y(start + highlight)}`, true);
+
+      turns.forEach((turn, i) => {
+        const last = i === turns.length - 1;
+        const busy = last && (tab ? Boolean(tab.controller) : mainBusy);
+        const interrupted = !busy && turn.interrupted;
+        const status = busy ? "Working" : interrupted ? "Interrupted" : "";
+        const label = [name, "Turn " + (i + 1), turn.question, status, tab?.folded && "Reopen hidden tab"].filter(Boolean).join(" · ");
+        const open = button("", label, () => {
+          tree.close();
+          select(current, tab);
+          selectedTurn = i;
+          if (!tab) document.getElementById("input").focus({preventScroll: true});
+          turn.element.scrollIntoView({block: "start", inline: "nearest"});
+        });
+        open.style.left = column * width + "px";
+        open.style.top = y(start + i) - 23 + "px";
+        open.classList.toggle("current-path", i <= highlight);
+        open.classList.toggle("interrupted", interrupted);
+        open.setAttribute("aria-busy", String(busy));
+        const dot = document.createElement("span");
+        dot.className = "tree-meta";
+        const preview = document.createElement("span");
+        if (interrupted) {
+          const flag = document.createElement("b");
+          flag.textContent = "Interrupted · ";
+          preview.append(flag);
+        }
+        preview.append(turn.question);
+        open.append(dot, preview);
+        if (tab === selected && i === highlight) {
+          open.setAttribute("aria-current", "true");
+          active = open;
+        }
+        canvas.append(open);
+      });
+    }
+    canvas.style.height = header + rows * height + "px";
+    const focused = [...nav.querySelectorAll("button")].indexOf(document.activeElement);
+    nav.replaceChildren(canvas);
+    if (center) {
+      tree.showModal();
+      active?.focus({preventScroll: true});
+      active?.scrollIntoView({block: "center", inline: "center"});
+    } else if (focused >= 0) {
+      canvas.querySelectorAll("button")[focused]?.focus({preventScroll: true});
+    }
+  }
+  document.getElementById("show-tree").onclick = () => drawTimeline(true);
 
   function fold(tab, value) {
     tab.folded = value;
@@ -229,7 +278,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
-    const tab = {id, index, group, panel, input, parentID, branchID, revision: 0};
+    const tab = {id, index, group, panel, input, parentID, branchID, revision: 0, turns: []};
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
     tab.open = button(prompt, prompt, () => select(id, tab));
     group.append(tab.open, button("×", "Hide follow-up: " + prompt, () => {
@@ -280,11 +329,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           }
         }
       }
-      let lastAssistant = null;
+      let firstUser, lastAssistant;
       for (const m of turn.messages) {
         if (m.internal || m.role === "system") continue;
         if (m.role === "user") {
-          appendUser(list, m.content || "");
+          const user = appendUser(list, m.content || "");
+          firstUser ??= user;
         } else if (m.role === "tool" && toolUI.renderToolMessage) {
           list.append(toolUI.renderToolMessage(m, callById, fileSource(id, m.snapshot || turn.snapshot), shownImages));
         } else if (m.role === "assistant") {
@@ -301,21 +351,21 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           lastAssistant = answer;
         }
         attach(lastAssistant, id, index, turn.answer, branchID);
-        return false;
+        return firstUser || lastAssistant;
       }
-      const {body} = appendAssistant(list);
+      const {answer, body} = appendAssistant(list);
       body.textContent = "No saved answer.";
-      return true;
+      return firstUser || answer;
     }
-    appendUser(list, turn.question);
+    const user = appendUser(list, turn.question);
     const {answer, body} = appendAssistant(list);
     if (turn.answer) {
       renderAssistant(body, turn.answer, {sessionId: source, shownImages});
       attach(answer, id, index, turn.answer, branchID);
-      return false;
+      return user;
     }
     body.textContent = "No saved answer.";
-    return true;
+    return user;
   }
 
   async function restore(id, messages) {
@@ -333,10 +383,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       list.replaceChildren();
       tab.revision = row.turns.length;
       tab.interrupted = false;
-      row.turns.forEach((turn, index) => {
-        if (renderSavedTurn(list, id, row.id, index, turn)) {
-          tab.interrupted = true;
-        }
+      tab.turns = row.turns.map((turn, index) => {
+        const element = renderSavedTurn(list, id, row.id, index, turn);
+        if (!turn.answer) tab.interrupted = true;
+        return {index, element, question: turn.question, interrupted: !turn.answer};
       });
     }
     select(id, selected);
@@ -348,7 +398,9 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     const messages = panel.querySelector(".follow-messages");
     const send = input.form.querySelector(".btn-send");
     const cancel = input.form.querySelector(".btn-cancel");
-    appendUser(messages, prompt);
+    const turn = {question: prompt, element: appendUser(messages, prompt)};
+    if (selected === tab) selectedTurn = undefined;
+    tab.turns.push(turn);
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
     thinking.textContent = "Thinking…";
@@ -414,7 +466,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           if (part.snapshot) snapshot = part.snapshot;
           if (part.branch_id) {
             tab.branchID = part.branch_id;
-            tab.revision++;
+            turn.index = tab.revision++;
             if (tab.folded) fold(tab, true);
             continue;
           }
@@ -475,7 +527,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         }
       }
     } catch (err) {
-      tab.interrupted = true;
+      turn.interrupted = tab.interrupted = true;
       cancelAnimationFrame(frame);
       frame = 0;
       thinking.remove();
