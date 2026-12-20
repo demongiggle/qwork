@@ -10,9 +10,11 @@
 
 ## Demo
 
-![qwork Web demo: open the model picker, attach expenses.csv, and download summary.md](docs/assets/qwork-demo.gif)
+![Tree map opens a hidden rain forecast, branches into a pricing widget, and returns to the coffee menu](docs/assets/qwork-demo.gif)
 
-*An actual qwork Web session using sample data and a scripted local provider. No account or API key is needed for the recording.*
+Use **Tree map** to revisit a hidden forecast, try a $6 price in a new branch, then jump back to the original prep schedule and menu.
+
+*The [recording script](scripts/demo.py) runs qwork Web locally with scripted replies. No account or API key is required.*
 
 ## Quick start
 
