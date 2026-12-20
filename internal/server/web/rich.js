@@ -213,6 +213,88 @@ window.renderAssistant = (() => {
   const markdown = window.markdownit({ html: false, breaks: true });
   const codeFence = markdown.renderer.rules.fence;
 
+  // Capture TeX before Markdown consumes backslashes, underscores or line breaks.
+  // Code spans and fences consume their own content without invoking this rule.
+  markdown.inline.ruler.before("escape", "math", (state, silent) => {
+    const {src, pos, posMax} = state;
+    const dollar = src[pos] === "$";
+    if (!dollar && src[pos] !== "\\") return false;
+    const opening = dollar && src[pos + 1] !== "$" ? "$" : src.slice(pos, pos + 2);
+    const closing = opening === "\\(" ? "\\)" : opening === "\\[" ? "\\]" : opening;
+    if (!dollar && closing === opening) return false;
+    const start = pos + opening.length;
+    if (opening === "$" && /\s/.test(src[start])) return false;
+    for (let end = start; end + closing.length <= posMax; end++) {
+      if (src.startsWith(closing, end)) {
+        // Leave ordinary prices such as "$5 and $10" alone.
+        if (opening === "$" && (/\s/.test(src[end - 1]) || /\d/.test(src[end + 1]))) return false;
+        const content = src.slice(start, end);
+        if (!content.trim()) return false;
+        if (!silent) {
+          const token = state.push("math", "", 0);
+          token.content = content;
+          token.markup = opening;
+          token.meta = {source: src.slice(pos, end + closing.length)};
+        }
+        state.pos = end + closing.length;
+        return true;
+      }
+      if (src[end] === "\\") end++;
+      else if (opening === "$" && src[end] === "\n") return false;
+    }
+    return false;
+  });
+
+  markdown.renderer.rules.math = (tokens, index) => {
+    const {content, markup, meta} = tokens[index];
+    try {
+      return window.katex.renderToString(content, {
+        displayMode: markup === "$$" || markup === "\\[",
+        trust: false, maxSize: 20, maxExpand: 500, strict: "ignore",
+      });
+    } catch {
+      return markdown.utils.escapeHtml(meta.source);
+    }
+  };
+
+  // Share the parser, but keep prompt code fences inert and avoid loading media.
+  const promptRenderer = window.markdownit().renderer;
+  promptRenderer.rules.math = markdown.renderer.rules.math;
+  promptRenderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+  // A topic is already a button, so show link labels without nested controls.
+  promptRenderer.rules.link_open = promptRenderer.rules.link_close = (tokens, i, options, env, self) =>
+    env.topic ? "" : self.renderToken(tokens, i, options);
+
+  window.renderPrompt = (element, text = "", role = "") => {
+    element.className = "msg user";
+    element.dataset.question = text;
+    if (role) {
+      const label = document.createElement("div");
+      label.className = "role";
+      label.textContent = role;
+      element.append(label);
+    }
+    const body = document.createElement("div");
+    body.className = "body markdown-body";
+    body.innerHTML = promptRenderer.render(markdown.parse(text, {}), markdown.options, {});
+    element.append(body);
+  };
+
+  window.renderTopicPreview = question => {
+    const parts = [];
+    const tokens = markdown.parse(question.slice(0, 2048), {});
+    for (const [i, token] of tokens.entries()) {
+      if (token.type === "inline") {
+        const html = promptRenderer.renderInline(token.children, markdown.options, {topic: true});
+        parts.push(tokens[i - 1]?.type === "heading_open" ? "<strong>" + html + "</strong>" : html);
+      } else if (token.type === "fence" || token.type === "code_block") {
+        parts.push("<code>" + markdown.utils.escapeHtml(token.content.trim()) + "</code>");
+      }
+      if (parts.length === 2) break;
+    }
+    return parts.join("<br>") || markdown.utils.escapeHtml(question.slice(0, 2048));
+  };
+
   // Delay creating the script-enabled frame until the widget is visible.
   // Disconnect observers when a chat is replaced before it comes into view.
   class ChatWidget extends HTMLElement {

@@ -3,7 +3,7 @@ function mainTimeline(messages) {
   const turns = [];
   for (const element of messages) {
     if (element.classList.contains("user")) {
-      const question = element.querySelector(".body").textContent || "Attachments";
+      const question = element.dataset.question || "Attachments";
       turns.push({question, element, interrupted: true});
     } else if (turns.length && element.dataset.replyIndex !== undefined) {
       const turn = turns.at(-1);
@@ -207,7 +207,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           flag.textContent = "Interrupted · ";
           preview.append(flag);
         }
-        preview.append(turn.question);
+        preview.insertAdjacentHTML("beforeend", renderTopicPreview(turn.question));
         open.append(dot, preview);
         if (tab === selected && i === highlight) {
           open.setAttribute("aria-current", "true");
@@ -301,8 +301,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
 
   function appendUser(messages, text) {
     const user = document.createElement("div");
-    user.className = "msg user";
-    user.textContent = text;
+    renderPrompt(user, text);
     messages.append(user);
     return user;
   }

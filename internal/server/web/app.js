@@ -531,8 +531,7 @@ function setToolDebug(enabled) {
       const div = document.createElement("div");
       if (m.role === "user") {
         shownImages.clear();
-        div.className = "msg user";
-        div.innerHTML = `<div class="role">you</div><div class="body">${esc(m.content)}</div>`;
+        renderPrompt(div, m.content || "", "you");
         showSentFiles(div, m.attachments, source);
       } else if (m.role === "tool") {
         msgsEl.appendChild(renderToolMessage(m, callById, source, shownImages));
@@ -844,8 +843,7 @@ function setToolDebug(enabled) {
     msgsEl.appendChild(view);
 
     const user = document.createElement("div");
-    user.className = "msg user";
-    user.innerHTML = `<div class="role">you</div><div class="body">${esc(prompt)}</div>`;
+    renderPrompt(user, prompt, "you");
     showSentFiles(user, files.map(entry => entry.file.name), id, files);
     const thinking = document.createElement("div");
     thinking.className = "msg assistant thinking";
@@ -960,9 +958,7 @@ function setToolDebug(enabled) {
             run.steering?.applied();
             finishBubble();
             const instruction = document.createElement("div");
-            instruction.className = "msg user";
-            instruction.innerHTML = '<div class="role">you · steer</div><div class="body"></div>';
-            instruction.querySelector(".body").textContent = payload.prompt;
+            renderPrompt(instruction, payload.prompt, "you · steer");
             view.append(instruction, thinking);
             scrollToLatest();
           } else if (ev === "delta") {

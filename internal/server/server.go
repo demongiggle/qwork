@@ -47,6 +47,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -392,7 +393,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
-	for _, name := range []string{"mermaid-12.4.1.min.js", "xlsx-0.20.3.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
+	katex, err := fs.Sub(webFS, "web/vendor/katex")
+	if err != nil {
+		panic(err)
+	}
+	s.mux.Handle("/katex/", http.StripPrefix("/katex/", http.FileServerFS(katex)))
+	for _, name := range []string{"katex-0.19.1.min.js", "mermaid-12.4.1.min.js", "xlsx-0.20.3.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
 		s.mux.HandleFunc("/"+name, compressedScript(name))
 	}
 	for _, name := range []string{"viewer.js", "office-worker.js"} {

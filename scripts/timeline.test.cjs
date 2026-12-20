@@ -17,8 +17,7 @@ test("only rendered questions create rows, retaining raw reply indexes across to
   function message(role, text, replyIndex) {
     return {
       classList: {contains: name => role === name},
-      querySelector: () => ({textContent: text}),
-      dataset: {replyIndex},
+      dataset: {replyIndex, question: text},
     };
   }
   const first = message("user", "Long ".repeat(200));
