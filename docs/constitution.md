@@ -79,11 +79,11 @@ Keys currently allowed (per `qwork.toml.example`):
 ```text
 [server] listen
 [agent]  max_steps
-[provider] name / model / api_key / api_key_path / base_url / thinking_level
-[providers.<name>] model / api_key / api_key_path / base_url / thinking_level
+[provider] name / type / display_name / model / api_key / api_key_path / api_key_env / base_url / thinking_level
+[providers.<id>] type / name / model / api_key / api_key_path / api_key_env / base_url / thinking_level
 ```
 
-The web composer discovers the configured provider’s models on first use and caches the list in memory until qwork exits. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
+The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
 
 ## Article 5: Exceptions must be explicit
 

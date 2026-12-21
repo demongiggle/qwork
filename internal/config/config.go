@@ -14,8 +14,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -33,7 +33,7 @@ type Agent struct {
 }
 
 // Provider selects the LLM backend.
-// Name: "echo" (no network, default), "openai", "ollama", "opencode-go".
+// Name is the stable ID. Type defaults to the ID for legacy entries.
 // Model: e.g. "gpt-5-mini" / "llama3.1".
 // APIKey: empty = use env (OPENAI_API_KEY for openai; ollama needs none).
 // APIKeyPath: file holding a single-line API key, read once at Load into
@@ -47,6 +47,9 @@ type Agent struct {
 // ollama sends think.
 type Provider struct {
 	Name          string
+	Type          string
+	DisplayName   string
+	APIKeyEnv     string
 	Model         string
 	APIKey        string
 	APIKeyPath    string
@@ -56,6 +59,8 @@ type Provider struct {
 
 // Config is the whole qwork.toml.
 type Config struct {
+	Path      string
+	source    string
 	ImageGen  ImageGen
 	Server    Server
 	Agent     Agent
@@ -108,6 +113,7 @@ func Load(path string) (Config, string, error) {
 		if err := applyKeySources(&cfg, filepath.Dir(path)); err != nil {
 			return Config{}, "", err
 		}
+		cfg.Path, cfg.source = path, string(data)
 		return cfg, path, nil
 	}
 	for _, p := range DefaultPaths() {
@@ -124,6 +130,7 @@ func Load(path string) (Config, string, error) {
 		if err := applyKeySources(&cfg, filepath.Dir(p)); err != nil {
 			return Config{}, "", err
 		}
+		cfg.Path, cfg.source = p, string(data)
 		return cfg, p, nil
 	}
 	if err := applyKeySources(&cfg, "."); err != nil {
@@ -156,6 +163,10 @@ func applyKeySources(cfg *Config, configDir string) error {
 		}
 		cfg.ImageGen.Providers[name] = p
 	}
+	return resolveChatKeys(cfg, configDir)
+}
+
+func resolveChatKeys(cfg *Config, configDir string) error {
 	if err := resolveProviderKey(&cfg.Provider, configDir); err != nil {
 		return err
 	}
@@ -168,6 +179,22 @@ func applyKeySources(cfg *Config, configDir string) error {
 }
 
 func resolveProviderKey(p *Provider, configDir string) error {
+	if p.APIKeyEnv != "" {
+		if p.APIKey != "" || p.APIKeyPath != "" {
+			return fmt.Errorf("provider %q: choose only one credential source", p.Name)
+		}
+		if p.APIKeyEnv == "-" {
+			return nil
+		}
+		if !envName.MatchString(p.APIKeyEnv) {
+			return fmt.Errorf("invalid api_key_env")
+		}
+		p.APIKey = strings.TrimSpace(os.Getenv(p.APIKeyEnv))
+		if p.APIKey == "" {
+			return fmt.Errorf("provider %q: missing API key environment variable", p.Name)
+		}
+		return nil
+	}
 	path := strings.TrimSpace(p.APIKeyPath)
 	if path == "" {
 		fillProviderKey(p)
@@ -381,7 +408,7 @@ func fillProviderKey(p *Provider) {
 	if p.APIKey != "" {
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(p.Name)) {
+	switch p.Backend() {
 	case "openai":
 		if k := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); k != "" {
 			p.APIKey = k
@@ -399,6 +426,18 @@ func fillProviderKey(p *Provider) {
 			p.APIKey = k
 		}
 	}
+}
+
+var envName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+var providerID = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
+
+func ValidID(id string) bool  { return providerID.MatchString(id) && providerName(id) == id }
+func (p Provider) ID() string { return providerName(p.Name) }
+func (p Provider) Backend() string {
+	if p.Type != "" {
+		return providerName(p.Type)
+	}
+	return p.ID()
 }
 
 func providerName(name string) string {
@@ -457,7 +496,7 @@ func parseInto(cfg *Config, data string) error {
 				}
 			case strings.HasPrefix(section, "providers."):
 				name := strings.TrimPrefix(section, "providers.")
-				if !slices.Contains([]string{"openai", "opencode-go", "ollama", "echo"}, name) {
+				if !ValidID(name) {
 					return fmt.Errorf("line %d: unknown provider %q", lineno+1, name)
 				}
 				cfg.Providers = append(cfg.Providers, Provider{Name: name})
@@ -479,6 +518,25 @@ func parseInto(cfg *Config, data string) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	entries := cfg.Providers
+	if sawDefault {
+		entries = append([]Provider{cfg.Provider}, entries...)
+	}
+	seen := map[string]bool{}
+	for _, p := range entries {
+		if seen[p.ID()] {
+			return fmt.Errorf("duplicate configured provider %q", p.ID())
+		}
+		seen[p.ID()] = true
+		if !ValidID(p.ID()) {
+			return fmt.Errorf("invalid provider ID %q", p.ID())
+		}
+		switch p.Backend() {
+		case "openai", "ollama", "opencode-go", "echo":
+		default:
+			return fmt.Errorf("unknown provider %q: specify a supported type", p.Name)
 		}
 	}
 	if cfg.Agent.MaxSteps <= 0 {
@@ -550,9 +608,16 @@ func applyProviderKey(p *Provider, section, key, val string, line int) error {
 	switch key {
 	case "name":
 		if section != "provider" {
-			return fmt.Errorf("line %d: [%s] already specifies its provider name", line, section)
+			p.DisplayName = value
+			return nil
 		}
 		p.Name = value
+	case "display_name":
+		p.DisplayName = value
+	case "type":
+		p.Type = value
+	case "api_key_env":
+		p.APIKeyEnv = value
 	case "model":
 		p.Model = value
 	case "base_url":

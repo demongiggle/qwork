@@ -80,7 +80,7 @@ func main() {
 		root         = flag.String("root", ".", "parent of workspace/, tmp/, tools/, and .qwork/sessions/ (default: launch directory)")
 		showVer      = flag.Bool("version", false, "print version")
 		cfgPath      = flag.String("config", "", "config file path (default ./qwork.toml)")
-		provFlag     = flag.String("provider", "", "provider override: echo/openai/ollama/opencode-go")
+		provFlag     = flag.String("provider", "", "provider ID or backend: echo/openai/ollama/opencode-go")
 		modelFlag    = flag.String("model", "", "model override")
 		serveFlag    = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
 		listenFlg    = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
@@ -152,6 +152,9 @@ func main() {
 		}
 		lease := openWorkspace(*root)
 		defer lease.Close()
+		if cfg.Path == "" {
+			cfg.Path = "qwork.toml"
+		}
 		runServe(cfg, *root, usedPath)
 		return
 	}
@@ -178,7 +181,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	provider, model, err := llm.NewProviderWithThinking(provName, model, cfg.Provider.APIKey, cfg.Provider.BaseURL, cfg.Provider.ThinkingLevel)
+	provider, model, err := llm.NewProviderWithThinking(cfg.Provider.Backend(), model, cfg.Provider.APIKey, cfg.Provider.BaseURL, cfg.Provider.ThinkingLevel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "provider:", err)
 		os.Exit(1)

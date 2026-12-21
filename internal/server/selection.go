@@ -37,6 +37,8 @@ type selectionState struct {
 }
 
 type providerEntry struct {
+	Type            string   `json:"type"`
+	DisplayName     string   `json:"display_name,omitempty"`
 	Name            string   `json:"name"`
 	DefaultModel    string   `json:"default_model"`
 	DefaultThinking string   `json:"default_thinking"`
@@ -52,8 +54,10 @@ type modelLookup struct {
 	err    error
 }
 
-// Provider entries are immutable after startup.
+// Catalog changes replace the entire slice. Existing turns keep their client.
 type webSettings struct {
+	catalogMu sync.RWMutex
+	config    config.Config
 	providers []providerEntry
 	path      string
 	mu        sync.RWMutex
@@ -62,7 +66,7 @@ type webSettings struct {
 }
 
 func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
-	settings := &webSettings{path: path, catalogs: make(map[string]*modelLookup)}
+	settings := &webSettings{config: cfg, path: path, catalogs: make(map[string]*modelLookup)}
 	for _, p := range append([]config.Provider{cfg.Provider}, cfg.Providers...) {
 		level, err := llm.NormalizeThinkingLevel(p.ThinkingLevel)
 		if err != nil {
@@ -70,18 +74,17 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		}
 		// Apply effort on each agent request. An empty selection must really
 		// omit effort, even if the initial configured choice was nonempty.
-		client, model, err := llm.NewProvider(p.Name, p.Model, p.APIKey, p.BaseURL)
+		client, model, err := llm.NewProvider(p.Backend(), p.Model, p.APIKey, p.BaseURL)
 		if err != nil {
 			return nil, err
 		}
-		name := client.Name()
+		name := p.ID()
 		if settings.entry(name) != nil {
 			return nil, fmt.Errorf("duplicate configured provider %q", name)
 		}
-		levels := []string{""}
-		switch name {
+		levels := backend(p.Backend()).Levels
+		switch p.Backend() {
 		case "ollama":
-			levels = append(levels, "off", "low", "medium", "high")
 			if level == "minimal" {
 				level = "low"
 			}
@@ -91,12 +94,11 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		case "echo":
 			level = ""
 		default:
-			levels = append(levels, "minimal", "low", "medium", "high", "xhigh")
 			if level == "off" {
 				level = ""
 			}
 		}
-		settings.providers = append(settings.providers, providerEntry{name, model, level, levels, client})
+		settings.providers = append(settings.providers, providerEntry{p.Backend(), p.DisplayName, name, model, level, levels, client})
 	}
 	first := settings.providers[0]
 	settings.state = selectionState{ConfirmImages: true, selection: selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, Recents: []modelChoice{}}
@@ -118,7 +120,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	settings.state.ConfirmImages = saved.ConfirmImages
 	for _, item := range saved.Recents {
 		entry := settings.entry(item.Provider)
-		if entry != nil && strings.TrimSpace(item.Model) != "" && (entry.Name != "echo" || item.Model == entry.DefaultModel) && !slices.Contains(settings.state.Recents, item) {
+		if entry != nil && strings.TrimSpace(item.Model) != "" && (entry.Type != "echo" || item.Model == entry.DefaultModel) && !slices.Contains(settings.state.Recents, item) {
 			settings.state.Recents = append(settings.state.Recents, item)
 			if len(settings.state.Recents) == 2 {
 				break
@@ -142,7 +144,7 @@ func (w *webSettings) validateSettings(s selection) error {
 	if p == nil {
 		return fmt.Errorf("unknown configured provider %q", s.Provider)
 	}
-	if strings.TrimSpace(s.Model) == "" || (p.Name == "echo" && s.Model != p.DefaultModel) {
+	if strings.TrimSpace(s.Model) == "" || (p.Type == "echo" && s.Model != p.DefaultModel) {
 		return fmt.Errorf("invalid model for %s", p.Name)
 	}
 	if !slices.Contains(p.Levels, s.ThinkingLevel) {
@@ -198,6 +200,8 @@ func (w *webSettings) fetchModels(p *providerEntry, lister llm.ModelLister, look
 }
 
 func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
+	s.settings.catalogMu.RLock()
+	defer s.settings.catalogMu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	p := s.settings.entry(r.PathValue("provider"))
 	if p == nil {
@@ -237,6 +241,10 @@ func (w *webSettings) save(s selection, image *string, confirmImages *bool) (sel
 			break
 		}
 	}
+	return w.persist(next)
+}
+
+func (w *webSettings) persist(next selectionState) (selectionState, error) {
 	f, err := os.CreateTemp(filepath.Dir(w.path), "selection-*.tmp")
 	if err != nil {
 		return selectionState{}, err
@@ -264,6 +272,8 @@ func (s *Server) ActiveSelection() (provider, model, thinking string) {
 }
 
 func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
+	s.settings.catalogMu.RLock()
+	defer s.settings.catalogMu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	var state selectionState
 	switch r.Method {
@@ -383,4 +393,11 @@ func (s *Server) applyImageChoice(reg *tools.Registry, choice string) {
 	cfg := s.cfg.ImageGen
 	cfg.Provider, _, _ = strings.Cut(s.activeImage(choice), "/")
 	reg.ConfigureImages(cfg)
+}
+
+func (w *webSettings) capture() (selectionState, llm.Provider, []string) {
+	w.catalogMu.RLock()
+	defer w.catalogMu.RUnlock()
+	choice := w.snapshot()
+	return choice, w.entry(choice.Provider).client, w.config.ProviderSecrets()
 }

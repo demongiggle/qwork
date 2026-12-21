@@ -55,6 +55,24 @@ thinking_level = ""
 # base_url = ""
 # thinking_level = ""
 
+# Each [providers.<id>] can select a backend independently. Use the ID
+# with -provider, or choose its display name in the web picker.
+# [providers.gpu-lab]
+# type = "ollama"
+# name = "Lab GPU"
+# base_url = "http://192.168.1.101:11434"
+# api_key_env = "-" # no authentication, even when OLLAMA_API_KEY is set
+#
+# [providers.work-go]
+# type = "opencode-go"
+# name = "Work Go"
+# api_key_env = "WORK_GO_KEY"
+#
+# [providers.personal-go]
+# type = "opencode-go"
+# name = "Personal Go"
+# api_key_path = "./keys/personal.key"
+
 # Optional image generation. Uncomment the selector and one provider block.
 # Model names below are examples. Use any compatible image model ID.
 # Set the corresponding environment variable before starting qwork, or set

@@ -391,6 +391,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("/providers.js", s.serveFile("web/providers.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/picker.js", s.serveFile("web/picker.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/rich.js", s.serveFile("web/rich.js", "text/javascript; charset=utf-8"))
 	katex, err := fs.Sub(webFS, "web/vendor/katex")
@@ -412,6 +413,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/update/install", s.handleUpdate)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
+	for _, pattern := range []string{"GET /api/provider-types", "GET /api/providers", "POST /api/providers", "PUT /api/providers/{id}", "DELETE /api/providers/{id}", "POST /api/providers/test"} {
+		s.mux.HandleFunc(pattern, s.manageProviders)
+	}
 	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	// Prefix route for /api/sessions/{id}[...].
@@ -771,7 +775,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	defer release()
-	choice := s.settings.snapshot()
+	choice, client, secrets := s.settings.capture()
 	s.applyImageChoice(sessionTools, choice.Image)
 	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
 	if err != nil {
@@ -835,8 +839,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	defer cancel()
 	defer s.finishRun(id)
 
-	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
-	ag.SetSensitiveValues(s.cfg.ProviderSecrets())
+	ag := agent.New(client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag.SetSensitiveValues(secrets)
 	ag.SetLogger(s.log)
 	ag.SetThinkingLevel(choice.ThinkingLevel)
 	ag.SetHistory(sess.Messages[:len(sess.Messages)-1])

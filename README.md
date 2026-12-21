@@ -65,7 +65,9 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 | `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` or an `api_key_path` key file |
 | `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
 
-Add named connections such as `[providers.ollama]` to make them available in the Web picker. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
+Open **Settings → Chat → Manage providers** or **Manage providers** in the model picker. Choose **Add provider**, give the connection a unique ID, and select its type. Use **Test connection** to discover models, then **Save**. Select the new connection in the picker to use it. Multiple Ollama servers, OpenCode Go accounts and OpenAI connections can coexist. Changes apply without a restart.
+
+The manager writes to `qwork.toml` or the file passed with `-config`. Prefer a key file or environment variable to avoid storing a plain-text key in that file. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
 
 ## Follow-up tabs
 

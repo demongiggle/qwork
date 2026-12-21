@@ -78,7 +78,9 @@ multi-select delete not yet done.
 
 Click the provider/model pill or press **Ctrl/Cmd+P** while composing. Choose a provider to use its configured default model and thinking level. Type in the model search and use the arrow keys and Enter to select a model. The two most recently selected models appear first when they match the provider and search. Click the thinking pill to open the picker directly at the current effort. Done, Escape, and a click outside dismiss the picker.
 
-List each connection once in `qwork.toml`, using `[provider]` for the startup default and `[providers.<name>]` for additional connections. The optional `model` sets a single default. The first time you open the picker for a provider, qwork fetches its model list. All chats and tabs share that result until the server exits. After restarting qwork, opening the picker fetches the list again. If the provider is unavailable, the default and current model remain usable and **Retry** tries discovery again. Echo is available offline.
+List each connection once in `qwork.toml`, using `[provider]` for the startup default and `[providers.<name>]` for additional connections. The optional `model` sets a single default. The first time you open the picker for a provider, qwork fetches its model list. All chats and tabs share that result until provider settings are saved or the server exits. After restarting qwork, opening the picker fetches the list again. If the provider is unavailable, the default and current model remain usable and **Retry** tries discovery again. Echo is available offline.
+
+Use **Manage providers** in the picker or Settings to add, edit, test or delete connections on localhost. Saving rewrites the affected provider section in the active configuration file and refreshes the catalog. If the file changed externally, restart before editing. A saved API key stays hidden. Select a credential source again when changing the endpoint. Deleting the active connection selects the default, with offline Echo available when the file has no providers left.
 
 The server saves each choice immediately in `.qwork/selection.json` under the workspace root. Other tabs refresh when focused. A saved choice takes precedence over the startup default while its provider is configured. Every send captures its settings for all model and tool rounds. **Default** lets the model choose its own reasoning effort. Ollama also offers **Off**. Echo has no thinking control. Available effort hints describe what the adapter sends, and individual model support depends on the endpoint.
 
@@ -120,12 +122,17 @@ If a model labels a scripted HTML page or a styled interactive fragment as `html
 
 ## HTTP API (same-origin, no auth, localhost only by default)
 
+Provider management requests require a loopback client and host, plus `X-Qwork-Approval: 1`. Writes and connection tests also require a matching `Origin`. The form sends `id`, `name`, `type`, `base_url`, `model`, `thinking_level`, `auth` and optionally `credential`. Choose `key`, `file` or `env` for a supplied credential, `none` for an unauthenticated server, or `keep` for an existing connection with the same endpoint.
+
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/` | web UI (embed) |
 | GET | `/app.js` `/style.css` | static assets (embed, `no-store`) |
 | GET | `/api/health` | `{ok, version, provider, model, time}` |
 | GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
+| GET | `/api/provider-types`, `/api/providers` | Backend defaults and capabilities, or editable connections without key values, paths or variable names |
+| POST | `/api/providers`, `/api/providers/test` | Add a connection or test model discovery without saving |
+| PUT, DELETE | `/api/providers/{id}` | Update or remove a connection |
 | GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
 | GET | `/api/update/status` | Running version, channel, last check, progress and pending restart. |
 | POST | `/api/update/check` | Find the latest eligible release. |
@@ -196,7 +203,7 @@ JSON (`Accept: application/json`) cancelled runs return `409` with the partial s
 - Config is read from `./qwork.toml` only (or an explicit `-config`); sessions are written to `./.qwork/` only.
 - Never reads/writes the home directory, `XDG_*`, or `%APPDATA%`. Any `UserHomeDir` state access is a bug.
 - `api_key` travels with the directory (constitution Article 6): `qwork.toml` is not committed to git, scrub keys before sharing.
-  With `api_key_path` the one-line key file is read once at startup and `qwork.toml` holds no secret (the key file itself still needs protection wherever it lives — only `qwork.toml` is gitignored by default, so ignore the key file yourself).
+  With `api_key_path` the one-line key file is read at startup and chat keys are reloaded on provider saves and `qwork.toml` holds no secret (the key file itself still needs protection wherever it lives — only `qwork.toml` is gitignored by default, so ignore the key file yourself).
   `/api/config` never returns the key or its path.
 - Listens on `127.0.0.1` by default. Exposing it is your explicit exception (change `listen`), at your own risk.
 - Same-origin, no auth: localhost is trusted by default; adding a token later requires amending the constitution.

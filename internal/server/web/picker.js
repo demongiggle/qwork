@@ -6,7 +6,7 @@ function createComposerPicker(api, onConfig) {
   const models = el("model-options");
   const modelPill = el("model-pill");
   const effortPill = el("effort-pill");
-  const names = {openai: "OpenAI", "opencode-go": "OpenCode Go", ollama: "Ollama", echo: "Echo"};
+
   const efforts = {
     "": ["Default", "Use the model’s default reasoning effort."],
     off: ["Off", "Request that the model skip thinking."],
@@ -92,6 +92,7 @@ function createComposerPicker(api, onConfig) {
       }));
     }
     for (const button of container.children) {
+      button.textContent = label(button.value);
       button.setAttribute("aria-pressed", String(button.value === active));
     }
   }
@@ -158,23 +159,23 @@ function createComposerPicker(api, onConfig) {
   function render() {
     const entry = config.providers.find(p => p.name === choice.provider);
     el("selection-pills").hidden = false;
-    el("pill-provider").textContent = names[entry.name];
+    el("pill-provider").textContent = providerLabel(entry);
     el("pill-model").textContent = choice.model;
-    modelPill.dataset.provider = entry.name;
-    modelPill.title = names[entry.name] + " / " + choice.model + " (Ctrl/Cmd+P)";
+    modelPill.dataset.provider = entry.type;
+    modelPill.title = providerLabel(entry) + " / " + choice.model + " (Ctrl/Cmd+P)";
     const [label, hint] = efforts[choice.thinking_level];
     effortPill.hidden = entry.thinking_levels.length < 2;
     effortPill.textContent = label;
     effortPill.setAttribute("aria-label", "Thinking level: " + label);
     effortPill.title = hint;
-    renderChoices(el("provider-options"), config.providers.map(p => p.name), entry.name, id => names[id], id => {
+    renderChoices(el("provider-options"), config.providers.map(p => p.name), entry.name, id => providerLabel(config.providers.find(p => p.name === id)), id => {
       if (id === choice.provider) return;
       const p = config.providers.find(p => p.name === id);
       search.value = "";
       cursor = -1;
       choose({provider: id, model: p.default_model, thinking_level: p.default_thinking});
     });
-    if (dialog.open && entry.name !== "echo" && listing?.provider !== entry.name) {
+    if (dialog.open && entry.type !== "echo" && listing?.provider !== entry.name) {
       loadModels(entry);
     } else {
       renderModels(entry);
@@ -218,6 +219,14 @@ function createComposerPicker(api, onConfig) {
   });
   window.addEventListener("resize", () => { if (dialog.open) position(); });
   el("retry-models").onclick = () => loadModels(config.providers.find(p => p.name === choice.provider));
+  el("manage-providers").onclick = async () => {
+    await pending;
+    manageProviders(api, async () => {
+      listing = null;
+      search.value = "";
+      await refresh();
+    });
+  };
   modelPill.onclick = () => open();
   effortPill.onclick = () => open(true);
   el("picker-done").onclick = () => {

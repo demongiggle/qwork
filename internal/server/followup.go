@@ -186,7 +186,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, 500, errors.New("could not prepare session tools"))
 		return
 	}
-	choice := s.settings.snapshot()
+	choice, client, secrets := s.settings.capture()
 	s.applyImageChoice(sessionTools, choice.Image)
 	sessionTools.BindImageHistory(history)
 
@@ -200,11 +200,11 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, 500, err)
 		return
 	}
-	ag := agent.New(s.settings.entry(choice.Provider).client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
+	ag := agent.New(client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
 	baseLen := len(ag.Messages())
 	ag.SetThinkingLevel(choice.ThinkingLevel)
-	ag.SetSensitiveValues(s.cfg.ProviderSecrets())
+	ag.SetSensitiveValues(secrets)
 	ag.SetLogger(s.log)
 
 	start := time.Now()

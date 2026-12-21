@@ -1278,7 +1278,7 @@ function setupSettings(api, picker, version) {
     model.replaceChildren(...[...new Set([selected, p.default_model])].map(id => new Option(id, id)));
     const hint = field("discovery");
     hint.textContent = "";
-    if (p.name === "echo") return;
+    if (p.type === "echo") return;
     hint.textContent = "Loading available models…";
     try {
       const ids = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models")).json();
@@ -1292,6 +1292,14 @@ function setupSettings(api, picker, version) {
   }
 
   provider.onchange = loadProvider;
+  field("manage").onclick = () => manageProviders(api, async () => {
+    await picker.refresh();
+    config = await (await api("/api/config")).json();
+    const previous = provider.value;
+    provider.replaceChildren(...config.providers.map(p => new Option(providerLabel(p), p.name)));
+    provider.value = config.providers.some(p => p.name === previous) ? previous : config.provider;
+    await loadProvider();
+  });
   const theme = qworkThemes.picker();
   const button = document.getElementById("btn-settings");
   button.onclick = () => { location.hash = "settings"; };
@@ -1317,7 +1325,7 @@ function setupSettings(api, picker, version) {
       if (ticket !== loading) return;
       config = next;
       field("debug").checked = document.documentElement.classList.contains("tool-debug");
-      provider.replaceChildren(...config.providers.map(p => new Option(names[p.name] || p.name, p.name)));
+      provider.replaceChildren(...config.providers.map(p => new Option(providerLabel(p), p.name)));
       provider.value = config.provider;
       image.replaceChildren(new Option("Off", "off"), ...config.image_options.map(id => {
         const split = id.indexOf("/");

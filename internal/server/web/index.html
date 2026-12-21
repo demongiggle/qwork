@@ -118,7 +118,7 @@
           <p id="effort-hint"></p>
         </section>
         <p id="selection-error" role="alert"></p>
-        <div class="picker-footer"><button type="button" id="picker-done">Done</button></div>
+        <div class="picker-footer"><button type="button" id="manage-providers">Manage providers</button><button type="button" id="picker-done">Done</button></div>
       </dialog>
     </footer>
     <div id="hint"><span id="image-state" hidden>Image generation enabled</span>Find uploads and results in Files. Save finished work to Vault.</div>
@@ -163,6 +163,7 @@
         </section>
         <section>
           <h2>Chat</h2>
+          <button type="button" id="settings-manage">Manage providers</button>
           <label>Provider<select id="settings-provider"></select></label>
           <label>Model<select id="settings-model"></select></label>
           <p id="settings-discovery" role="status"></p>
@@ -229,6 +230,25 @@
 <script src="/vault.js"></script>
 <script src="/katex-0.19.1.min.js"></script>
 <script src="/rich.js"></script>
+<dialog id="provider-manager" aria-labelledby="pm-title">
+  <header><h2 id="pm-title">Manage providers</h2><button type="button" id="pm-close">Close</button></header>
+  <div id="pm-list"></div>
+  <form id="pm-form" hidden autocomplete="off">
+    <label>Provider type<select id="pm-type"></select></label>
+    <label>Provider ID<input id="pm-id" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" placeholder="work-go" title="Use lowercase letters, digits, underscores or hyphens. Start with a letter or digit."></label>
+    <label>Display name<input id="pm-name" placeholder="Work account"></label>
+    <label>Base URL<input id="pm-url" type="url"></label>
+    <label>Authentication<select id="pm-auth"></select></label>
+    <label><span id="pm-source"></span><input id="pm-credential" autocomplete="new-password"></label>
+    <small id="pm-hint"></small>
+    <label>Default model<input id="pm-model" list="pm-models"></label>
+    <datalist id="pm-models"></datalist>
+    <label>Thinking level<select id="pm-level"></select></label>
+    <footer><button type="button" id="pm-test">Test connection</button><button type="button" id="pm-cancel">Cancel</button><button id="pm-save">Save</button></footer>
+  </form>
+  <p id="pm-status" role="status"></p>
+</dialog>
+<script src="/providers.js"></script>
 <script src="/picker.js"></script>
 <script src="/followup.js"></script>
 <script src="/app.js"></script>
