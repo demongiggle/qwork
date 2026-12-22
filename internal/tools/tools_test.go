@@ -506,3 +506,17 @@ func TestForSessionIsolationAndCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestReusableToolPathAlias(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if err := os.WriteFile(filepath.Join(r.ToolsDir(), "script.py"), []byte("print(1)"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.read("$QWORK_TOOLS_DIR/script.py", 1, 1); err != nil || !strings.Contains(got, "print(1)") {
+		t.Fatal(got, err)
+	}
+	if root, _, err := r.openPath("$QWORK_TOOLS_DIR/../outside"); err == nil {
+		root.Close()
+		t.Fatal("tool path escaped")
+	}
+}

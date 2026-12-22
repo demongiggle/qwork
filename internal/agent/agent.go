@@ -16,7 +16,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -40,6 +39,7 @@ type Agent struct {
 	model          string
 	thinkingLevel  string
 	secretReplacer *strings.Replacer
+	onThinking     func()
 	approveTool    ToolApprover
 	tools          Toolset
 	out            io.Writer
@@ -70,6 +70,9 @@ func (a *Agent) SetLogger(l *qlog.Logger) { a.log = l }
 
 // SetThinkingLevel sets the request hint for every model call made by this agent.
 func (a *Agent) SetThinkingLevel(level string) { a.thinkingLevel = level }
+
+// SetThinkingObserver reports the first reasoning chunk of each model call.
+func (a *Agent) SetThinkingObserver(f func()) { a.onThinking = f }
 
 // SetToolObserver registers start/end callbacks for tool execution.
 // Used by the web server to stream tool activity; CLI leaves it nil.
@@ -199,9 +202,8 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	}
 	a.messages = append(a.messages, message)
 
-	var lastKey string
-	consecutive := 0
-	denied := map[string]bool{}
+	guard := toolGuard{denied: make(map[string]bool)}
+	var cache redactionCache
 	for step := 0; step < a.MaxSteps(); step++ {
 		if err := ctx.Err(); err != nil {
 			a.log.Agentf("abort ctx step=%d/%d err=%v took=%s", step+1, maxSteps, err, time.Since(runStart).Round(time.Millisecond))
@@ -214,7 +216,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			}
 			a.applySteering(false)
 		}
-		req := a.buildRequest()
+		req := a.buildRequest(&cache)
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()
 		resp, err := a.provider.Complete(ctx, req, onText)
@@ -225,7 +227,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			a.log.Agentf("abort step=%d/%d provider error took=%s", step+1, maxSteps, time.Since(runStart).Round(time.Millisecond))
 			return "", err
 		}
-		usage := formatUsage(resp.Usage)
+		usage := formatUsage(resp.Usage) + resp.Timings.String()
 		a.log.Providerf("done model=%s step=%d/%d took=%s reply=%dchars toolcalls=%d%s",
 			a.model, step+1, maxSteps, provTook, len(resp.Message.Content), len(resp.Message.ToolCalls), usage)
 		msg := resp.Message
@@ -250,63 +252,14 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			return final, nil
 		}
 
-		// Execute tools sequentially (qcode parallelizes later; v0.1 keeps order).
 		var pendingImages []llm.Image
-		for _, tc := range msg.ToolCalls {
-			if a.steering.pendingUpdate() {
-				// Preserve protocol pairing without showing an unexecuted tool as completed.
-				a.messages = append(a.messages, llm.Message{
-					Role: "tool", ToolCallID: tc.ID, Name: tc.Name, Internal: true,
-					Content: "Skipped because the user provided new instructions.",
-				})
-				continue
+		for calls := msg.ToolCalls; len(calls) > 0; {
+			n := a.batchSize(calls)
+			for _, result := range a.runBatch(ctx, calls[:n], &guard) {
+				a.messages = append(a.messages, result.message)
+				pendingImages = append(pendingImages, result.images...)
 			}
-			key := tc.Name + "\x00" + string(canonicalArgs(tc.Arguments))
-			if key != lastKey {
-				lastKey = key
-				consecutive = 0
-			}
-			consecutive++
-			argsPreview := qlog.Preview(string(tc.Arguments), 300)
-			if strings.TrimSpace(string(tc.Arguments)) == "" {
-				argsPreview = "{}"
-			}
-			a.log.Toolf("start name=%s id=%s args=%s", tc.Name, tc.ID, argsPreview)
-			if a.onToolStart != nil {
-				a.onToolStart(tc)
-			}
-			toolStart := time.Now()
-			var res llm.ToolResult
-			var err error
-			if consecutive > maxIdenticalToolCalls {
-				err = fmt.Errorf("skipped %q after %d consecutive calls with identical arguments. Use the previous result, change approach, or give the final answer", tc.Name, maxIdenticalToolCalls)
-			} else if denied[key] {
-				err = errToolDenied
-			} else {
-				res, err = a.executeTool(ctx, tc)
-				if errors.Is(err, errToolDenied) {
-					denied[key] = true
-				}
-			}
-			if err != nil {
-				res = llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "error: " + err.Error(), IsError: true}
-			}
-			toolTook := time.Since(toolStart).Round(time.Millisecond)
-			a.log.Toolf("end name=%s id=%s ok=%t took=%s bytes=%d preview=%q",
-				tc.Name, tc.ID, !res.IsError, toolTook, len(res.Content), qlog.Preview(res.Content, 200))
-			if a.onToolEnd != nil {
-				a.onToolEnd(tc, res)
-			}
-			a.messages = append(a.messages, llm.Message{
-				Role:       "tool",
-				Content:    res.Content,
-				Name:       res.Name,
-				ToolCallID: res.ToolCallID,
-				Snapshot:   res.Snapshot,
-			})
-			if !res.IsError && len(res.Images) > 0 {
-				pendingImages = append(pendingImages, res.Images...)
-			}
+			calls = calls[n:]
 		}
 		// Images cannot ride on a tool-role message for OpenAI-compatible
 		// providers, so attach them as a user turn before the next model round.
@@ -323,7 +276,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 	return "", fmt.Errorf("reached max %d model steps; say \"continue\" or raise maxsteps", a.MaxSteps())
 }
 
-func (a *Agent) buildRequest() llm.Request {
+func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	msgs := append([]llm.Message(nil), a.messages...)
 	_, guarded := a.tools.(ApprovalPolicy)
 	var catalog string
@@ -356,8 +309,7 @@ func (a *Agent) buildRequest() llm.Request {
 				sb.WriteString(tmpDir)
 			}
 			if toolsDir != "" {
-				sb.WriteString("\n- Reusable tools (QWORK_TOOLS_DIR): ")
-				sb.WriteString(toolsDir)
+				sb.WriteString("\n- Reusable tools: use $QWORK_TOOLS_DIR/filename in file tools and the QWORK_TOOLS_DIR environment variable in shell.")
 			}
 			msgs[0].Content = sb.String()
 		}
@@ -382,7 +334,7 @@ func (a *Agent) buildRequest() llm.Request {
 	if catalog != "" {
 		msgs = slices.Insert(msgs, 1, llm.Message{Role: "user", Content: catalog})
 	}
-	a.redactMessages(msgs)
+	a.redactMessages(msgs, cache)
 	if guarded {
 		for i := range msgs {
 			if msgs[i].Role == "tool" {
@@ -396,6 +348,7 @@ func (a *Agent) buildRequest() llm.Request {
 	return llm.Request{
 		Model:          a.model,
 		ThinkingLevel:  a.thinkingLevel,
+		OnThinking:     a.onThinking,
 		PromptCacheKey: a.chatCacheKey(a.provider.Name(), a.model),
 		Messages:       msgs,
 		Tools:          a.tools.EnabledSchemas(),

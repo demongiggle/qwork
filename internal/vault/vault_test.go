@@ -99,3 +99,35 @@ func TestPortableNamesAndLocks(t *testing.T) {
 		t.Fatal("exclusive lease during shared use")
 	}
 }
+
+func TestLargeSnapshotChecksBothCopies(t *testing.T) {
+	v, e := New(t.TempDir())
+	check(t, e)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "large")
+	data := make([]byte, 1<<20)
+	check(t, os.WriteFile(path, data, 0600))
+	info, e := os.Stat(path)
+	check(t, e)
+	a, e := v.Capture("main", dir, "prompt")
+	check(t, e)
+	c, e := v.Read()
+	check(t, e)
+	obj := v.object(c.Revisions[a.Files["large"]].Hash)
+	data[0] = 1
+	check(t, os.WriteFile(obj, data, 0600))
+	b, e := v.Capture("main", dir, "reply")
+	check(t, e)
+	repaired, e := os.ReadFile(obj)
+	check(t, e)
+	if repaired[0] != 0 || b.Files["large"] != a.Files["large"] {
+		t.Fatal("corrupted object not repaired")
+	}
+	check(t, os.WriteFile(path, data, 0600))
+	check(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	next, e := v.Capture("main", dir, "prompt")
+	check(t, e)
+	if next.Files["large"] == a.Files["large"] {
+		t.Fatal("same-size edit with original mtime missed")
+	}
+}

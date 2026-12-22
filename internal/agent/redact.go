@@ -47,14 +47,18 @@ func (a *Agent) redactText(s string) string {
 		s = a.secretReplacer.Replace(s)
 	}
 	s = privateKey.ReplaceAllString(s, redacted)
-	s = assignment.ReplaceAllStringFunc(s, func(match string) string {
-		parts := assignment.FindStringSubmatch(match)
-		value := parts[2]
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
-			return parts[1] + value[:1] + redacted + value[:1]
-		}
-		return parts[1] + redacted
-	})
+	// All assignment matches require a literal separator. Avoid the expensive
+	// credential-key expression on plain prose without one.
+	if strings.ContainsAny(s, ":=") {
+		s = assignment.ReplaceAllStringFunc(s, func(match string) string {
+			parts := assignment.FindStringSubmatch(match)
+			value := parts[2]
+			if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
+				return parts[1] + value[:1] + redacted + value[:1]
+			}
+			return parts[1] + redacted
+		})
+	}
 	s = authorization.ReplaceAllString(s, `${1}`+redacted)
 	return keyToken.ReplaceAllString(s, redacted)
 }
@@ -115,18 +119,42 @@ func (a *Agent) redactArguments(raw json.RawMessage) json.RawMessage {
 	return safe
 }
 
+// Cache only within a run. Key by exact input so changed attachment metadata,
+// tool catalogs, steering and updated credentials always take effect.
+type redactionCache struct {
+	replacer  *strings.Replacer
+	content   map[string]string
+	arguments map[string]string
+}
+
 // redactMessages only changes the transient outbound copy, not local history.
-func (a *Agent) redactMessages(msgs []llm.Message) {
+func (a *Agent) redactMessages(msgs []llm.Message, cache *redactionCache) {
+	if cache.content == nil || cache.replacer != a.secretReplacer {
+		*cache = redactionCache{a.secretReplacer, make(map[string]string), make(map[string]string)}
+	}
 	for i := range msgs {
 		m := &msgs[i]
-		m.Content = a.redactContent(m.Content)
+		safe, ok := cache.content[m.Content]
+		if !ok {
+			safe = a.redactContent(m.Content)
+			cache.content[m.Content] = safe
+		}
+		m.Content = safe
 		m.Attachments = slices.Clone(m.Attachments)
 		for j := range m.Attachments {
 			m.Attachments[j] = a.redactText(m.Attachments[j])
 		}
 		m.ToolCalls = slices.Clone(m.ToolCalls)
 		for j := range m.ToolCalls {
-			m.ToolCalls[j].Arguments = a.redactArguments(m.ToolCalls[j].Arguments)
+			args := m.ToolCalls[j].Arguments
+			clean, ok := cache.arguments[string(args)]
+			if !ok {
+				clean = string(a.redactArguments(args))
+				cache.arguments[string(args)] = clean
+			}
+			if args != nil {
+				m.ToolCalls[j].Arguments = json.RawMessage(clean)
+			}
 		}
 	}
 }

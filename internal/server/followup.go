@@ -232,6 +232,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	send("branch_id", branch.ID)
 
 	imageModel := sessionTools.ImageModel()
+	ag.SetThinkingObserver(func() { sendObj(map[string]bool{"thinking": true}) })
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			sendObj(map[string]any{"tool_start": map[string]any{

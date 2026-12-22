@@ -888,10 +888,10 @@ function setToolDebug(enabled) {
     const user = document.createElement("div");
     renderPrompt(user, prompt, "you");
     showSentFiles(user, files.map(entry => entry.file.name), id, files);
-    const thinking = document.createElement("div");
-    thinking.className = "msg assistant thinking";
-    thinking.textContent = "Thinking…";
-    view.append(user, thinking);
+    const waiting = document.createElement("div");
+    waiting.className = "msg assistant waiting";
+    waiting.textContent = "Waiting for a response…";
+    view.append(user, waiting);
     msgsEl.scrollTop = msgsEl.scrollHeight;
 
     function scrollToLatest() {
@@ -900,13 +900,15 @@ function setToolDebug(enabled) {
     let live = null;
     let text = "";
     let frame = 0;
-    let tool = null;
+    const activeTools = [];
     const shownImages = new Set();
     function stopActiveTool(state, payload = null) {
-      if (!tool) return;
-      const cur = tool;
-      tool = null;
-      finishToolCard(cur, state, payload, id, shownImages);
+      // Tool results arrive in proposal order, including parallel reads.
+      while (activeTools.length) {
+        const cur = activeTools.shift();
+        finishToolCard(cur, state, payload, id, shownImages);
+        if (payload) break;
+      }
     }
     function paint() {
       frame = 0;
@@ -923,7 +925,7 @@ function setToolDebug(enabled) {
     }
     function appendDelta(delta) {
       if (!live) {
-        thinking.remove();
+        waiting.remove();
         live = document.createElement("div");
         live.className = "msg assistant";
         live.innerHTML = '<div class="role">assistant · streaming</div><div class="body"></div>';
@@ -997,29 +999,33 @@ function setToolDebug(enabled) {
           if (!data) continue;
           let payload = {};
           try { payload = JSON.parse(data); } catch {}
-          if (ev === "steer") {
+          if (ev === "thinking") {
+            waiting.textContent = "Thinking…";
+          } else if (ev === "steer") {
             run.steering?.applied();
             finishBubble();
             const instruction = document.createElement("div");
             renderPrompt(instruction, payload.prompt, "you · steer");
-            view.append(instruction, thinking);
+            waiting.textContent = "Waiting for a response…";
+            view.append(instruction, waiting);
             scrollToLatest();
           } else if (ev === "delta") {
             appendDelta(payload.delta);
           } else if (ev === "tool_start") {
             finishBubble();
-            stopActiveTool("done");
-            try { thinking.remove(); } catch {}
-            tool = startToolCard(payload);
+            waiting.textContent = "Waiting for a response…";
+            try { waiting.remove(); } catch {}
+            const tool = startToolCard(payload);
+            activeTools.push(tool);
             appendTool(view, tool);
             scrollToLatest();
           } else if (ev === "tool_approval") {
-            if (attachToolApproval(tool, id, payload)) {
+            if (attachToolApproval(activeTools[0], id, payload)) {
               scrollToLatest();
             }
-          } else if (ev === "tool_end" && tool) {
+          } else if (ev === "tool_end" && activeTools.length) {
             stopActiveTool(payload.ok ? "done" : "failed", payload);
-            view.appendChild(thinking);
+            if (!activeTools.length) view.appendChild(waiting);
             scrollToLatest();
           } else if (ev === "done") {
             donePayload = payload;
@@ -1041,7 +1047,7 @@ function setToolDebug(enabled) {
       }
       finishBubble();
       stopActiveTool(wasCancelled ? "cancelled" : "done");
-      try { thinking.remove(); } catch {}
+      try { waiting.remove(); } catch {}
       if (wasCancelled) {
         // Server stopped mid-run and saved a partial transcript.
         // Render what we have, then mark it clearly as cancelled.
@@ -1072,7 +1078,7 @@ function setToolDebug(enabled) {
       finishBubble();
       const aborted = e?.name === "AbortError" || controller.signal.aborted;
       stopActiveTool(aborted ? "cancelled" : "failed");
-      try { thinking.remove(); } catch {}
+      try { waiting.remove(); } catch {}
       if (!accepted) {
         if (!outgoing.text && !outgoing.files.length) {
           outgoing.text = prompt;

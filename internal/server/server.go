@@ -1029,6 +1029,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	defer stopPing()
 
 	userMessage := sess.Messages[len(sess.Messages)-1]
+	ag.SetThinkingObserver(func() { send("thinking", true) })
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": sessionTools.ImageModel()})

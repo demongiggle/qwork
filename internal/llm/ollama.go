@@ -160,7 +160,7 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 		}
 		// Some gateways return a single application/json reply even when asked to stream.
 		allowSingle := onText == nil || strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")
-		result, busy, err := readOllamaResponse(resp.Body, onText, allowSingle)
+		result, busy, err := readOllamaResponse(resp.Body, onText, allowSingle, req.OnThinking)
 		resp.Body.Close()
 		if busy != "" {
 			lastErr = fmt.Errorf("ollama: %s", busy)
@@ -180,17 +180,40 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 	return Response{}, lastErr
 }
 
+// ProviderTimings holds optional Ollama durations in nanoseconds.
+type ProviderTimings struct {
+	Load       *time.Duration `json:"load_duration"`
+	Prompt     *time.Duration `json:"prompt_eval_duration"`
+	Generation *time.Duration `json:"eval_duration"`
+}
+
+func (t ProviderTimings) String() string {
+	var out strings.Builder
+	if t.Load != nil {
+		fmt.Fprintf(&out, " load=%s", *t.Load)
+	}
+	if t.Prompt != nil {
+		fmt.Fprintf(&out, " prompt_eval=%s", *t.Prompt)
+	}
+	if t.Generation != nil {
+		fmt.Fprintf(&out, " generation=%s", *t.Generation)
+	}
+	return out.String()
+}
+
 // A busy error before any output is safe for Complete to retry.
-func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool) (Response, string, error) {
+func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool, onThinking func()) (Response, string, error) {
 	decoder := json.NewDecoder(r)
 	var text strings.Builder
 	out := Message{Role: "assistant"}
 	for {
 		var wire struct {
+			ProviderTimings
 			Done    *bool `json:"done"`
 			Message struct {
 				Role      string `json:"role"`
 				Content   string `json:"content"`
+				Thinking  string `json:"thinking"`
 				ToolCalls []struct {
 					Function struct {
 						Name      string          `json:"name"`
@@ -216,6 +239,10 @@ func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool) (R
 		}
 		if wire.Message.Role != "" {
 			out.Role = wire.Message.Role
+		}
+		if wire.Message.Thinking != "" && onThinking != nil && text.Len() == 0 {
+			onThinking()
+			onThinking = nil
 		}
 		if delta := wire.Message.Content; delta != "" {
 			text.WriteString(delta)
@@ -260,6 +287,6 @@ func readOllamaResponse(r io.Reader, onText StreamCallback, allowSingle bool) (R
 				OutputTokens: wire.EvalCount,
 			})
 		}
-		return Response{Message: out, Usage: usage}, "", nil
+		return Response{Message: out, Usage: usage, Timings: wire.ProviderTimings}, "", nil
 	}
 }

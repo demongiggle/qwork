@@ -86,7 +86,11 @@ Prompt cache (ported from qcode frozen policy): chat routes rely on implicit pre
 
 ## Agent + tools
 
-Loop per prompt: up to `max_steps` (default 32) model turns. Same tool+args 3x aborts. Missing tool IDs backfilled `call_<step>_<idx>`. Tools run sequentially.
+Each prompt gets up to `max_steps` model calls (default 32). After three consecutive identical tool calls, qwork skips further repeats and gives the model a chance to recover. Missing tool IDs use `call_<step>_<idx>`. Up to four adjacent `read`, `web_fetch` and `web_search` calls can run concurrently. Results retain proposal order. Other tools and approval requests run individually.
+
+Within a turn, qwork reuses redacted copies of unchanged messages and tool arguments. The system prompt uses the stable `$QWORK_TOOLS_DIR/filename` alias for file tools. It resolves inside the current pinned tools directory, so its random path no longer changes the prompt prefix.
+
+Ollama streams show “Thinking…” only when the model sends a nonempty thinking field. The provider discards the reasoning text and sends only a status flag to the UI. Provider logs include `load`, `prompt_eval` and `generation` durations when Ollama reports them.
 
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
@@ -127,7 +131,7 @@ PUT  /api/config                 select provider, model and thinking_level for w
 GET  POST /api/sessions           list newest-first / create
 GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]; DELETE also removes workspace/{id}/ & tmp/{id}/
 POST /api/sessions/{id}/rename
-POST /api/sessions/{id}/chat      Accept: text/event-stream -> delta/tool_start/tool_end/done/error
+POST /api/sessions/{id}/chat      Accept: text/event-stream -> thinking/delta/tool_start/tool_end/done/error
                                   Accept: application/json or ?stream=0 -> full session JSON
 GET  /api/sessions/{id}/media/... serve session workspace media (supports byte ranges)
 GET  /api/sessions/{id}/files/... download any regular file from session workspace

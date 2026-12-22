@@ -169,6 +169,7 @@ func TestWebSelectionDuringToolRun(t *testing.T) {
 			fmt.Fprintln(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read","arguments":{"path":"missing.txt"}}}]},"done":true}`)
 			return
 		}
+		fmt.Fprintln(w, `{"message":{"role":"assistant","thinking":"private trace"},"done":false}`)
 		fmt.Fprintln(w, `{"message":{"role":"assistant","content":"first model finished"},"done":true}`)
 	}))
 	defer ollama.Close()
@@ -207,6 +208,9 @@ func TestWebSelectionDuringToolRun(t *testing.T) {
 	req.Header.Set("Accept", "text/event-stream")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "event: thinking") || strings.Contains(w.Body.String(), "private trace") {
+		t.Fatalf("expected only reasoning status in stream: %s", w.Body)
+	}
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: done") || !strings.Contains(w.Body.String(), "first model finished") || calls != 2 {
 		t.Fatalf("first run %d calls=%d: %s", w.Code, calls, w.Body)
 	}

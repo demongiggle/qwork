@@ -483,11 +483,17 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 	if !sawEmptyCatalog {
 		t.Fatal("empty catalog should not add a message")
 	}
-	if system := p.last.Messages[0].Content; !strings.Contains(system, toolsDir) || strings.Contains(system, ts.summary) {
+	if system := p.last.Messages[0].Content; strings.Contains(system, toolsDir) || !strings.Contains(system, "$QWORK_TOOLS_DIR/") || strings.Contains(system, ts.summary) {
 		t.Fatalf("the system message should contain tool location, not catalog data: %s", system)
 	}
 	if catalog := p.last.Messages[1]; catalog.Role != "user" || !strings.Contains(catalog.Content, ts.summary) {
 		t.Fatalf("updated catalog missing from reference message: %+v", catalog)
+	}
+
+	// A new turn pins a different directory without changing the system prefix.
+	ts.toolsDir = filepath.Join(ts.tmpDir, "tools-next")
+	if a.buildRequest(&redactionCache{}).Messages[0].Content != p.last.Messages[0].Content {
+		t.Fatal("changing the pinned tools directory changed the system prefix")
 	}
 
 	// Stored transcript stays portable: no runtime paths or catalog snapshot leaked.

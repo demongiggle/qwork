@@ -50,9 +50,10 @@ type Tool struct {
 
 // Request is what the agent sends to the model each turn.
 type Request struct {
-	Model    string
-	Messages []Message
-	Tools    []Tool
+	OnThinking func() `json:"-"` // Status only, never reasoning text.
+	Model      string
+	Messages   []Message
+	Tools      []Tool
 	// ThinkingLevel optionally overrides the provider default for this turn.
 	// Empty = use provider default. Values: off/minimal/low/medium/high/xhigh.
 	ThinkingLevel string
@@ -127,9 +128,10 @@ func (u *Usage) IsAbsent() bool {
 
 // Response is what the provider returns for one turn.
 type Response struct {
-	Message    Message `json:"message"`
-	Usage      *Usage  `json:"usage,omitempty"`
-	ResponseID string  `json:"response_id,omitempty"`
+	Timings    ProviderTimings `json:"-"`
+	Message    Message         `json:"message"`
+	Usage      *Usage          `json:"usage,omitempty"`
+	ResponseID string          `json:"response_id,omitempty"`
 }
 
 // ToolResult is one tool execution result fed back to the model.

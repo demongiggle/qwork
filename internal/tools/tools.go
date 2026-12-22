@@ -290,19 +290,19 @@ func strArrayParam(desc string) map[string]any {
 
 func (r *Registry) Schemas() []llm.Tool {
 	schemas := []llm.Tool{
-		{Name: "read", Description: "Read a file in the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
+		{Name: "read", Description: "Read lines from a file.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
+				"path":   strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "write", Description: "Create or overwrite a file in the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory.", Parameters: map[string]any{
+		{Name: "write", Description: "Create or overwrite a file.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
+				"path":    strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
@@ -317,7 +317,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run a command in the active workspace with temporary files directed to TMPDIR and QWORK_TOOLS_DIR pointing to the pinned tools directory. Returns combined output (truncated).", Parameters: map[string]any{
+		{Name: "shell", Description: "Run in the workspace with TMPDIR and QWORK_TOOLS_DIR set. Returns truncated combined output.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -339,21 +339,21 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"query"},
 		}},
-		{Name: "view_image", Description: "Load a PNG, JPEG, WEBP, or GIF image from the active workspace, scratch (TMPDIR), or turn-local reusable tools (QWORK_TOOLS_DIR) directory so you can inspect it.", Parameters: map[string]any{
+		{Name: "view_image", Description: "Inspect a PNG, JPEG, WEBP or GIF.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("Path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
+				"path": strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "preview_html", Description: "Render a workspace HTML file in a headless browser and return its screenshot plus JavaScript errors in one result. On errors, use the reported file/line/column excerpt or a targeted read(path, offset, limit), apply the correction with edit, then preview again. If no browser is available the tool reports that directly.", Parameters: map[string]any{
+		{Name: "preview_html", Description: "Preview local HTML in a headless browser. Inspect the screenshot and JS errors, edit and retry as needed.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": strParam("HTML file path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
 			},
 			"required": []string{"path"},
 		}},
-		{Name: "save_tool", Description: "Save or update a tested, parameterized reusable script in the shared tools directory for future turns and record its metadata in manifest.json so similar future requests can reuse it across chats.", Parameters: map[string]any{
+		{Name: "save_tool", Description: "Publish a tested, parameterized script for reuse across chats.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name":        strParam("Script filename inside tools/ (e.g. stock_quote.py, parse_csv.sh). Letters, digits, '.', '_', '-' only."),
@@ -364,7 +364,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"name", "description", "usage", "content"},
 		}},
-		{Name: "delete_tool", Description: "Remove an obsolete or broken saved script from the shared tools directory for future turns and prune its entry from manifest.json.", Parameters: map[string]any{
+		{Name: "delete_tool", Description: "Delete an obsolete shared script for future turns.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name": strParam("Filename (or unique stem) of the saved tool in tools/ to delete."),
@@ -504,6 +504,13 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	if p == "" {
 		return nil, "", fmt.Errorf("path is required")
+	}
+	if rel, ok := strings.CutPrefix(p, "$QWORK_TOOLS_DIR/"); ok {
+		if !filepath.IsLocal(rel) {
+			return nil, "", fmt.Errorf("invalid reusable tool path")
+		}
+		root, err := openCheckedRoot(r.tools)
+		return root, rel, err
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(r.workspace.path, p)
@@ -714,4 +721,13 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 	}
 	r.mu.RUnlock()
 	return dirs.ForSession(id)
+}
+
+// ParallelRead lists operations safe to run together on a session registry.
+func (r *Registry) ParallelRead(name string) bool {
+	switch name {
+	case "read", "web_fetch", "web_search":
+		return true
+	}
+	return false
 }

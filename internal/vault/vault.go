@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -198,28 +199,52 @@ func (v *Store) Open(r Revision) (*os.File, error) {
 	return os.Open(v.object(r.Hash))
 }
 
-func (v *Store) ingest(f *os.File) (string, int64, error) {
+// Check the stored bytes even for unchanged files. A matching size or
+// timestamp alone cannot establish that either copy is intact.
+func (v *Store) verifyObject(hash string) (bool, error) {
+	obj, err := v.Open(Revision{Hash: hash})
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer obj.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, obj); err != nil {
+		return false, err
+	}
+	return hex.EncodeToString(h.Sum(nil)) == hash, nil
+}
+
+func (v *Store) ingest(f *os.File, size int64, old Revision) (string, int64, error) {
+	// Large files usually survive many snapshots unchanged. Overlap verification
+	// of the previous object with hashing the workspace file. Join before leaving
+	// the catalog transaction, including when the source read fails.
+	var valid bool
+	var verifyErr error
+	var wg sync.WaitGroup
+	checking := size >= 1<<20 && old.Size == size && old.Hash != ""
+	if checking {
+		wg.Go(func() { valid, verifyErr = v.verifyObject(old.Hash) })
+	}
 	h := sha256.New()
 	n, e := io.Copy(h, f)
+	wg.Wait()
 	if e != nil {
 		return "", 0, e
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	dest := v.object(digest)
-	// Verify an existing object before relying on it during session removal.
-	if obj, err := os.Open(dest); err == nil {
-		h.Reset()
-		_, e = io.Copy(h, obj)
-		obj.Close()
-		if e != nil {
-			return "", 0, e
-		}
-		if hex.EncodeToString(h.Sum(nil)) == digest {
-			return digest, n, nil
-		}
-	} else if !os.IsNotExist(err) {
-		return "", 0, err
+	if !checking || digest != old.Hash {
+		valid, verifyErr = v.verifyObject(digest)
 	}
+	if verifyErr != nil {
+		return "", 0, verifyErr
+	}
+	if valid {
+		return digest, n, nil
+	}
+	dest := v.object(digest)
 	if _, e = f.Seek(0, io.SeekStart); e != nil {
 		return "", 0, e
 	}
@@ -294,7 +319,8 @@ func (v *Store) capture(scope, dir, kind string, source Revision) (Snapshot, err
 			if e != nil {
 				return e
 			}
-			hash, n, e := v.ingest(f)
+			old := c.Revisions[prev.Files[path]]
+			hash, n, e := v.ingest(f, info.Size(), old)
 			if e != nil {
 				return e
 			}
@@ -305,7 +331,6 @@ func (v *Store) capture(scope, dir, kind string, source Revision) (Snapshot, err
 			if n != info.Size() || after.Size() != n || !after.ModTime().Equal(info.ModTime()) {
 				return fmt.Errorf("file changed during capture: %s", path)
 			}
-			old := c.Revisions[prev.Files[path]]
 			exec := info.Mode()&0111 != 0
 			if old.Hash == hash && old.Executable == exec {
 				snap.Files[path] = old.ID

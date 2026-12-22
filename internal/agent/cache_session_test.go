@@ -21,7 +21,7 @@ func TestCacheSessionStableAndNamespaced(t *testing.T) {
 		t.Fatal("model switch did not change namespace")
 	}
 	// buildRequest carries the key even though chat adapters omit it on wire.
-	req := a.buildRequest()
+	req := a.buildRequest(&redactionCache{})
 	if req.PromptCacheKey == "" {
 		t.Fatal("buildRequest should carry PromptCacheKey")
 	}

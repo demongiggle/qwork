@@ -406,10 +406,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     const turn = {question: prompt, element: appendUser(messages, prompt)};
     if (selected === tab) selectedTurn = undefined;
     tab.turns.push(turn);
-    const thinking = document.createElement("div");
-    thinking.className = "msg assistant thinking";
-    thinking.textContent = "Thinking…";
-    messages.append(thinking);
+    const waiting = document.createElement("div");
+    waiting.className = "msg assistant waiting";
+    waiting.textContent = "Waiting for a response…";
+    messages.append(waiting);
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
     refreshActivity();
@@ -421,16 +421,18 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     let live = null;
     let text = "";
     let frame = 0;
-    let tool = null;
+    const activeTools = [];
     let buffer = "";
 
     const isPinned = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
     const shownImages = new Set();
     function stopTool(state, payload = null) {
-      if (!tool) return;
-      const cur = tool;
-      tool = null;
-      toolUI.finishToolCard?.(cur, state, payload, id, shownImages);
+      // Tool results arrive in proposal order, including parallel reads.
+      while (activeTools.length) {
+        const cur = activeTools.shift();
+        toolUI.finishToolCard?.(cur, state, payload, id, shownImages);
+        if (payload) break;
+      }
     }
     function paint() {
       frame = 0;
@@ -477,40 +479,46 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           }
           if (part.error) throw new Error(part.error);
           const pinned = isPinned();
+          if (part.thinking) {
+            waiting.textContent = "Thinking…";
+            continue;
+          }
           if (part.steer) {
             tab.steering?.applied();
             finishBubble();
+            waiting.textContent = "Waiting for a response…";
             appendUser(messages, part.steer);
-            messages.append(thinking);
+            if (!activeTools.length) messages.append(waiting);
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;
           }
           if (part.tool_start) {
             finishBubble();
-            stopTool("done");
-            thinking.remove();
+            waiting.textContent = "Waiting for a response…";
+            waiting.remove();
             if (toolUI.startToolCard) {
-              tool = toolUI.startToolCard(part.tool_start);
+              const tool = toolUI.startToolCard(part.tool_start);
+              activeTools.push(tool);
               toolUI.appendTool(messages, tool);
             }
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;
           }
           if (part.tool_approval) {
-            if (toolUI.attachToolApproval?.(tool, id, part.tool_approval) && pinned) {
+            if (toolUI.attachToolApproval?.(activeTools[0], id, part.tool_approval) && pinned) {
               messages.scrollTop = messages.scrollHeight;
             }
             continue;
           }
           if (part.tool_end) {
             stopTool(part.tool_end.ok ? "done" : "failed", part.tool_end);
-            messages.append(thinking);
+            if (!activeTools.length) messages.append(waiting);
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;
           }
           if (part.answer) {
-            thinking.remove();
-            stopTool("done");
+            waiting.remove();
+            waiting.textContent = "Waiting for a response…";
             cancelAnimationFrame(frame);
             frame = 0;
             if (!live) live = appendAssistant(messages);
@@ -523,7 +531,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           }
           if (part.delta) {
             if (!live) {
-              thinking.remove();
+              waiting.remove();
               live = appendAssistant(messages);
             }
             text += part.delta;
@@ -535,7 +543,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       turn.interrupted = tab.interrupted = true;
       cancelAnimationFrame(frame);
       frame = 0;
-      thinking.remove();
+      waiting.remove();
       if (live) {
         if (text) renderAssistant(live.body, text, {sessionId: id, shownImages});
         else live.answer.remove();

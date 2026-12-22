@@ -65,3 +65,23 @@ func TestRedactText(t *testing.T) {
 		t.Errorf("normal text changed: %q", got)
 	}
 }
+
+func TestCachedRequestTracksCredentialsAndContent(t *testing.T) {
+	a := New(&scriptProvider{}, "m", &stubToolset{}, nil, 2, "system")
+	a.SetHistory([]llm.Message{{Role: "user", Content: "first opaque", ToolCalls: []llm.ToolCall{{Name: "read", Arguments: json.RawMessage(`{"path":"opaque"}`)}}}})
+	var cache redactionCache
+	first := a.buildRequest(&cache)
+	first.Messages[1].ToolCalls[0].Arguments[0] = '!'
+	if !json.Valid(a.buildRequest(&cache).Messages[1].ToolCalls[0].Arguments) {
+		t.Fatal("cache aliased provider arguments")
+	}
+	a.SetSensitiveValues([]string{"opaque"})
+	m := a.buildRequest(&cache).Messages[1]
+	if strings.Contains(m.Content, "opaque") || strings.Contains(string(m.ToolCalls[0].Arguments), "opaque") {
+		t.Fatal("stale redaction after credential change")
+	}
+	a.messages[1].Content = "second opaque"
+	if got := a.buildRequest(&cache).Messages[1].Content; got != "second "+redacted {
+		t.Fatal(got)
+	}
+}

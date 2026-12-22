@@ -34,16 +34,12 @@ var generatedSVGName = regexp.MustCompile(`^svg-[A-Za-z0-9]+[.]svg$`)
 var customSVGName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*[.]svg$`)
 
 func svgToolSchema() llm.Tool {
-	const description = `Create an SVG file from complete <svg>...</svg> markup you author locally—no provider call, key, or charge.
-Use for charts, diagrams, icons, logos, and anything needing crisp text or infinite scaling; use generate_image for photos, paintings, and other raster artwork.
-Always include xmlns="http://www.w3.org/2000/svg" and a viewBox.
-The markup is checked before saving: it must be well-formed XML with an <svg> root, at most 1 MiB, and contain no <script>, <foreignObject>, event-handler (on*) attributes, or external href/src/style references—only internal references such as href="#id" and url(#id). Rejected markup returns a fixable error and writes no file; correct it and call again.
-Omit filename to save as svg-<random>.svg, or pass a plain .svg basename to create or replace that workspace file. The UI previews the result with a download link automatically: never add embed markdown for it and never use write/shell for generated SVG.`
+	const description = `Create charts, diagrams, icons and logos locally for free. Use generate_image for raster artwork. Use this tool exclusively for SVG, never write/shell. Correct rejected XML and retry. The UI previews automatically, so omit embed markdown.`
 	return llm.Tool{Name: "generate_svg", Description: description, Parameters: map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"svg"},
 		"properties": map[string]any{
-			"svg":      strParam("Complete SVG markup. Root element must be <svg> with an xmlns and viewBox. No scripts, event handlers, or external references."),
-			"filename": strParam("Optional .svg basename in the workspace root (letters, digits, '.', '_' or '-'), e.g. bar-chart.svg. Defaults to a generated svg-<random>.svg name. Pass the same name again to revise that file."),
+			"svg":      strParam("Complete XML up to 1 MiB with <svg>, xmlns=http://www.w3.org/2000/svg and viewBox. Internal references only. No scripts, foreignObject or event handlers."),
+			"filename": strParam("Workspace .svg basename (letters, digits, '.', '_', '-'). Omit for a random name or reuse to overwrite."),
 		},
 	}}
 }

@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -166,5 +167,26 @@ func TestFactoryWithThinking(t *testing.T) {
 	}
 	if _, _, err := NewProviderWithThinking("ollama", "m", "", "", "ultra"); err == nil {
 		t.Fatal("invalid thinking should fail")
+	}
+}
+
+func TestOllamaThinkingStatusAndDurations(t *testing.T) {
+	for _, thinking := range []string{"", "hidden"} {
+		chunks := strings.Repeat(`{"message":{"thinking":"`+thinking+`"},"done":false}`, 2) + `{"message":{"content":"visible"},"done":true,"load_duration":0,"prompt_eval_duration":2000000,"eval_duration":3000000000}`
+		var events string
+		resp, _, err := readOllamaResponse(strings.NewReader(chunks), func(s string) { events += s }, false, func() { events += "status " })
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "visible"
+		if thinking != "" {
+			want = "status visible"
+		}
+		if events != want || resp.Message.Content != "visible" {
+			t.Fatalf("unexpected stream %q", events)
+		}
+		if got := resp.Timings.String(); got != " load=0s prompt_eval=2ms generation=3s" {
+			t.Fatal(got)
+		}
 	}
 }
