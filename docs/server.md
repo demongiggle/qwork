@@ -80,7 +80,7 @@ Click the provider/model pill or press **Ctrl/Cmd+P** while composing. Choose a 
 
 List each connection once in `qwork.toml`, using `[provider]` for the startup default and `[providers.<name>]` for additional connections. The optional `model` sets a single default. The first time you open the picker for a provider, qwork fetches its model list. All chats and tabs share that result until provider settings are saved or the server exits. After restarting qwork, opening the picker fetches the list again. If the provider is unavailable, the default and current model remain usable and **Retry** tries discovery again. Echo is available offline.
 
-Use **Manage providers** in the picker or Settings to add, edit, test or delete connections on localhost. Saving rewrites the affected provider section in the active configuration file and refreshes the catalog. If the file changed externally, restart before editing. A saved API key stays hidden. Select a credential source again when changing the endpoint. Deleting the active connection selects the default, with offline Echo available when the file has no providers left.
+Use **Manage providers** in the picker or Settings to add, edit, test, use or delete connections on localhost. Saving rewrites the affected provider section in the active configuration file and refreshes the catalog. If the file changed externally, restart before editing. A saved API key stays hidden. Select a credential source again when changing the endpoint. Deleting the active connection selects the default, with offline Echo available when the file has no providers left.
 
 The server saves each choice immediately in `.qwork/selection.json` under the workspace root. Other tabs refresh when focused. A saved choice takes precedence over the startup default while its provider is configured. Every send captures its settings for all model and tool rounds. **Default** lets the model choose its own reasoning effort. Ollama also offers **Off**. Echo has no thinking control. Available effort hints describe what the adapter sends, and individual model support depends on the endpoint.
 
@@ -122,7 +122,7 @@ If a model labels a scripted HTML page or a styled interactive fragment as `html
 
 ## HTTP API (same-origin, no auth, localhost only by default)
 
-Provider management requests require a loopback client and host, plus `X-Qwork-Approval: 1`. Writes and connection tests also require a matching `Origin`. The form sends `id`, `name`, `type`, `base_url`, `model`, `thinking_level`, `auth` and optionally `credential`. Choose `key`, `file` or `env` for a supplied credential, `none` for an unauthenticated server, or `keep` for an existing connection with the same endpoint.
+Provider management requests require a loopback client and host, plus `X-Qwork-Approval: 1`. Writes and connection tests also require a matching `Origin`. The form sends `id`, `name`, `type`, `base_url`, `model`, `thinking_level`, `auth` and optionally `credential`. Choose `default` to store no credential source and use the backend's ambient environment, `key`, `file` or `env` for a supplied credential, `none` for an unauthenticated server, or `keep` for an existing connection with the same endpoint.
 
 | Method | Path | Description |
 |--------|------|-------------|

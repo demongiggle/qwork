@@ -92,6 +92,9 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 	}
 	value := strings.TrimSpace(f.Credential)
 	switch f.Auth {
+	case "default":
+		// No credential fields: resolveProviderKey falls back to the
+		// backend's ambient environment (e.g. OPENAI_API_KEY).
 	case "keep":
 		if old == nil || old.Backend() != f.Type || old.BaseURL != p.BaseURL {
 			return p, errors.New("choose authentication again for the new endpoint")

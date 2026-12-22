@@ -90,6 +90,13 @@ func TestManageProviders(t *testing.T) {
 		call("POST", "providers", f, 200)
 	}
 	call("POST", "providers", work, 409)
+	// "default" auth stores no credential source and resolves the ambient env key.
+	t.Setenv("OPENCODE_API_KEY", "personal-secret")
+	ambient := providerForm{ID: "ambient", Type: "opencode-go", Auth: "default", URL: work.URL}
+	call("POST", "providers", ambient, 200)
+	if got := call("GET", "providers/ambient/models", nil, 200); !strings.Contains(got, "home-model") {
+		t.Fatalf("ambient: %s", got)
+	}
 	for id, model := range map[string]string{"home": "home-model", "work": "work-model", "gpu1": "gpu1", "gpu2": "gpu2"} {
 		if got := call("GET", "providers/"+id+"/models", nil, 200); !strings.Contains(got, model) {
 			t.Fatalf("%s: %s", id, got)

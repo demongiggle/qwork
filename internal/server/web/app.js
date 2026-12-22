@@ -1295,9 +1295,9 @@ function setupSettings(api, picker, version) {
   field("manage").onclick = () => manageProviders(api, async () => {
     await picker.refresh();
     config = await (await api("/api/config")).json();
-    const previous = provider.value;
     provider.replaceChildren(...config.providers.map(p => new Option(providerLabel(p), p.name)));
-    provider.value = config.providers.some(p => p.name === previous) ? previous : config.provider;
+    // Reflect what the manager left active (Use, or deletion fallback).
+    provider.value = config.provider;
     await loadProvider();
   });
   const theme = qworkThemes.picker();
