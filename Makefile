@@ -127,6 +127,8 @@ dist-readme:
 	"            run.bat update" \
 	"            run.bat --version" \
 	"" \
+	"   Official servers install updates at startup and hourly. Restart when prompted." \
+	"   Turn off automatic updates in Settings > Software Update." \
 	"   Always go through run.sh / run.bat, do not invoke the binary under bin/ directly;" \
 	"   the executable prepends ./bin to PATH." \
 	"   Chat history lives in ./.qwork/sessions/ and travels with the directory." \

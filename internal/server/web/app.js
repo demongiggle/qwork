@@ -1221,7 +1221,13 @@ function setToolDebug(enabled) {
     else { renderMessages([]); updateHeader(); }
   };
 
-  refreshBackend().then(() => setupSettings(api, selectionPicker, () => version));
+  const refreshUpdates = setupUpdates(api, current => {
+    if (version && version !== current) {
+      version = current;
+      selectionPicker.refresh().catch(() => {});
+    }
+  });
+  refreshBackend().then(() => setupSettings(api, selectionPicker, refreshUpdates));
   window.addEventListener("focus", () => {
     selectionPicker.refresh().catch(e => { status.textContent = e.message; });
   });
@@ -1235,7 +1241,7 @@ function setToolDebug(enabled) {
 })();
 
 
-function setupSettings(api, picker, version) {
+function setupSettings(api, picker, refreshUpdates) {
   const field = name => document.getElementById("settings-" + name);
   const page = field("page"), provider = field("provider"), model = field("model");
   const thinking = field("thinking"), image = field("image"), save = field("save");
@@ -1246,42 +1252,6 @@ function setupSettings(api, picker, version) {
     modelAbort.abort();
     modelAbort = null;
   }
-
-  const check = field("check"), install = field("install"), message = field("update");
-  let updateTicket = 0;
-  async function softwareUpdate(action) {
-    const ticket = ++updateTicket;
-    check.disabled = install.disabled = true;
-    message.textContent = action === "install" ? "Downloading and verifying…" :
-      action === "check" ? "Checking for updates…" : "Reading update status…";
-    try {
-      const options = action === "status" ? {} : {method: "POST"};
-      const state = await (await api("/api/update/" + action, options)).json();
-      if (ticket !== updateTicket) return;
-      field("version").textContent = state.current;
-      field("channel").textContent = state.channel;
-      field("latest").textContent = state.latest || state.pending_restart || "—";
-      if (state.progress) {
-        message.textContent = state.progress + "…";
-        setTimeout(() => {
-          if (ticket === updateTicket && page.open) softwareUpdate("status");
-        }, 1000);
-        return;
-      }
-      check.disabled = !state.enabled;
-      install.disabled = !state.available;
-      message.textContent = state.pending_restart ? "Restart qwork manually to use " + state.pending_restart + "." :
-        !state.enabled ? "Updates require an official portable release." :
-        state.available ? "A newer release is available." :
-        state.latest || action === "check" ? "No newer release is available." : "";
-    } catch (e) {
-      if (ticket !== updateTicket) return;
-      message.textContent = e.message;
-      check.disabled = false;
-    }
-  }
-  check.onclick = () => softwareUpdate("check");
-  install.onclick = () => softwareUpdate("install");
 
   async function loadProvider() {
     cancelModelLoad();
@@ -1343,7 +1313,7 @@ function setupSettings(api, picker, version) {
     field("fields").disabled = save.disabled = true;
     theme.reset();
     page.showModal();
-    softwareUpdate("status");
+    refreshUpdates();
     try {
       const next = await (await api("/api/config")).json();
       if (ticket !== loading) return;
@@ -1369,7 +1339,6 @@ function setupSettings(api, picker, version) {
       }
       field("image-note").textContent = notes.join(" ");
       field("steps").textContent = config.max_steps;
-      field("version").textContent = version();
       field("fields").disabled = save.disabled = false;
       loadProvider();
     } catch (e) {
@@ -1412,4 +1381,71 @@ function setupSettings(api, picker, version) {
       saving = field("fields").disabled = save.disabled = false;
     }
   };
+}
+
+function setupUpdates(api, onVersion) {
+  const field = name => document.getElementById("settings-" + name);
+  const banner = document.getElementById("restart-notice");
+  const check = field("check"), install = field("install"), automatic = field("automatic");
+  const message = field("update");
+  let writing = false, ticket = 0, timer, savedAutomatic = false;
+
+  async function refresh(action = "status") {
+    if (writing) return;
+    const request = ++ticket;
+    writing = action !== "status";
+    clearTimeout(timer);
+    let delay = 30000;
+    if (action !== "status") {
+      check.disabled = install.disabled = automatic.disabled = true;
+      message.textContent = action === "install" ? "Downloading and verifying…" :
+        action === "check" ? "Checking for updates…" : "Saving preference…";
+    }
+    try {
+      const options = action === "status" ? {signal: AbortSignal.timeout(10000)} : {method: "POST"};
+      if (action === "automatic") {
+        options.headers = {"Content-Type": "application/json"};
+        options.body = JSON.stringify({automatic: automatic.checked});
+      }
+      const state = await (await api("/api/update/" + action, options)).json();
+      if (request !== ticket) return;
+      const pending = state.pending_restart;
+      const notice = pending ?
+        `Update ready — qwork ${pending}. Restart qwork to use the new version. Currently running ${state.current}.` : "";
+      if (banner.textContent !== notice) banner.textContent = notice;
+      banner.hidden = !pending;
+      onVersion(state.current);
+      field("version").textContent = state.current;
+      field("channel").textContent = state.channel;
+      field("latest").textContent = pending || state.latest || "—";
+      automatic.checked = savedAutomatic = !!state.automatic;
+      automatic.disabled = state.automatic == null || !!state.progress;
+      check.disabled = !state.enabled || !!state.progress;
+      install.disabled = !state.available || !!state.progress;
+      if (state.progress) delay = 1000;
+      const detail = state.progress ? state.progress + "…" :
+        pending ? "Restart qwork manually to use " + pending + "." :
+        !state.enabled ? "Updates require an official portable release." :
+        state.available ? "A newer release is available." :
+        state.latest || action === "check" ? "No newer release is available." : "";
+      if (message.textContent !== detail) message.textContent = detail;
+    } catch (e) {
+      if (request !== ticket) return;
+      // Losing contact during a restart does not confirm the new version.
+      automatic.checked = savedAutomatic;
+      message.textContent = e.message;
+      if (action !== "status") delay = 5000;
+    } finally {
+      if (request === ticket) {
+        writing = false;
+        timer = setTimeout(refresh, delay);
+      }
+    }
+  }
+  check.onclick = () => refresh("check");
+  install.onclick = () => refresh("install");
+  automatic.onchange = () => refresh("automatic");
+  window.addEventListener("focus", () => refresh());
+  refresh();
+  return refresh;
 }

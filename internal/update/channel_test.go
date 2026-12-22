@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func response(data []byte) *http.Response {
@@ -122,5 +123,63 @@ func TestConcurrentInstallAndInterruption(t *testing.T) {
 	m.client = fixtureClient(t, release{Tag: m.tag}, nil, &requests)
 	if _, err := m.Execute(context.Background(), true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAutomaticUpdates(t *testing.T) {
+	bin := t.TempDir()
+	metadataCalls, downloads := 0, 0
+	blob := []byte("verified")
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == releaseEndpoint {
+			metadataCalls++
+			if metadataCalls == 1 {
+				return nil, errors.New("offline")
+			}
+			tag := fmt.Sprintf("v1.0.%d", min(metadataCalls, 3))
+			b, _ := json.Marshal(release{Tag: tag, Assets: []asset{{
+				Name: "platform", State: "uploaded", Size: int64(len(blob)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(blob)),
+			}}})
+			return response(b), nil
+		}
+		downloads++
+		return response(blob), nil
+	})}
+	run := func(tag string, count int) Status {
+		t.Helper()
+		m := &Manager{bin: bin, tag: tag, name: "platform", client: client}
+		ticks := make(chan time.Time, count)
+		for i := 1; i < count; i++ {
+			ticks <- time.Time{}
+		}
+		close(ticks)
+		m.RunAutomatic(context.Background(), ticks, t.Logf)
+		s, err := m.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := run("dev", 1); s.Automatic != nil || metadataCalls != 0 {
+		t.Fatal(s)
+	}
+	m := &Manager{bin: bin, tag: "v1.0.0"}
+	if err := m.SetAutomatic(false); err != nil {
+		t.Fatal(err)
+	}
+	if s := run(m.tag, 2); *s.Automatic || metadataCalls != 0 || !s.Enabled {
+		t.Fatal(s)
+	}
+	if err := m.SetAutomatic(true); err != nil {
+		t.Fatal(err)
+	}
+	if s := run(m.tag, 4); !*s.Automatic || s.Pending != "v1.0.3" || downloads != 2 || metadataCalls != 4 {
+		t.Fatalf("%+v downloads=%d checks=%d", s, downloads, metadataCalls)
+	}
+	if s := run("v1.0.2", 1); s.Pending != "v1.0.3" {
+		t.Fatal(s)
+	}
+	if s := run("v1.0.3", 1); s.Pending != "" || downloads != 2 {
+		t.Fatal(s)
 	}
 }

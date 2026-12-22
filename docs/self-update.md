@@ -1,10 +1,23 @@
 # Updating a portable installation
 
-Open **Settings → Software Update** from localhost. Choose **Check for updates**,
-review the version, then choose **Install update**. Close qwork and start it
-again with the usual launcher. The server never restarts itself.
+Official portable releases check GitHub at server startup and every hour,
+even with the browser closed. qwork verifies and installs eligible releases
+in the background. Failed attempts are logged and retried at the next check.
 
-The equivalent CLI command checks and installs in one step.
+When the main page shows **Update ready**, finish your work, close the
+qwork server and start it again with the usual launcher. Refreshing the
+browser cannot activate the update. The banner tracks the newest installed
+version and clears once the server runs it. qwork never restarts itself.
+
+To switch to manual updates, open **Settings → Software Update** on localhost
+and turn off **Install updates automatically**. This takes effect immediately
+for future checks across all workspaces in this installation. It creates
+`bin/.qwork-update/.manual-only` and leaves installed updates in place.
+Turning it back on removes the marker and resumes checks at the next
+scheduled check or startup.
+
+To update manually, choose **Check for updates** and then **Install update**.
+The CLI command checks and installs in one step.
 
 ```sh
 ./run.sh update

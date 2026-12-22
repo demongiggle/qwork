@@ -135,6 +135,7 @@ Provider management requests require a loopback client and host, plus `X-Qwork-A
 | PUT, DELETE | `/api/providers/{id}` | Update or remove a connection |
 | GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
 | GET | `/api/update/status` | Running version, channel, last check, progress and pending restart. |
+| POST | `/api/update/automatic` | Save an installation-wide preference with `{"automatic":false}` or `{"automatic":true}`. |
 | POST | `/api/update/check` | Find the latest eligible release. |
 | POST | `/api/update/install` | Recheck eligibility, verify and install for manual restart. |
 | PUT | `/api/config` | Save `{"provider":"ollama","model":"llama3.1","thinking_level":""}` and return the updated public config. Invalid choices return 400. |
@@ -250,7 +251,10 @@ or loopback Host. POST requests must include a matching Origin. Cross-origin
 requests are rejected. Status reads local state without contacting GitHub.
 The POST responses use the same fields as status. A concurrent installation
 returns HTTP 409. The `pending_restart` field contains the staged version
-or an empty string.
+or an empty string. The `automatic` boolean is omitted on unsupported builds.
+The server runs the updater at startup and hourly by default, independently
+of browser requests. The main page reads local status on load, focus and
+every 30 seconds to show pending restarts.
 
 ## Files, Vault and Tools
 

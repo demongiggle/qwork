@@ -409,6 +409,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/themes.js", s.serveFile("web/themes.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/style.css", s.serveFile("web/style.css", "text/css; charset=utf-8"))
 	s.mux.HandleFunc("GET /api/update/status", s.handleUpdate)
+	s.mux.HandleFunc("POST /api/update/automatic", s.handleUpdate)
 	s.mux.HandleFunc("POST /api/update/check", s.handleUpdate)
 	s.mux.HandleFunc("POST /api/update/install", s.handleUpdate)
 	s.mux.HandleFunc("/api/health", s.handleHealth)

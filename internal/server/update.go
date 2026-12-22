@@ -1,13 +1,22 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/DemonGiggle/qwork/internal/update"
 )
+
+func (s *Server) RunAutomaticUpdates(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	s.updates.RunAutomatic(ctx, ticker.C, s.log.Serverf)
+}
 
 func localUpdateRequest(r *http.Request) bool {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -39,6 +48,17 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.Method != http.MethodPost {
 		status, err = s.updates.Status()
+	} else if r.URL.Path == "/api/update/automatic" {
+		var body struct {
+			Automatic *bool `json:"automatic"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body) != nil || body.Automatic == nil {
+			writeErr(w, 400, errors.New("expected automatic update preference"))
+			return
+		}
+		if err = s.updates.SetAutomatic(*body.Automatic); err == nil {
+			status, err = s.updates.Status()
+		}
 	} else {
 		status, err = s.updates.Execute(r.Context(), r.URL.Path == "/api/update/install")
 	}

@@ -164,7 +164,9 @@ qwork masks recognized text credentials before model calls and treats external c
 
 ## Updates
 
-Official portable releases support **Settings → Software Update**, `./run.sh update` (Linux) and `run.bat update`
+Official portable servers install updates at startup and hourly by default.
+When **Update ready** appears, restart qwork using the usual launcher.
+Disable automatic updates in **Settings → Software Update**. Manual updates are available there or via `./run.sh update` (Linux) and `run.bat update`
 (Windows). Restart qwork to use the new version. See [self-update](docs/self-update.md)
 for the one-time upgrade from an older package and how workspace data is handled.
 

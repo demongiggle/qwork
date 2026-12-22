@@ -171,6 +171,7 @@ func get(ctx context.Context, client *http.Client, url, accept string) (*http.Re
 
 // Status describes the running executable and any upgrade staged for restart.
 type Status struct {
+	Automatic *bool  `json:"automatic,omitempty"` // absent on unsupported installations
 	Current   string `json:"current"`
 	Channel   string `json:"channel"`
 	Latest    string `json:"latest"`
@@ -222,6 +223,11 @@ func (m *Manager) Status() (Status, error) {
 	if err != nil {
 		return s, err
 	}
+	automatic, err := m.automatic()
+	if err != nil {
+		return s, err
+	}
+	s.Automatic = &automatic
 	if path != "" {
 		s.Pending = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "qwork-"), binarySuffix())
 		return s, nil
@@ -230,6 +236,76 @@ func (m *Manager) Status() (Status, error) {
 	v, ok := version.Parse(s.Latest)
 	s.Available = ok && v.Compare(current) > 0
 	return s, nil
+}
+
+// A marker shared by all workdirs and release slots disables scheduled installs.
+const manualOnly = ".manual-only"
+
+func (m *Manager) automatic() (bool, error) {
+	dir, err := slotDir(m.bin, false)
+	if err == nil {
+		_, err = os.Lstat(filepath.Join(dir, manualOnly))
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (m *Manager) SetAutomatic(on bool) error {
+	if _, ok := version.Parse(m.tag); !ok || m.bin == "" {
+		return errors.New("automatic updates unavailable")
+	}
+	dir, err := slotDir(m.bin, true)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, manualOnly)
+	if on {
+		err = os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// RunAutomatic checks once at startup and serially on each tick, even
+// when a previous update is still waiting for a restart.
+func (m *Manager) RunAutomatic(ctx context.Context, ticks <-chan time.Time, logf func(string, ...any)) {
+	if _, ok := version.Parse(m.tag); !ok || m.bin == "" {
+		return
+	}
+	logf("automatic updater started for %s", m.bin)
+	for ctx.Err() == nil {
+		on, err := m.automatic()
+		if on {
+			var s Status
+			s, err = m.Execute(ctx, true)
+			if err == nil && s.Pending != "" {
+				logf("qwork %s installed, restart required", s.Pending)
+			}
+		}
+		if err != nil {
+			logf("automatic update skipped: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ticks:
+			if !ok {
+				return
+			}
+		}
+	}
 }
 
 func (m *Manager) setProgress(stage, latest string) {

@@ -25,6 +25,8 @@ func TestUpdateBoundary(t *testing.T) {
 		{"POST", "check", "127.0.0.1:42", "localhost", "http://localhost:8000", "", 403},
 		{"POST", "install", "127.0.0.1:42", "localhost", "https://localhost", "", 403},
 		{"POST", "check", "127.0.0.1:42", "localhost", "http://localhost", "same-origin", 502},
+		{"POST", "automatic", "127.0.0.1:42", "localhost", "", "", 403},
+		{"POST", "automatic", "127.0.0.1:42", "localhost", "http://localhost", "same-origin", 400},
 	} {
 		r := httptest.NewRequest(tc.method, "/api/update/"+tc.action, nil)
 		r.RemoteAddr, r.Host = tc.peer, tc.host

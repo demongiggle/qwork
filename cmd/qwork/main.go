@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -269,7 +270,14 @@ func runServe(cfg config.Config, workRoot, usedConfigPath string) {
 		go server.OpenBrowserWhenReady(addr, 0)
 		fmt.Fprintln(os.Stderr, "(opened browser; QWORK_NO_BROWSER=1 to disable)")
 	}
-	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+	listener, err := net.Listen("tcp", addr)
+	if err == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		go srv.RunAutomaticUpdates(ctx)
+		err = http.Serve(listener, srv.Handler())
+		cancel()
+	}
+	if err != nil {
 		log.Serverf("stopped err=%v", err)
 		fmt.Fprintln(os.Stderr, "serve:", err)
 		os.Exit(1)

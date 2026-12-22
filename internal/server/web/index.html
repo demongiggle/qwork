@@ -66,6 +66,7 @@
         </button>
       </div>
     </header>
+    <div id="restart-notice" role="status" hidden></div>
     <nav id="follow-nav" aria-label="Conversation tabs">
       <button type="button" id="show-tree" aria-haspopup="dialog" aria-controls="follow-tree" aria-label="Tree map" title="Tree map">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
@@ -187,6 +188,8 @@
       </section>
       <section>
         <h2>Software Update</h2>
+        <label>Install updates automatically<input type="checkbox" id="settings-automatic" disabled></label>
+        <p>Applies immediately to this installation. Restart qwork manually to use installed updates.</p>
         <div>Current version <strong id="settings-version"></strong></div>
         <div>Update channel <strong id="settings-channel">—</strong></div>
         <div>Latest version <strong id="settings-latest">—</strong></div>

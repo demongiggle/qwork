@@ -74,6 +74,10 @@ body {
 .session-item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-item .m { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .side-foot { padding: 8px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+#restart-notice {
+  flex: none; padding: 10px 16px; background: var(--tool-bg);
+  border-bottom: 1px solid var(--tool-border); overflow-wrap: anywhere;
+}
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #main.dragging-files { outline: 2px dashed var(--accent); outline-offset: -4px; }
 #chat-header {
