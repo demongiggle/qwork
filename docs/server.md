@@ -105,7 +105,7 @@ flowchart LR
 ```
 ````
 
-Use a widget fence for a self-contained interactive example. The frame allows inline scripts and styles and isolates the widget from the chat document. After the reply finishes, the widget starts automatically when it comes into view. Click **Restart** to reset it to its original markup. Reopening the chat also resets it.
+Use a widget fence for a self-contained interactive example. The frame allows inline scripts and styles and isolates the widget from the chat document. While the widget is being generated, the chat shows a loading indicator in its place. Once the closing fence arrives, the widget starts as soon as it is visible, even while the rest of the reply streams. Click **Restart** to reset it to its original markup. Reopening the chat also resets it.
 
 ````markdown
 ```widget

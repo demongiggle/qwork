@@ -363,15 +363,26 @@ window.renderAssistant = (() => {
   markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index];
     const language = token.info.trim().toLowerCase();
-    if (!env.streaming && (language === "widget" || language === "mermaid" || language === "html")) {
+    if (language === "widget" || language === "html" || (language === "mermaid" && !env.streaming)) {
       // The source range includes both fence lines only when the fence is closed.
+      // A partial last line also counts, even before its newline arrives.
       const contentLines = token.content.split("\n").length - 1;
-      if (token.map[1] - token.map[0] === contentLines + 2) {
+      const closed = (!token.content || token.content.endsWith("\n")) &&
+        token.map[1] - token.map[0] === contentLines + 2;
+      // An HTML fence may turn out to be an interactive page. Wait to classify it.
+      if (!closed && env.streaming) {
+        return '<div class="waiting widget-loading" role="status">Preparing ' +
+          (language === "widget" ? "widget" : "HTML") + '…</div>';
+      }
+      if (!closed && (language === "widget" || looksLikeWidget(token.content))) return "<p>Widget incomplete.</p>";
+      if (closed) {
         if (language === "mermaid") return slot(env, () => framePreview(language, token.content));
         if (language === "widget") return slot(env, () => new ChatWidget(token.content));
         if (looksLikeWidget(token.content)) {
+          const preview = slot(env, () => new ChatWidget(token.content));
+          if (env.streaming) return preview;
           const code = codeFence(tokens, index, options, env, renderer);
-          return slot(env, () => new ChatWidget(token.content)) +
+          return preview +
             `<details><summary>View HTML source</summary>${code}</details>`;
         }
       }
@@ -379,13 +390,34 @@ window.renderAssistant = (() => {
     return codeFence(tokens, index, options, env, renderer);
   };
 
+  // Replacing an iframe or any ancestor restarts its scripts. Patch around
+  // widgets (including those inside lists and quotes) as the reply grows.
+  const persistent = "qwork-widget, .widget-loading";
+  function updateChildren(parent, next) {
+    const children = Array.from(next.childNodes);
+    children.forEach((child, index) => {
+      const current = parent.childNodes[index];
+      if (!current) return parent.append(child);
+      if (current instanceof ChatWidget && child instanceof ChatWidget && current.source === child.source) return;
+      if (current.matches?.(".widget-loading") && current.isEqualNode(child)) return;
+      if (current.querySelector?.(persistent) && current.cloneNode(false).isEqualNode(child.cloneNode(false))) {
+        updateChildren(current, child);
+      } else {
+        current.replaceWith(child);
+      }
+    });
+    while (parent.childNodes.length > children.length) parent.lastChild.remove();
+  }
+
   return function renderAssistant(body, content, { streaming = false, sessionId = "", shownImages } = {}) {
     const env = { streaming, sessionId, shownImages, embeds: [] };
     body.classList.add("markdown-body");
-    body.innerHTML = markdown.render(content || "", env);
-    for (const placeholder of body.querySelectorAll("[data-chat-embed]")) {
+    const target = body.querySelectorAll(persistent).length ? document.createElement("div") : body;
+    target.innerHTML = markdown.render(content || "", env);
+    for (const placeholder of target.querySelectorAll("[data-chat-embed]")) {
       placeholder.replaceWith(env.embeds[placeholder.dataset.chatEmbed]());
     }
+    if (target !== body) updateChildren(body, target);
     for (const link of body.querySelectorAll("a[download]")) {
       documentViewer.bind(link, decodeURIComponent(link.pathname));
     }

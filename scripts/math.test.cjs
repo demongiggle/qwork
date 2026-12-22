@@ -67,3 +67,28 @@ test("sent prompts preserve their source and show formatted text with inert code
   assert.match(element.body.innerHTML, /&lt;script&gt;/);
   assert.doesNotMatch(element.body.innerHTML, /<iframe|<script|data-chat-embed/);
 });
+
+test("widget source stays hidden until the closing fence arrives", () => {
+  const start = "Intro\n\n```widget\n<button>Private source</button>\n";
+  assert.doesNotMatch(render(start.trimEnd(), true), /Private source|data-chat-embed/);
+  for (const suffix of ["", "`", "``"]) {
+    const html = render(start + suffix, true);
+    assert.match(html, /role="status">Preparing widget/);
+    assert.doesNotMatch(html, /Private source|<pre|data-chat-embed/);
+  }
+  for (const streaming of [true, false]) {
+    const html = render(start + "```\n\nMore text\n\n~~~widget\nSecond\n~~~", streaming);
+    assert.match(html, /data-chat-embed="0".*More text.*data-chat-embed="1"/s);
+    assert.doesNotMatch(html, /Private source|Second|<pre|Preparing/);
+  }
+  assert.equal(render(start), "<p>Intro</p>\n<p>Widget incomplete.</p>");
+});
+
+test("HTML widgets preview during streaming and ordinary examples remain code", () => {
+  const page = "```html\n<html><script>run()</script></html>\n";
+  assert.doesNotMatch(render(page, true), /run\(\)|data-chat-embed/);
+  assert.match(render(page + "```", true), /data-chat-embed/);
+  assert.doesNotMatch(render(page + "```", true), /run\(\)/);
+  assert.match(render("```html\n<div>example</div>\n```", true), /&lt;div&gt;example/);
+  assert.match(render("```js\nlet x = 1", true), /let x = 1/);
+});

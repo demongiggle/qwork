@@ -503,10 +503,12 @@ function setToolDebug(enabled) {
     // Keep existing widgets and media mounted while appending a finished turn.
     const activeChat = activeChats.get(sessionId);
     const history = activeChat?.history;
-    const appendTurn = activeChat?.view.parentNode === msgsEl && history.length > 0 &&
+    const appendTurn = activeChat?.view.parentNode === msgsEl && msgs.length > 0 &&
       history.length <= msgs.length && history.every((m, i) => JSON.stringify(m) === JSON.stringify(msgs[i]));
-    if (appendTurn) activeChat.view.remove();
-    else msgsEl.replaceChildren();
+    // Leave the live view connected until its interactive replies have moved
+    // into the saved transcript. Removing it first would reset their frames.
+    const widgets = appendTurn ? activeChat.widgets : [];
+    if (!appendTurn) msgsEl.replaceChildren();
     shownMessages = msgs;
     if (!msgs || msgs.length === 0) {
       const d = document.createElement("div");
@@ -528,7 +530,8 @@ function setToolDebug(enabled) {
       const m = msgs[index];
       const source = fileSource(sessionId, m.snapshot);
       if (m.internal || m.role === "system") continue;
-      const div = document.createElement("div");
+      const match = m.role === "assistant" ? widgets.findIndex(item => item.text === m.content?.trimEnd()) : -1;
+      const div = match < 0 ? document.createElement("div") : widgets.splice(match, 1)[0].bubble;
       if (m.role === "user") {
         shownImages.clear();
         renderPrompt(div, m.content || "", "you");
@@ -539,15 +542,17 @@ function setToolDebug(enabled) {
       } else {
         div.className = "msg assistant";
         if (m.tool_calls?.length && !m.content?.trim()) continue;
-        div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
+        if (match < 0) div.innerHTML = `<div class="role">assistant</div><div class="body"></div>`;
         renderAssistant(div.querySelector(".body"), m.content, { sessionId: source, shownImages });
         if (m.role === "assistant" && m.content?.trim() && !m.tool_calls?.length) {
           div.dataset.replyIndex = index;
           followUps.attach(div, sessionId, index, m.content);
         }
       }
-      msgsEl.appendChild(div);
+      if (match >= 0 && msgsEl.moveBefore) msgsEl.moveBefore(div, null);
+      else msgsEl.appendChild(div);
     }
+    if (appendTurn) activeChat.view.remove();
     if (!appendTurn || !activeChat.readingHistory) msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
@@ -858,7 +863,7 @@ function setToolDebug(enabled) {
     outgoing.files = [];
     outgoing.uploading = files.length > 0;
     status.textContent = files.length ? "Uploading files…" : "";
-    const run = { controller: new AbortController(), view: document.createElement("div"), history: shownMessages };
+    const run = { controller: new AbortController(), view: document.createElement("div"), history: shownMessages, widgets: [] };
     activeChats.set(id, run);
     refreshActivity();
     renderDraft();
@@ -910,16 +915,17 @@ function setToolDebug(enabled) {
         if (payload) break;
       }
     }
-    function paint() {
+    function paint(streaming) {
       frame = 0;
-      if (live) renderAssistant(live.querySelector(".body"), text, { streaming: true, sessionId: id, shownImages });
+      if (live) renderAssistant(live.querySelector(".body"), text, { streaming, sessionId: id, shownImages });
       scrollToLatest();
     }
     function finishBubble() {
       if (!live) return;
       cancelAnimationFrame(frame);
-      paint();
+      paint(false);
       live.querySelector(".role").textContent = "assistant";
+      if (live.querySelector("qwork-widget")) run.widgets.push({text: text.trimEnd(), bubble: live});
       live = null;
       text = "";
     }
@@ -932,7 +938,7 @@ function setToolDebug(enabled) {
         view.appendChild(live);
       }
       text += delta;
-      if (!frame) frame = requestAnimationFrame(paint);
+      if (!frame) frame = requestAnimationFrame(() => paint(true));
     }
     let accepted = false;
     try {
