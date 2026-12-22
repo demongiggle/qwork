@@ -72,8 +72,12 @@ dist-linux: $(LINUX_BIN)
 
 dist-windows: $(WIN_BIN)
 
+# Each package directory is removed before rebuilding, so stale files from a
+# previously run package (e.g. qwork.toml, sessions, workspace/) never survive
+# into a fresh build. Copy out anything you need from the old package first.
 # ---- linux package ----
 $(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null) $(wildcard internal/server/web/* internal/server/web/vendor/*)
+	@rm -rf "$(LINUX_DIR)"
 	@mkdir -p $(LINUX_DIR)/bin
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(LINUX_BIN) $(MODULE)
 	cp run.sh $(LINUX_DIR)/run.sh
@@ -85,6 +89,7 @@ $(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find i
 
 # ---- windows package ----
 $(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find internal cmd -name '*.go' 2>/dev/null) $(wildcard internal/server/web/* internal/server/web/vendor/*)
+	@rm -rf "$(WIN_DIR)"
 	@mkdir -p $(WIN_DIR)/bin
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(WIN_BIN) $(MODULE)
 	cp run.sh $(WIN_DIR)/run.sh

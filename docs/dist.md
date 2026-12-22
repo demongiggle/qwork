@@ -29,8 +29,11 @@ make clean         remove dist/ (your own python placed in bin/ is left alone)
 Local builds use `dev-<revision>` or `dev-unknown` and cannot self-update.
 [Official releases](release.md) use the validated Git tag. Actions produces
 four portable ZIPs, four standalone executables and SHA256SUMS. Each ZIP
-contains only the five files below. Use a fresh directory when copying a
-local build by hand, since reused output directories may contain user data.
+contains only the five files below. Every `make dist`/`make zip` build first
+removes the target package directory (`dist/qwork-<os>-<arch>/`) and recreates
+it, so stale files from a previously run package there — a `qwork.toml`,
+sessions, `workspace/` — never survive into a fresh build; copy out anything
+you need from the old package before rebuilding.
 
 ## What the output looks like
 
