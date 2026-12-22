@@ -24,6 +24,13 @@ function createComposerPicker(api, onConfig) {
   let revision = 0;
   let saveError = "";
   let listing;
+  let modelAbort = null;
+
+  function cancelModelLoad() {
+    if (!modelAbort) return;
+    modelAbort.abort();
+    modelAbort = null;
+  }
 
   function selected(config) {
     const {provider, model, thinking_level} = config;
@@ -98,14 +105,19 @@ function createComposerPicker(api, onConfig) {
   }
 
   async function loadModels(entry) {
+    cancelModelLoad();
+    const abort = new AbortController();
+    modelAbort = abort;
     const request = {provider: entry.name, ids: [], loading: true, error: ""};
     listing = request;
     renderModels(entry);
     try {
-      request.ids = await (await api("/api/providers/" + encodeURIComponent(entry.name) + "/models")).json();
+      request.ids = await (await api("/api/providers/" + encodeURIComponent(entry.name) + "/models", {signal: abort.signal})).json();
     } catch (e) {
+      if (abort.signal.aborted) return;
       request.error = e.message;
     } finally {
+      if (modelAbort === abort) modelAbort = null;
       request.loading = false;
       if (listing === request && choice.provider === entry.name) renderModels(entry);
     }
@@ -171,6 +183,7 @@ function createComposerPicker(api, onConfig) {
     renderChoices(el("provider-options"), config.providers.map(p => p.name), entry.name, id => providerLabel(config.providers.find(p => p.name === id)), id => {
       if (id === choice.provider) return;
       const p = config.providers.find(p => p.name === id);
+      cancelModelLoad();
       search.value = "";
       cursor = -1;
       choose({provider: id, model: p.default_model, thinking_level: p.default_thinking});
@@ -208,6 +221,7 @@ function createComposerPicker(api, onConfig) {
   }
 
   dialog.addEventListener("close", () => {
+    cancelModelLoad();
     modelPill.setAttribute("aria-expanded", "false");
     effortPill.setAttribute("aria-expanded", "false");
     el("input").focus();
@@ -222,6 +236,7 @@ function createComposerPicker(api, onConfig) {
   el("manage-providers").onclick = async () => {
     await pending;
     manageProviders(api, async () => {
+      cancelModelLoad();
       listing = null;
       search.value = "";
       await refresh();

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DemonGiggle/qwork/internal/config"
 )
@@ -132,5 +134,194 @@ func TestManageProviders(t *testing.T) {
 	call("DELETE", "providers/home", nil, 409)
 	if s.settings.entry("home") == nil {
 		t.Fatal("failed update changed running catalog")
+	}
+}
+
+// A hanging model-discovery request must not hold catalogMu and block
+// provider edits, config reads, or fresh lookups after fixing the URL.
+func TestSlowModelDiscoveryDoesNotBlockProviderManagement(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "qwork.toml")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		http.Error(w, "upstream down", http.StatusServiceUnavailable)
+	}))
+	defer hung.Close()
+	var healthyCalls atomic.Int32
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		healthyCalls.Add(1)
+		fmt.Fprint(w, `{"models":[{"name":"fixed-model"}]}`)
+	}))
+	defer healthy.Close()
+
+	initial := fmt.Sprintf("[provider]\nname = 'ollama'\nmodel = 'default-model'\nbase_url = %q\n", hung.URL)
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewWithLogger(cfg, root, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a hanging GET /api/providers/ollama/models request.
+	slowDone := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/providers/ollama/models", nil))
+		slowDone <- w.Code
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("slow lookup never reached upstream")
+	}
+
+	// Editing the hung provider and reading config must complete immediately.
+	editDone := make(chan error, 1)
+	go func() {
+		body, _ := json.Marshal(providerForm{ID: "ollama", Type: "ollama", URL: healthy.URL, Model: "default-model", Auth: "none"})
+		r := httptest.NewRequest("PUT", "http://localhost:7788/api/providers/ollama", strings.NewReader(string(body)))
+		r.RemoteAddr = "127.0.0.1:9999"
+		r.Header.Set("Origin", "http://localhost:7788")
+		r.Header.Set("X-Qwork-Approval", "1")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 {
+			editDone <- fmt.Errorf("PUT /api/providers/ollama = %d: %s", w.Code, w.Body)
+			return
+		}
+		if cfgResp := configRequest(s, "GET", ""); cfgResp.Code != 200 {
+			editDone <- fmt.Errorf("GET /api/config = %d: %s", cfgResp.Code, cfgResp.Body)
+			return
+		}
+		modelsResp := httptest.NewRecorder()
+		s.Handler().ServeHTTP(modelsResp, httptest.NewRequest("GET", "/api/providers/ollama/models", nil))
+		if modelsResp.Code != 200 || !strings.Contains(modelsResp.Body.String(), "fixed-model") {
+			editDone <- fmt.Errorf("GET /api/providers/ollama/models = %d: %s", modelsResp.Code, modelsResp.Body)
+			return
+		}
+		editDone <- nil
+	}()
+	select {
+	case err := <-editDone:
+		if err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("provider edit or config read blocked on slow model discovery")
+	}
+
+	// Unblock the stale lookup; its failure must not evict the new catalog entry.
+	close(release)
+	if code := <-slowDone; code != 502 {
+		t.Fatalf("stale slow lookup = %d, want 502", code)
+	}
+	cachedResp := httptest.NewRecorder()
+	s.Handler().ServeHTTP(cachedResp, httptest.NewRequest("GET", "/api/providers/ollama/models", nil))
+	if cachedResp.Code != 200 || !strings.Contains(cachedResp.Body.String(), "fixed-model") {
+		t.Fatalf("cached models after stale failure = %d: %s", cachedResp.Code, cachedResp.Body)
+	}
+	if healthyCalls.Load() != 1 {
+		t.Fatalf("stale failure evicted new catalog cache: healthyCalls=%d", healthyCalls.Load())
+	}
+}
+
+// A slow PUT /api/config validating a non-default model must not hold
+// catalogMu, and must re-validate if the provider changes while waiting.
+func TestSlowConfigSaveDoesNotBlockAndRevalidates(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "qwork.toml")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	oldUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		fmt.Fprint(w, `{"models":[{"name":"old-only-model"}]}`)
+	}))
+	defer oldUpstream.Close()
+	newUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"models":[{"name":"new-only-model"}]}`)
+	}))
+	defer newUpstream.Close()
+
+	initial := fmt.Sprintf("[provider]\nname = 'ollama'\nmodel = 'default-model'\nbase_url = %q\n", oldUpstream.URL)
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewWithLogger(cfg, root, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	putDone := make(chan int, 1)
+	go func() {
+		w := configRequest(s, "PUT", `{"provider":"ollama","model":"old-only-model"}`)
+		putDone <- w.Code
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("PUT /api/config never reached upstream")
+	}
+
+	editDone := make(chan error, 1)
+	go func() {
+		if w := configRequest(s, "GET", ""); w.Code != 200 {
+			editDone <- fmt.Errorf("GET /api/config = %d: %s", w.Code, w.Body)
+			return
+		}
+		body, _ := json.Marshal(providerForm{ID: "ollama", Type: "ollama", URL: newUpstream.URL, Model: "default-model", Auth: "none"})
+		r := httptest.NewRequest("PUT", "http://localhost:7788/api/providers/ollama", strings.NewReader(string(body)))
+		r.RemoteAddr = "127.0.0.1:9999"
+		r.Header.Set("Origin", "http://localhost:7788")
+		r.Header.Set("X-Qwork-Approval", "1")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 {
+			editDone <- fmt.Errorf("PUT /api/providers/ollama = %d: %s", w.Code, w.Body)
+			return
+		}
+		editDone <- nil
+	}()
+	select {
+	case err := <-editDone:
+		if err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("config read or provider edit blocked on slow PUT /api/config")
+	}
+
+	close(release)
+	if code := <-putDone; code != 400 {
+		t.Fatalf("PUT /api/config with old endpoint model after provider update = %d, want 400", code)
+	}
+	if _, model, _ := s.ActiveSelection(); model != "default-model" {
+		t.Fatalf("active model = %q, want default-model", model)
 	}
 }

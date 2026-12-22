@@ -153,10 +153,10 @@ func (w *webSettings) validateSettings(s selection) error {
 	return nil
 }
 
-func (w *webSettings) models(ctx context.Context, p *providerEntry) ([]string, error) {
+func (w *webSettings) lookupModels(p *providerEntry) *modelLookup {
 	lister, remote := p.client.(llm.ModelLister)
 	if !remote {
-		return []string{p.DefaultModel}, nil
+		return &modelLookup{models: []string{p.DefaultModel}}
 	}
 	w.mu.Lock()
 	lookup := w.catalogs[p.Name]
@@ -167,12 +167,23 @@ func (w *webSettings) models(ctx context.Context, p *providerEntry) ([]string, e
 		go w.fetchModels(p, lister, lookup)
 	}
 	w.mu.Unlock()
+	return lookup
+}
+
+func (l *modelLookup) wait(ctx context.Context) ([]string, error) {
+	if l.done == nil {
+		return l.models, l.err
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-lookup.done:
-		return lookup.models, lookup.err
+	case <-l.done:
+		return l.models, l.err
 	}
+}
+
+func (w *webSettings) models(ctx context.Context, p *providerEntry) ([]string, error) {
+	return w.lookupModels(p).wait(ctx)
 }
 
 func (w *webSettings) fetchModels(p *providerEntry, lister llm.ModelLister, lookup *modelLookup) {
@@ -193,24 +204,27 @@ func (w *webSettings) fetchModels(p *providerEntry, lister llm.ModelLister, look
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	lookup.err = err
-	if err != nil {
+	if err != nil && w.catalogs[p.Name] == lookup {
 		delete(w.catalogs, p.Name)
 	}
 	close(lookup.done)
 }
 
 func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
-	s.settings.catalogMu.RLock()
-	defer s.settings.catalogMu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
+	s.settings.catalogMu.RLock()
 	p := s.settings.entry(r.PathValue("provider"))
 	if p == nil {
+		s.settings.catalogMu.RUnlock()
 		writeErr(w, 404, fmt.Errorf("unknown configured provider"))
 		return
 	}
-	models, err := s.settings.models(r.Context(), p)
+	lookup := s.settings.lookupModels(p)
+	name := p.Name
+	s.settings.catalogMu.RUnlock()
+	models, err := lookup.wait(r.Context())
 	if err != nil {
-		writeErr(w, 502, fmt.Errorf("could not load models from %s", p.Name))
+		writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
 		return
 	}
 	writeJSON(w, 200, models)
@@ -272,13 +286,15 @@ func (s *Server) ActiveSelection() (provider, model, thinking string) {
 }
 
 func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
-	s.settings.catalogMu.RLock()
-	defer s.settings.catalogMu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	var state selectionState
+	var providers []providerEntry
 	switch r.Method {
 	case http.MethodGet:
+		s.settings.catalogMu.RLock()
 		state = s.settings.snapshot()
+		providers = s.settings.providers
+		s.settings.catalogMu.RUnlock()
 	case http.MethodPut:
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		var request struct {
@@ -299,27 +315,40 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, fmt.Errorf("image model unavailable"))
 			return
 		}
-		if err := s.settings.validateSettings(choice); err != nil {
-			writeErr(w, 400, err)
-			return
-		}
-		p := s.settings.entry(choice.Provider)
-		if choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice {
-			ids, err := s.settings.models(r.Context(), p)
+		var checked *providerEntry
+		for {
+			s.settings.catalogMu.RLock()
+			if err := s.settings.validateSettings(choice); err != nil {
+				s.settings.catalogMu.RUnlock()
+				writeErr(w, 400, err)
+				return
+			}
+			p := s.settings.entry(choice.Provider)
+			if p != checked && choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice {
+				lookup := s.settings.lookupModels(p)
+				name := p.Name
+				s.settings.catalogMu.RUnlock()
+				ids, err := lookup.wait(r.Context())
+				if err != nil {
+					writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
+					return
+				}
+				if !slices.Contains(ids, choice.Model) {
+					writeErr(w, 400, fmt.Errorf("unknown model %q for %s", choice.Model, name))
+					return
+				}
+				checked = p
+				continue
+			}
+			state, err = s.settings.save(choice, request.Image, request.ConfirmImages)
+			providers = s.settings.providers
+			s.settings.catalogMu.RUnlock()
 			if err != nil {
-				writeErr(w, 502, fmt.Errorf("could not load models from %s", p.Name))
+				s.log.Storef("save web selection: %v", err)
+				writeErr(w, 500, fmt.Errorf("could not save the web selection"))
 				return
 			}
-			if !slices.Contains(ids, choice.Model) {
-				writeErr(w, 400, fmt.Errorf("unknown model %q for %s", choice.Model, p.Name))
-				return
-			}
-		}
-		state, err = s.settings.save(choice, request.Image, request.ConfirmImages)
-		if err != nil {
-			s.log.Storef("save web selection: %v", err)
-			writeErr(w, 500, fmt.Errorf("could not save the web selection"))
-			return
+			break
 		}
 		if request.ConfirmImages != nil && *request.ConfirmImages {
 			s.mu.Lock()
@@ -340,7 +369,7 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		Listen       string          `json:"listen"`
 		MaxSteps     int             `json:"max_steps"`
 		Providers    []providerEntry `json:"providers"`
-	}{state, s.imageOptions(), s.tools.ImageModel(), s.imageWarning(), s.activeImage(state.Image), s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, s.settings.providers})
+	}{state, s.imageOptions(), s.tools.ImageModel(), s.imageWarning(), s.activeImage(state.Image), s.cfg.Server.Listen, s.cfg.Agent.MaxSteps, providers})
 }
 
 // Keep raw configuration values out of the public diagnostic.

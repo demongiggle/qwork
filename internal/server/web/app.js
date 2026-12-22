@@ -1228,7 +1228,12 @@ function setupSettings(api, picker, version) {
   const page = field("page"), provider = field("provider"), model = field("model");
   const thinking = field("thinking"), image = field("image"), save = field("save");
   const names = {openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
-  let config, loading = 0, saving = false;
+  let config, loading = 0, saving = false, modelAbort = null;
+  function cancelModelLoad() {
+    if (!modelAbort) return;
+    modelAbort.abort();
+    modelAbort = null;
+  }
 
   const check = field("check"), install = field("install"), message = field("update");
   let updateTicket = 0;
@@ -1267,6 +1272,7 @@ function setupSettings(api, picker, version) {
   install.onclick = () => softwareUpdate("install");
 
   async function loadProvider() {
+    cancelModelLoad();
     const ticket = ++loading;
     const p = config.providers.find(item => item.name === provider.value);
     const current = p.name === config.provider;
@@ -1280,14 +1286,19 @@ function setupSettings(api, picker, version) {
     hint.textContent = "";
     if (p.type === "echo") return;
     hint.textContent = "Loading available models…";
+    const abort = new AbortController();
+    modelAbort = abort;
     try {
-      const ids = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models")).json();
+      const ids = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models", {signal: abort.signal})).json();
       if (ticket !== loading) return;
       const known = new Set([selected, p.default_model]);
       for (const id of new Set(ids)) if (!known.has(id)) model.add(new Option(id, id));
       hint.textContent = "";
     } catch (e) {
+      if (abort.signal.aborted) return;
       if (ticket === loading) hint.textContent = "Could not load additional models. " + e.message;
+    } finally {
+      if (modelAbort === abort) modelAbort = null;
     }
   }
 
@@ -1298,7 +1309,7 @@ function setupSettings(api, picker, version) {
     provider.replaceChildren(...config.providers.map(p => new Option(providerLabel(p), p.name)));
     // Reflect what the manager left active (Use, or deletion fallback).
     provider.value = config.provider;
-    await loadProvider();
+    loadProvider();
   });
   const theme = qworkThemes.picker();
   const button = document.getElementById("btn-settings");
@@ -1314,6 +1325,7 @@ function setupSettings(api, picker, version) {
       return;
     }
     if (location.hash !== "#settings") return;
+    cancelModelLoad();
     const ticket = ++loading;
     field("error").textContent = "";
     field("fields").disabled = save.disabled = true;
@@ -1354,6 +1366,7 @@ function setupSettings(api, picker, version) {
   }
   page.onclose = () => {
     theme.restore();
+    cancelModelLoad();
     ++loading;
     if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
     button.focus();

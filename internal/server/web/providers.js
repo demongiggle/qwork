@@ -15,8 +15,8 @@ async function manageProviders(api, changed) {
   const banner = el("banner"), bannerText = el("banner-text"), bannerAction = el("banner-action");
   const fields = {name: el("name"), id: el("id"), url: el("url"), model: el("model"), level: el("level")};
   const headers = {"X-Qwork-Approval": "1", "Content-Type": "application/json"};
-  const request = async (path, method = "GET", data) =>
-    (await api("/api/" + path, {method, headers, body: JSON.stringify(data)})).json();
+  const request = async (path, method = "GET", data, signal) =>
+    (await api("/api/" + path, {method, headers, body: JSON.stringify(data), signal})).json();
 
   const authLabels = {
     default: "Backend default key", file: "API key file", env: "Environment variable",
@@ -32,7 +32,7 @@ async function manageProviders(api, changed) {
   let types = [], entries = [], activeID = "";
   let editing = null, busy = false, idTouched = false, snapshot = "", origURL = "";
   let prevType = null, tested = false, testSnapshot = "", testGoodMessage = "";
-  let bannerCallback = null;
+  let bannerCallback = null, testAbort = null;
 
   const kind = () => types.find(t => t.type === type.value);
   const byID = id => entries.find(p => p.id === id);
@@ -68,6 +68,7 @@ async function manageProviders(api, changed) {
 
   async function run(action, retryLabel = "", retry = null) {
     if (busy) return;
+    cancelTest();
     busy = true;
     dialog.setAttribute("aria-busy", "true");
     showBanner("Working…", "working");
@@ -301,7 +302,17 @@ async function manageProviders(api, changed) {
     status.textContent = message;
   }
 
+  function cancelTest(message = "") {
+    if (!testAbort) return;
+    const abort = testAbort;
+    testAbort = null;
+    abort.abort();
+    el("test").textContent = "Test connection";
+    setTestStatus(message);
+  }
+
   function markTestStale() {
+    if (testAbort) cancelTest();
     if (!tested) return;
     if (connectionSnapshot() === testSnapshot) setTestStatus(testGoodMessage, "ok");
     else {
@@ -391,6 +402,7 @@ async function manageProviders(api, changed) {
   }
 
   function editProvider(p) {
+    cancelTest();
     editing = p;
     idTouched = false;
     origURL = p?.base_url || "";
@@ -462,6 +474,7 @@ async function manageProviders(api, changed) {
     idTouched = fields.id.value.trim() !== "";
     if (fields.id.value) validateID();
     else setFieldError(fields.id, "id-error", "");
+    if (testAbort) cancelTest();
   };
   fields.id.onblur = () => validateID();
   fields.url.onblur = validateURL;
@@ -477,21 +490,24 @@ async function manageProviders(api, changed) {
   credential.onblur = validateCredential;
 
   el("test").onclick = async () => {
+    if (testAbort) {
+      cancelTest("Connection test cancelled.");
+      return;
+    }
     if (![validateID(), validateURL(), validateCredential()].every(Boolean)) {
       showBanner("Fix the highlighted fields, then test.", "error");
       [fields.id, fields.url, credential].find(f => f.getAttribute("aria-invalid") === "true")?.focus();
       return;
     }
     if (busy) return;
-    busy = true;
+    const abort = new AbortController();
+    testAbort = abort;
     const testButton = el("test");
-    testButton.disabled = true;
-    testButton.textContent = "Testing…";
-    form.inert = footer.inert = true;
-    dialog.setAttribute("aria-busy", "true");
+    testButton.textContent = "Cancel test";
     setTestStatus("Contacting the endpoint to list its models…");
     try {
-      const models = await request("providers/test", "POST", values());
+      const models = await request("providers/test", "POST", values(), abort.signal);
+      if (testAbort !== abort) return;
       el("models").replaceChildren(...models.map(id => new Option(id, id)));
       tested = true;
       testSnapshot = connectionSnapshot();
@@ -514,14 +530,14 @@ async function manageProviders(api, changed) {
       if (banner.dataset.mode === "error") clearBanner();
       setTestStatus(message, mode);
     } catch (error) {
+      if (abort.signal.aborted || testAbort !== abort) return;
       tested = false;
       setTestStatus(error.message, "error");
     } finally {
-      form.inert = footer.inert = busy = false;
-      dialog.removeAttribute("aria-busy");
-      testButton.disabled = false;
-      testButton.textContent = "Test connection";
-      testButton.focus();
+      if (testAbort === abort) {
+        testAbort = null;
+        testButton.textContent = "Test connection";
+      }
     }
   };
 
@@ -550,6 +566,7 @@ async function manageProviders(api, changed) {
   }
 
   function leaveForm() {
+    cancelTest();
     credential.value = "";
     el("discard").hidden = true;
     el("cancel").hidden = false;
@@ -584,7 +601,7 @@ async function manageProviders(api, changed) {
       requestLeave();
     }
   };
-  dialog.onclose = () => { credential.value = ""; };
+  dialog.onclose = () => { cancelTest(); credential.value = ""; };
 
   form.hidden = true;
   footer.hidden = true;
