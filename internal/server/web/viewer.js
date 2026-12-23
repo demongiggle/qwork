@@ -51,8 +51,7 @@ window.documentViewer = (() => {
       <div class="doc-tools">
         <button aria-label="Zoom out">−</button><output>100%</output><button aria-label="Zoom in">+</button>
         <button>Fit</button>
-        <button class="ask-selection" disabled>Ask about selection</button>
-        <button class="select-area" aria-pressed="false" hidden>Select area</button>
+        <button class="doc-ask" aria-pressed="false" disabled title="Ask about the selected text, or select an area of the page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.5 2.5" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/></svg><span>Ask</span></button>
         <form><input type="search" aria-label="Search document" placeholder="Find…"><button>Next</button></form>
       </div>
       <div class="doc-status" role="status"></div>
@@ -61,8 +60,8 @@ window.documentViewer = (() => {
     const get = selector => dialog.querySelector(selector);
     const stage = get(".doc-stage"), status = get(".doc-status"), footer = get("footer");
     const expand = get(".expand"), divider = get(".doc-divider");
-    const askBtn = get(".ask-selection"), areaBtn = get(".select-area");
-    let viewLabel = () => "";
+    const askBtn = get(".doc-ask"), askLabel = askBtn.querySelector("span");
+    let viewLabel = () => "", enterCrop = null, cropActive = false;
     // Asking hands the quoted text or cropped area to the composer (app.js).
     // Close a modal viewer first so its focus restore cannot steal the
     // composer's focus; a docked viewer stays open for continued reading.
@@ -77,9 +76,27 @@ window.documentViewer = (() => {
       if (text.length > 4000) text = text.slice(0, 4000).trimEnd() + " […]";
       return text;
     }
+    // One Ask button: with text selected it asks about the selection, with
+    // nothing selected on a PDF it starts area selection (click again to
+    // cancel). pdfView reports area-mode changes back via reflectCropMode.
+    function refreshAskBtn() {
+      askBtn.disabled = !(cropActive || enterCrop || selectedText());
+    }
+    function reflectCropMode(on) {
+      cropActive = on;
+      askBtn.setAttribute("aria-pressed", String(on));
+      askLabel.textContent = on ? "Cancel" : "Ask";
+      askBtn.title = on ? "Cancel area selection" : "Ask about the selected text, or select an area of the page";
+      askBtn.disabled = false;
+    }
     askBtn.onclick = () => {
-      const text = selectedText();
-      if (text) askAbout({file: name, text, context: viewLabel()});
+      if (cropActive) enterCrop?.(false);
+      else {
+        const text = selectedText();
+        if (text) askAbout({file: name, text, context: viewLabel()});
+        else enterCrop?.(true);
+      }
+      refreshAskBtn();
     };
     const local = source instanceof Blob;
     const url = local ? URL.createObjectURL(source) : source;
@@ -125,9 +142,10 @@ window.documentViewer = (() => {
     }
     try {
       const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom),
-        cropButton: areaBtn, onCrop: (blob, label) => askAbout({file: name, blob, context: label})};
+        onCrop: (blob, label) => askAbout({file: name, blob, context: label}), onCropMode: reflectCropMode};
       if (/\.pdf$/i.test(name)) {
-        ({resize, find, label: viewLabel} = await pdfView(context, url));
+        ({resize, find, label: viewLabel, crop: enterCrop} = await pdfView(context, url));
+        refreshAskBtn();
       } else {
         const response = local ? source : await fetch(url, {signal});
         if (!local && !response.ok) throw Error();
@@ -167,7 +185,7 @@ window.documentViewer = (() => {
       const observer = new ResizeObserver(() => scale(fit ? null : zoom));
       observer.observe(stage);
       signal.addEventListener("abort", () => observer.disconnect());
-      document.addEventListener("selectionchange", () => { askBtn.disabled = !selectedText(); }, {signal});
+      document.addEventListener("selectionchange", refreshAskBtn, {signal});
       scale(null);
     } catch { fail(); }
   }
@@ -353,14 +371,13 @@ window.documentViewer = (() => {
     }};
   }
 
-  async function pdfView({stage, footer, signal, fail, refresh, cropButton, onCrop}, url) {
+  async function pdfView({stage, footer, signal, fail, refresh, onCrop, onCropMode}, url) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
     pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
     const task = pdf.getDocument({url, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
     signal.addEventListener("abort", () => task.destroy());
     const doc = await task.promise.catch(error => { task.destroy(); throw error; });
-    cropButton.hidden = false;
     footer.innerHTML = '<button aria-label="Previous page">‹</button><input aria-label="Page" type="number" min="1"><span></span><button aria-label="Next page">›</button>';
     const [prev, input, count, next] = footer.children;
     input.max = doc.numPages;
@@ -372,12 +389,10 @@ window.documentViewer = (() => {
     let cropping = false, drag, box, currentPaper, currentCanvas;
     function setCropping(on) {
       cropping = on;
-      cropButton.setAttribute("aria-pressed", String(on));
-      cropButton.textContent = on ? "Cancel area" : "Select area";
       stage.classList.toggle("cropping", on);
       if (!on) { drag = null; box?.remove(); box = null; }
+      onCropMode(on);
     }
-    cropButton.onclick = () => setCropping(!cropping);
     stage.addEventListener("pointerdown", e => {
       if (!cropping || !e.isPrimary || e.button !== 0 || !currentPaper || !currentCanvas) return;
       const rect = currentPaper.getBoundingClientRect();
@@ -483,7 +498,7 @@ window.documentViewer = (() => {
     prev.onclick = () => go(number-1);
     next.onclick = () => go(number+1);
     input.onchange = () => go(Number(input.value));
-    return {resize, label: () => "page " + number, async find(query) {
+    return {resize, label: () => "page " + number, crop: setCropping, async find(query) {
       const id = ++ticket;
       for (let i = 0; i <= doc.numPages; i++) {
         const n = (number+i-1)%doc.numPages+1;

@@ -934,6 +934,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
   transform: rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(var(--min-font-size-inv));
 }
 .doc-stage .found { background: #ffdc4580; }
+.doc-ask { display: inline-flex; align-items: center; gap: 5px; }
 .doc-stage.cropping { cursor: crosshair; touch-action: none; }
 .doc-stage.cropping .doc-text { user-select: none; }
 .doc-crop {

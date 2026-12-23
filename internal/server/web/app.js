@@ -186,7 +186,7 @@ function setToolDebug(enabled) {
     inputEl.focus();
   }
 
-  // "Ask about selection/area" in the document viewer (viewer.js) lands here:
+  // The viewer's Ask button (selection quote or area crop) lands here:
   // quote the text, or attach the cropped page area, in the current composer
   // so the user only has to type the actual question.
   window.addEventListener("qwork:ask-about", event => {
