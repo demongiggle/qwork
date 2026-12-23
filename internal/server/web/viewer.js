@@ -46,14 +46,15 @@ window.documentViewer = (() => {
     dialog.setAttribute("aria-label", "Document preview");
     dialog.innerHTML = `
       <div class="doc-divider" title="Resize"></div>
-      <header><strong></strong><button class="expand">Expand</button>
-        <a download>Download</a><button class="close" aria-label="Close preview">×</button></header>
-      <div class="doc-tools">
-        <button aria-label="Zoom out">−</button><output>100%</output><button aria-label="Zoom in">+</button>
-        <button>Fit</button>
+      <header><strong></strong><span class="doc-controls">
+        <button class="zoom-out" aria-label="Zoom out">−</button><output>100%</output><button class="zoom-in" aria-label="Zoom in">+</button>
+        <button class="zoom-fit">Fit</button>
         <button class="doc-ask" aria-pressed="false" disabled title="Ask about the selected text, or select an area of the page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.5 2.5" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/></svg><span>Ask</span></button>
-        <form><input type="search" aria-label="Search document" placeholder="Find…"><button>Next</button></form>
-      </div>
+        <form><input type="search" size="8" aria-label="Search document" placeholder="Find…"><button aria-label="Next" title="Next match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
+        <button class="expand" aria-pressed="false" title="Expand" aria-label="Expand"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4M16 3h4v4M8 21H4v-4M16 21h4v-4"/></svg></button>
+        <a download aria-label="Download" title="Download"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7 10l5 5 5-5M4 21h16"/></svg></a>
+        <button class="close" aria-label="Close preview" title="Close preview">×</button>
+      </span></header>
       <div class="doc-status" role="status"></div>
       <div class="doc-stage" tabindex="0">Loading preview…</div>
       <footer></footer>`;
@@ -120,7 +121,9 @@ window.documentViewer = (() => {
     function layout() {
       const modal = library || narrow.matches || expanded;
       expand.hidden = library || narrow.matches;
-      expand.textContent = expanded ? "Dock" : "Expand";
+      expand.setAttribute("aria-pressed", String(expanded));
+      expand.title = expanded ? "Dock" : "Expand";
+      expand.setAttribute("aria-label", expand.title);
       if (dialog.open) dialog.close();
       if (modal) dialog.showModal();
       else dialog.show();
@@ -138,7 +141,7 @@ window.documentViewer = (() => {
       if (signal.aborted) return;
       stage.textContent = "Preview unavailable. The file may be protected, damaged or too complex. Download it to open locally.";
       footer.replaceChildren();
-      get(".doc-tools").hidden = true;
+      get(".doc-controls").hidden = true;
     }
     try {
       const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom),
@@ -168,10 +171,9 @@ window.documentViewer = (() => {
         zoom = resize(fit ? null : Math.min(3, Math.max(.25, value)));
         get("output").value = Math.round(zoom * 100) + "%";
       }
-      const [minus,plus,reset] = dialog.querySelectorAll(".doc-tools > button");
-      minus.onclick = () => scale(zoom / 1.2);
-      plus.onclick = () => scale(zoom * 1.2);
-      reset.onclick = () => scale(null);
+      get(".zoom-out").onclick = () => scale(zoom / 1.2);
+      get(".zoom-in").onclick = () => scale(zoom * 1.2);
+      get(".zoom-fit").onclick = () => scale(null);
       get("form").onsubmit = async e => {
         e.preventDefault();
         const query = get("input").value.trim().toLowerCase();

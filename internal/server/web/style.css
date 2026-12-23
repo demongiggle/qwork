@@ -894,8 +894,8 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #document-viewer:modal .doc-divider { display: none; }
 .doc-divider { position: absolute; left: -4px; width: 8px; height: 100%; cursor: col-resize; touch-action: none; z-index: 3; }
 .doc-divider:hover { background: #78716c40; }
-#document-viewer :is(header,footer,.doc-tools:not([hidden]),form) { display: flex; align-items: center; gap: 6px; }
-#document-viewer :is(header,footer:not(:empty),.doc-tools) { padding: 9px 12px; }
+#document-viewer :is(header,footer,.doc-controls:not([hidden]),form) { display: flex; align-items: center; gap: 6px; }
+#document-viewer :is(header,footer:not(:empty)) { padding: 9px 12px; }
 #document-viewer strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
 #document-viewer :is(button,a,input,output) { font-family: inherit; color: inherit; font-size: 13px; }
 #document-viewer :is(button,a,input) { background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; text-decoration: none; }
@@ -906,9 +906,12 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #document-viewer footer { overflow: auto; flex-shrink: 0; }
 #document-viewer footer:has(input) { justify-content: center; }
 #document-viewer footer input { width: 6em; }
-.doc-tools { flex-wrap: wrap; border-top: 1px solid var(--border); }
-.doc-tools form { flex: 1; min-width: 130px; max-width: 270px; margin-left: auto; }
-.doc-tools input { width: 100%; min-width: 0; }
+#document-viewer header { flex-wrap: wrap; }
+#document-viewer header strong { flex: 1 1 90px; }
+#document-viewer .doc-controls { flex: 1 1 auto; flex-wrap: wrap; gap: 4px; }
+#document-viewer header :is(button,a):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; }
+.doc-controls form { flex: 1 1 80px; min-width: 80px; max-width: 180px; margin-left: auto; }
+.doc-controls input { width: 100%; min-width: 0; }
 .doc-status:not(:empty) { padding: 6px 12px; font-size: 13px; }
 .doc-stage { flex: 1; min-height: 0; overflow: auto; background: var(--side); padding: 12px; overscroll-behavior: contain; }
 .doc-stage article, .doc-paper { background: var(--panel); margin: auto; box-shadow: 0 1px 6px #0002; }
