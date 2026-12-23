@@ -9,7 +9,7 @@ listen = "127.0.0.1:28763"
 max_steps = 128
 
 [provider]
-# echo = offline stub (default when no file), openai / ollama / opencode-go = real backends.
+# echo = offline stub (default when no file), chatgpt / openai / ollama / opencode-go = real backends.
 name = "openai"
 # The picker fetches available models on first use. This is the default.
 model = "gpt-5-mini"
@@ -46,6 +46,10 @@ thinking_level = ""
 # api_key_path = ""
 # base_url = ""
 # thinking_level = ""
+
+# Run qwork login chatgpt first. Omit base_url and API keys.
+# [providers.chatgpt]
+# model = "gpt-5.6-codex"
 
 # Uncomment to offer the OpenCode Go gateway.
 # [providers.opencode-go]

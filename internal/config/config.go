@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
 )
 
 // Server holds the localhost HTTP bind (used by the future web server;
@@ -80,6 +82,9 @@ func Defaults() Config {
 // ProviderSecrets returns the known credentials for model-bound filtering.
 func (cfg Config) ProviderSecrets() []string {
 	secrets := []string{cfg.Provider.APIKey}
+	if tokens, err := chatgptoauth.Load(""); err == nil {
+		secrets = append(secrets, tokens.AccessToken, tokens.RefreshToken, tokens.IDToken)
+	}
 	for _, p := range cfg.ImageGen.Providers {
 		secrets = append(secrets, p.Key)
 	}
@@ -179,6 +184,9 @@ func resolveChatKeys(cfg *Config, configDir string) error {
 }
 
 func resolveProviderKey(p *Provider, configDir string) error {
+	if p.Backend() == "chatgpt" && (p.APIKey != "" || p.APIKeyPath != "" || p.APIKeyEnv != "" || p.BaseURL != "") {
+		return fmt.Errorf("chatgpt uses Sign in with ChatGPT and a fixed endpoint; omit API keys and base_url")
+	}
 	if p.APIKeyEnv != "" {
 		if p.APIKey != "" || p.APIKeyPath != "" {
 			return fmt.Errorf("provider %q: choose only one credential source", p.Name)
@@ -534,7 +542,7 @@ func parseInto(cfg *Config, data string) error {
 			return fmt.Errorf("invalid provider ID %q", p.ID())
 		}
 		switch p.Backend() {
-		case "openai", "ollama", "opencode-go", "echo":
+		case "chatgpt", "openai", "ollama", "opencode-go", "echo":
 		default:
 			return fmt.Errorf("unknown provider %q: specify a supported type", p.Name)
 		}

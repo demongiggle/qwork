@@ -35,6 +35,7 @@ When launched from the portable package directory, qwork uses this layout.
   tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
+    auth/             local ChatGPT OAuth credentials and host ID (launch directory)
     workspace.json    data schema version for this work root
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed

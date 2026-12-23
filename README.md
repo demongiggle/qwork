@@ -63,7 +63,10 @@ Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[
 | `echo` | Offline smoke test | None |
 | `ollama` | Native Ollama API | None for the default local server |
 | `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` or an `api_key_path` key file |
+| `chatgpt` | ChatGPT plan via Responses | Sign in with ChatGPT |
 | `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
+
+For **ChatGPT**, choose **Add provider → ChatGPT → Sign in with ChatGPT** in the provider manager. Approve plan access in the browser, then test the connection, select an available model and save. For terminal setup, run `qwork login chatgpt` and set `name = "chatgpt"` under `[provider]`. If the browser is on another machine, paste the full callback URL into the waiting terminal. All ChatGPT connections share the local account in `.qwork/auth/chatgpt-oauth.json`. The client refreshes credentials automatically and sends requests to the official OpenAI Responses endpoint. It reuses matching conversation prefixes over WebSocket and falls back to full-history HTTP streaming when needed. Cache hits depend on the service.
 
 Open **Settings → Chat → Manage providers** or **Manage providers** in the model picker. Choose **Add provider**, give the connection a unique ID, and select its type. Use **Test connection** to discover models, then **Save**. Select the new connection in the picker to use it. Multiple Ollama servers, OpenCode Go accounts and OpenAI connections can coexist. Changes apply without a restart.
 

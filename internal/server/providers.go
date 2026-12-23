@@ -28,6 +28,7 @@ var cloudLevels = []string{"", "minimal", "low", "medium", "high", "xhigh"}
 var providerTypes = []providerType{
 	{"ollama", "Ollama", llm.DefaultOllamaBaseURL, llm.DefaultOllamaModel, false, []string{"", "off", "low", "medium", "high"}},
 	{"opencode-go", "OpenCode Go", llm.DefaultOpenCodeGoBaseURL, llm.DefaultOpenCodeGoModel, true, cloudLevels},
+	{"chatgpt", "ChatGPT", "", llm.DefaultChatGPTModel, false, cloudLevels},
 	{"openai", "OpenAI", llm.DefaultOpenAIBaseURL, llm.DefaultOpenAIModel, true, cloudLevels},
 	{"echo", "Echo", "", "echo", false, []string{""}},
 }
@@ -55,6 +56,8 @@ type providerForm struct {
 func publicForm(p config.Provider) providerForm {
 	auth := "default"
 	switch {
+	case p.Backend() == "chatgpt":
+		auth = "chatgpt"
 	case p.APIKeyPath != "":
 		auth = "file"
 	case p.APIKeyEnv == "-" || p.Backend() == "echo":
@@ -85,6 +88,12 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
 			return p, errors.New("enter an HTTP or HTTPS base URL without credentials, query or fragment")
 		}
+	}
+	if f.Type == "chatgpt" {
+		if p.BaseURL != "" || f.Credential != "" || (f.Auth != "default" && f.Auth != "chatgpt" && f.Auth != "keep") {
+			return p, errors.New("use Sign in with ChatGPT without a custom endpoint or key")
+		}
+		return p, nil
 	}
 	if f.Type == "echo" {
 		p.BaseURL = ""

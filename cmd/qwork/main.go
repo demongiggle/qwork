@@ -61,6 +61,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) == 3 && os.Args[1] == "login" && os.Args[2] == "chatgpt" {
+		defer openWorkspace(".").Close()
+		if err := server.ChatGPTLogin(context.Background(), "", os.Stdin, os.Stdout, http.DefaultClient); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// `qwork serve ...` subcommand in any position (`qwork serve`,
 	// `qwork -config x.toml serve`, ...): strip it before flag parsing.
 	// `-serve` flag works too.
@@ -81,7 +89,7 @@ func main() {
 		root         = flag.String("root", ".", "parent of workspace/, tmp/, tools/, and .qwork/sessions/ (default: launch directory)")
 		showVer      = flag.Bool("version", false, "print version")
 		cfgPath      = flag.String("config", "", "config file path (default ./qwork.toml)")
-		provFlag     = flag.String("provider", "", "provider ID or backend: echo/openai/ollama/opencode-go")
+		provFlag     = flag.String("provider", "", "provider ID or backend: echo/chatgpt/openai/ollama/opencode-go")
 		modelFlag    = flag.String("model", "", "model override")
 		serveFlag    = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
 		listenFlg    = flag.String("listen", "", "listen addr override (default from [server] listen, e.g. 127.0.0.1:7788)")
@@ -188,6 +196,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	if closer, ok := provider.(io.Closer); ok {
+		defer closer.Close()
+	}
 	if usedPath == "" && *cfgPath == "" && provName == "echo" {
 		fmt.Fprintln(os.Stderr, "(no qwork.toml: using echo provider; copy qwork.toml.example to get started)")
 	}

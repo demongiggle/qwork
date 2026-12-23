@@ -86,6 +86,12 @@ func TestManageProviders(t *testing.T) {
 			t.Fatal("allowed nonlocal request")
 		}
 	}
+	call("POST", "providers", providerForm{ID: "chatgpt", Type: "chatgpt", Auth: "default", URL: upstream.URL}, 400)
+	call("POST", "providers", providerForm{ID: "chatgpt", Type: "chatgpt", Auth: "default"}, 200)
+	if got := call("GET", "providers", nil, 200); !strings.Contains(got, `"auth":"chatgpt"`) {
+		t.Fatal(got)
+	}
+	call("DELETE", "providers/chatgpt", nil, 200)
 	work := providerForm{ID: "work", Type: "opencode-go", Auth: "file", Credential: "work.key", URL: upstream.URL + "/v1"}
 	home := providerForm{ID: "home", Type: "opencode-go", Auth: "env", Credential: "PERSONAL_GO", URL: work.URL}
 	for _, f := range []providerForm{work, home, {ID: "gpu1", Type: "ollama", URL: upstream.URL + "/gpu1", Auth: "none"}, {ID: "gpu2", Type: "ollama", URL: upstream.URL + "/gpu2", Auth: "none"}} {

@@ -1273,7 +1273,7 @@ function setupSettings(api, picker, refreshUpdates) {
   const field = name => document.getElementById("settings-" + name);
   const page = field("page"), provider = field("provider"), model = field("model");
   const thinking = field("thinking"), image = field("image"), save = field("save");
-  const names = {openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
+  const names = {chatgpt: "ChatGPT", openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
   let config, loading = 0, saving = false, modelAbort = null;
   function cancelModelLoad() {
     if (!modelAbort) return;

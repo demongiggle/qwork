@@ -1,5 +1,5 @@
 function providerLabel(p) {
-  const labels = new Map([["openai", "OpenAI"], ["ollama", "Ollama"], ["echo", "Echo"], ["opencode-go", "OpenCode Go"]]);
+  const labels = new Map([["chatgpt", "ChatGPT"], ["openai", "OpenAI"], ["ollama", "Ollama"], ["echo", "Echo"], ["opencode-go", "OpenCode Go"]]);
   return p.display_name || labels.get(p.name) || p.name;
 }
 
@@ -19,7 +19,7 @@ async function manageProviders(api, changed) {
     (await api("/api/" + path, {method, headers, body: JSON.stringify(data), signal})).json();
 
   const authLabels = {
-    default: "Backend default key", file: "API key file", env: "Environment variable",
+    chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file", env: "Environment variable",
     key: "API key", none: "No API key", keep: "Current authentication",
   };
   const levelLabels = v => ({"": "Default", off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high"})[v] || v;
@@ -369,6 +369,18 @@ async function manageProviders(api, changed) {
     }
   }
 
+  el("login").onclick = () => run(async () => {
+    const controller = new AbortController();
+    showBanner("Complete sign-in in your browser, then return here.", "working", "Cancel", () => controller.abort());
+    try {
+      await request("chatgpt/login", "POST", {}, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      throw error;
+    }
+    showBanner("Signed in with ChatGPT. Test the connection to load available models.", "ok");
+  });
+
   function configure(p) {
     const t = kind();
     const isEcho = t.type === "echo";
@@ -378,8 +390,11 @@ async function manageProviders(api, changed) {
       : "This provider runs locally — no endpoint is needed.";
     fields.model.placeholder = t.model;
     fields.model.disabled = isEcho;
-    el("url-row").hidden = isEcho;
-    el("auth-group").hidden = isEcho;
+    const chatGPT = t.type === "chatgpt";
+    if (chatGPT) fields.url.value = "";
+    el("chatgpt").hidden = !chatGPT;
+    el("url-row").hidden = isEcho || chatGPT;
+    el("auth-group").hidden = isEcho || chatGPT;
     el("test-row").hidden = isEcho;
     el("level-row").hidden = t.thinking_levels.length < 2;
     el("models").replaceChildren();
