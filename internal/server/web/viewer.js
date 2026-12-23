@@ -49,7 +49,7 @@ window.documentViewer = (() => {
       <header><strong></strong><span class="doc-controls">
         <button class="zoom-out" aria-label="Zoom out">−</button><output>100%</output><button class="zoom-in" aria-label="Zoom in">+</button>
         <button class="zoom-fit">Fit</button>
-        <button class="doc-ask" aria-pressed="false" disabled title="Ask about the selected text, or select an area of the page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.5 2.5" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/></svg><span>Ask</span></button>
+        <button class="doc-ask" aria-pressed="false" disabled title="Drag to attach an area as an image"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.5 2.5" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/></svg><span>Ask</span></button>
         <form><input type="search" size="8" aria-label="Search document" placeholder="Find…"><button type="button" class="find-prev" aria-label="Previous" title="Previous match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button><button aria-label="Next" title="Next match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
         <button class="expand" aria-pressed="false" title="Expand" aria-label="Expand"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4M16 3h4v4M8 21H4v-4M16 21h4v-4"/></svg></button>
         <a download aria-label="Download" title="Download"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7 10l5 5 5-5M4 21h16"/></svg></a>
@@ -62,43 +62,75 @@ window.documentViewer = (() => {
     const stage = get(".doc-stage"), status = get(".doc-status"), footer = get("footer");
     const expand = get(".expand"), divider = get(".doc-divider");
     const askBtn = get(".doc-ask"), askLabel = askBtn.querySelector("span");
-    let viewLabel = () => "", enterCrop = null, cropActive = false;
-    // Asking hands the quoted text or cropped area to the composer (app.js).
-    // Close a modal viewer first so its focus restore cannot steal the
-    // composer's focus; a docked viewer stays open for continued reading.
-    function askAbout(detail) {
-      if (dialog.matches(":modal")) close();
-      window.dispatchEvent(new CustomEvent("qwork:ask-about", {detail}));
-    }
-    function selectedText() {
-      const selection = getSelection();
-      if (!selection || selection.isCollapsed || !selection.anchorNode || !stage.contains(selection.anchorNode)) return "";
-      let text = selection.toString().replace(/\u00a0/g, " ").trim().replace(/\n{3,}/g, "\n\n");
-      if (text.length > 4000) text = text.slice(0, 4000).trimEnd() + " […]";
-      return text;
-    }
-    // One Ask button: with text selected it asks about the selection, with
-    // nothing selected on a PDF it starts area selection (click again to
-    // cancel). pdfView reports area-mode changes back via reflectCropMode.
-    function refreshAskBtn() {
-      askBtn.disabled = !(cropActive || enterCrop || selectedText());
-    }
-    function reflectCropMode(on) {
-      cropActive = on;
+    let cropping = false, drag, ready;
+    const box = document.createElement("div");
+    box.className = "doc-crop";
+    function setCropping(on) {
+      cropping = on;
+      drag = null;
+      box.remove();
+      stage.classList.toggle("cropping", on);
       askBtn.setAttribute("aria-pressed", String(on));
       askLabel.textContent = on ? "Cancel" : "Ask";
-      askBtn.title = on ? "Cancel area selection" : "Ask about the selected text, or select an area of the page";
-      askBtn.disabled = false;
-    }
-    askBtn.onclick = () => {
-      if (cropActive) enterCrop?.(false);
-      else {
-        const text = selectedText();
-        if (text) askAbout({file: name, text, context: viewLabel()});
-        else enterCrop?.(true);
+      askBtn.title = on ? "Cancel area selection" : "Drag to attach an area as an image";
+      if (on) {
+        getSelection()?.removeAllRanges();
+        status.textContent = "";
       }
-      refreshAskBtn();
-    };
+    }
+    askBtn.onclick = () => setCropping(!cropping);
+    stage.addEventListener("pointerdown", e => {
+      if (!cropping || !e.isPrimary || e.button !== 0) return;
+      const page = stage.firstElementChild;
+      const rect = page.getBoundingClientRect();
+      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
+      e.preventDefault();
+      drag = {page, id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top};
+      stage.setPointerCapture(e.pointerId);
+      stage.append(box);
+      area(e);
+    }, {signal});
+    function area(e) {
+      const rect = drag.page.getBoundingClientRect(), frame = stage.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      const left = Math.min(x, drag.x), top = Math.min(y, drag.y);
+      const width = Math.abs(x - drag.x), height = Math.abs(y - drag.y);
+      box.style.left = rect.left - frame.left + stage.scrollLeft + left + "px";
+      box.style.top = rect.top - frame.top + stage.scrollTop + top + "px";
+      box.style.width = width + "px";
+      box.style.height = height + "px";
+      return {left, top, width, height};
+    }
+    stage.addEventListener("pointermove", e => {
+      if (drag?.id === e.pointerId) area(e);
+    }, {signal});
+    stage.addEventListener("lostpointercapture", e => {
+      if (drag?.id === e.pointerId) setCropping(false);
+    }, {signal});
+    stage.addEventListener("pointerup", async e => {
+      if (drag?.id !== e.pointerId) return;
+      const {page} = drag;
+      const region = area(e);
+      setCropping(false);
+      if (!page.isConnected || region.width < 2 || region.height < 2) return;
+      askBtn.disabled = true;
+      try {
+        await ready?.();
+        if (signal.aborted || !page.isConnected) return;
+        const blob = await cropImage(page, region);
+        if (!blob) throw Error();
+        if (signal.aborted) return;
+        // Restore composer access before handing off the attachment.
+        if (dialog.matches(":modal")) close();
+        if (library) document.getElementById("vault")?.close();
+        window.dispatchEvent(new CustomEvent("qwork:ask-about", {detail: {file: name, blob}}));
+      } catch {
+        if (!signal.aborted) status.textContent = "Could not capture this area. Try selecting a smaller area.";
+      } finally {
+        askBtn.disabled = false;
+      }
+    }, {signal});
     const local = source instanceof Blob;
     const url = local ? URL.createObjectURL(source) : source;
     get("strong").textContent = get("strong").title = name;
@@ -113,6 +145,11 @@ window.documentViewer = (() => {
       origin?.focus({preventScroll:true});
     });
     document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && cropping) {
+        e.preventDefault();
+        setCropping(false);
+        return;
+      }
       if (e.key === "Escape" && !document.querySelector("dialog:modal:not(#document-viewer)") && !dialog.matches(":modal")) close();
     }, {signal});
     dialog.oncancel = e => { e.preventDefault(); close(); };
@@ -144,11 +181,9 @@ window.documentViewer = (() => {
       get(".doc-controls").hidden = true;
     }
     try {
-      const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom),
-        onCrop: (blob, label) => askAbout({file: name, blob, context: label}), onCropMode: reflectCropMode};
+      const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom)};
       if (/\.pdf$/i.test(name)) {
-        ({resize, find, label: viewLabel, crop: enterCrop} = await pdfView(context, url));
-        refreshAskBtn();
+        ({resize, find, ready} = await pdfView(context, url));
       } else {
         const response = local ? source : await fetch(url, {signal});
         if (!local && !response.ok) throw Error();
@@ -162,6 +197,11 @@ window.documentViewer = (() => {
           if (signal.aborted) return;
           ({resize, find} = wordView(stage, data.html));
         } else {
+          if (Array.from(data.parts.keys()).some(path => path.startsWith("xl/drawings/"))) {
+            const {loadDrawings} = await import("/sheet-drawings.js");
+            await loadDrawings(data);
+            if (signal.aborted) return;
+          }
           ({resize, find} = sheetView(context, data.sheets));
         }
       }
@@ -188,9 +228,50 @@ window.documentViewer = (() => {
       const observer = new ResizeObserver(() => scale(fit ? null : zoom));
       observer.observe(stage);
       signal.addEventListener("abort", () => observer.disconnect());
-      document.addEventListener("selectionchange", refreshAskBtn, {signal});
+      askBtn.disabled = false;
       scale(null);
     } catch { fail(); }
+  }
+
+  async function cropImage(page, {left, top, width, height}) {
+    const canvas = document.createElement("canvas");
+    const rect = page.getBoundingClientRect();
+    const pdf = page.querySelector("canvas");
+    const scale = Math.min(pdf ? pdf.width / rect.width : 2, Math.sqrt(16000000 / (width * height)), 16000 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d");
+    if (pdf) {
+      const sx = pdf.width / rect.width, sy = pdf.height / rect.height;
+      ctx.drawImage(pdf, left * sx, top * sy, width * sx, height * sy, 0, 0, canvas.width, canvas.height);
+    } else {
+      // Let the browser lay out the sanitized Word article or visible sheet
+      // cells with the preview's CSS. Only the cropped PNG leaves this view.
+      const frame = document.createElement("div");
+      frame.className = "doc-stage";
+      const style = getComputedStyle(page.parentNode);
+      frame.style.cssText = "padding:0;overflow:visible";
+      frame.style.font = style.font;
+      frame.style.color = style.color;
+      for (const key of ["--bg", "--panel", "--border"]) frame.style.setProperty(key, style.getPropertyValue(key));
+      const css = document.createElement("style");
+      const sheet = document.querySelector('link[href="/style.css"]').sheet;
+      css.textContent = Array.from(sheet.cssRules)
+        .filter(rule => rule.selectorText === "*" || rule.selectorText?.startsWith(".doc-"))
+        .map(rule => rule.cssText).join("\n");
+      const copy = page.cloneNode(true);
+      copy.style.margin = "0";
+      frame.append(css, copy);
+      const html = new XMLSerializer().serializeToString(frame);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}"
+        viewBox="${left} ${top} ${width} ${height}" preserveAspectRatio="none">
+        <foreignObject width="${Math.ceil(rect.width)}" height="${Math.ceil(rect.height)}">${html}</foreignObject></svg>`;
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await image.decode();
+      ctx.drawImage(image, 0, 0);
+    }
+    return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   }
 
   function wordView(stage, html) {
@@ -263,6 +344,17 @@ window.documentViewer = (() => {
     function column(i) {
       return (i >= 26 ? column(Math.floor(i/26)-1) : "") + String.fromCharCode(65 + i%26);
     }
+    // Sparse height changes keep scrolling independent of the last used row.
+    const heightChanges = [];
+    function rowTop(r) {
+      let lo = 0, hi = heightChanges.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (heightChanges[mid].row < r) lo = mid + 1;
+        else hi = mid;
+      }
+      return rowHeight + r * rowHeight + (heightChanges[lo - 1]?.delta || 0);
+    }
     function layoutColumns() {
       for (let c = 0; c < sheet.width; c++) {
         const fitted = sheet.fitted.get(c);
@@ -270,7 +362,18 @@ window.documentViewer = (() => {
         const width = Math.max(24, Math.round(pixels));
         offsets[c + 1] = offsets[c] + width;
       }
-      grid.style.width = gutter + offsets[sheet.width] + "px";
+      // Drawing-only sheets can extend well beyond the last populated cell.
+      let width = offsets[sheet.width], height = rowTop(sheet.rows.length) - rowHeight;
+      for (const {from, to, width: w, height: h, image} of sheet.drawings || []) {
+        const x = offsets[from.col] + from.x * scale, y = rowTop(from.row) - rowHeight + from.y * scale;
+        const right = to ? offsets[to.col] + to.x * scale : x + w * scale;
+        const bottom = to ? rowTop(to.row) - rowHeight + to.y * scale : y + h * scale;
+        image.style.cssText = `left:${gutter+x}px;top:${rowHeight+y}px;width:${right-x}px;height:${bottom-y}px`;
+        width = Math.max(width, right);
+        height = Math.max(height, bottom);
+      }
+      grid.style.width = gutter + width + "px";
+      grid.style.height = rowHeight + height + "px";
       draw();
     }
 
@@ -318,25 +421,87 @@ window.documentViewer = (() => {
     // Keep only the visible rows and columns in the DOM.
     function draw() {
       if (!rowHeight) return;
-      const top = Math.floor(stage.scrollTop / rowHeight);
+      let top = 0, high = sheet.rows.length;
+      while (top < high) {
+        const mid = (top + high) >> 1;
+        if (rowTop(mid + 1) <= stage.scrollTop + rowHeight) top = mid + 1;
+        else high = mid;
+      }
       let left = 0;
       while (left < sheet.width && offsets[left + 1] <= stage.scrollLeft) left++;
-      const end = Math.min(sheet.rows.length, top + Math.ceil(stage.clientHeight / rowHeight) + 1);
+      let end = top;
+      while (end < sheet.rows.length && rowTop(end) < stage.scrollTop + stage.clientHeight) end++;
       let right = left;
       const limit = stage.scrollLeft + stage.clientWidth - gutter;
       while (right < sheet.width && offsets[right] < limit) right++;
+      let frozen = 0;
+      while (frozen < sheet.frozen && frozen < end && rowTop(frozen + 1) < stage.clientHeight) frozen++;
+      const visible = [];
+      for (let r = 0; r < frozen; r++) visible.push(r);
+      for (let r = Math.max(top, frozen); r < end; r++) visible.push(r);
       const cells = document.createDocumentFragment();
-      function cell(r, c, text) {
+      function cell(r, c, text, last = {r,c}) {
         const el = document.createElement(r < 0 || c < 0 ? "b" : "span");
         el.style.left = (c < 0 ? stage.scrollLeft : offsets[c] + gutter) + "px";
-        el.style.top = (r < 0 ? stage.scrollTop : (r + 1) * rowHeight) + "px";
-        el.style.width = (c < 0 ? gutter : offsets[c + 1] - offsets[c]) + "px";
+        el.style.top = (r < 0 ? stage.scrollTop : rowTop(r)) + "px";
+        el.style.width = (c < 0 ? gutter : offsets[last.c + 1] - offsets[c]) + "px";
         if (match?.r === r && match.c === c) el.className = "found";
         el.textContent = el.title = text;
+        if (r >= 0) {
+          const height = rowTop(last.r + 1) - rowTop(r);
+          el.style.height = el.style.lineHeight = height + "px";
+        }
+        if (r >= 0 && c >= 0) {
+          const format = sheet.formats.get(r * 16384 + c);
+          if (format) {
+            const style = sheet.styles[format.style] || {};
+            if (/^[a-f0-9]{6}$/i.test(format.fill)) {
+              el.style.backgroundColor = "#" + format.fill;
+              el.style.color = "#1c1917";
+            }
+            if (/^[a-f0-9]{6}$/i.test(format.color || style.color)) el.style.color = "#" + (format.color || style.color);
+            if (style.bold) el.style.fontWeight = "bold";
+            if (style.italic) el.style.fontStyle = "italic";
+            if (style.size) el.style.fontSize = style.size * scale * 4/3 + "px";
+            el.style.textAlign = style.align || (format.number ? "right" : "left");
+            if (style.wrap === true || style.wrap === "1" || last.r > r) {
+              el.style.whiteSpace = "pre-wrap";
+              el.style.lineHeight = "1.25";
+            }
+            if (format.formula) el.title += "\n=" + format.formula;
+            if (format.note) {
+              el.classList.add("doc-note");
+              el.title += "\n" + format.note;
+            }
+            const target = format.link?.match(/^#'?(.+?)'?![A-Z]+[0-9]+$/i)?.[1];
+            const tab = target && sheets.findIndex(item => item.name === target);
+            if (Number.isInteger(tab) && tab >= 0) {
+              el.classList.add("doc-sheet-link");
+              el.onclick = () => footer.children[tab].click();
+            }
+          }
+        }
+        if (r >= 0 && r < frozen) {
+          el.style.top = stage.scrollTop + rowTop(r) + "px";
+          el.style.zIndex = c < 0 ? 2 : 1;
+          if (!el.style.backgroundColor) el.style.backgroundColor = "var(--panel)";
+        }
         cells.append(el);
       }
-      for (let r = top; r < end; r++) {
-        for (let c = left; c < right; c++) cell(r,c,sheet.rows[r]?.[c] ?? "");
+      // Draw the whole merge even when its origin has scrolled out of view.
+      const covered = new Set();
+      for (const {s, e} of sheet.merges) {
+        if (s.r >= end || s.c >= right || (e.r < top && e.r >= frozen) || e.c < left || e.c >= sheet.width || e.r >= sheet.rows.length) continue;
+        cell(s.r, s.c, sheet.rows[s.r]?.[s.c] ?? "", e);
+        for (const r of visible) {
+          if (r < s.r || r > e.r) continue;
+          for (let c = Math.max(s.c, left); c <= Math.min(e.c, right-1); c++) covered.add(r * 16384 + c);
+        }
+      }
+      for (const r of visible) {
+        for (let c = left; c < right; c++) {
+          if (!covered.has(r * 16384 + c)) cell(r,c,sheet.rows[r]?.[c] ?? "");
+        }
         cell(r,-1,String(r+1));
       }
       for (let c = left; c < right; c++) {
@@ -350,18 +515,31 @@ window.documentViewer = (() => {
         cells.append(handle);
       }
       cell(-1,-1,"");
+      for (const drawing of sheet.drawings || []) cells.append(drawing.image);
       grid.replaceChildren(cells);
     }
     function resize(value) {
-      const total = sheet.widths.reduce((sum, width) => sum + width, 0);
+      const starts = [0];
+      for (const width of sheet.widths) starts.push(starts.at(-1) + width);
+      let total = starts.at(-1);
+      for (const {from, width} of sheet.drawings || []) {
+        if (width) total = Math.max(total, starts[from.col] + from.x + width);
+      }
       scale = value ?? Math.max(.6, Math.min(1, (stage.clientWidth - 72) / total));
-      rowHeight = Math.round(30*scale);
-      grid.style.cssText = `height:${(sheet.rows.length+1)*rowHeight}px;--rh:${rowHeight}px;font-size:${14*scale}px`;
+      rowHeight = Math.round(21*scale);
+      heightChanges.length = 0;
+      let delta = 0;
+      sheet.heights.forEach((height, row) => {
+        if (!height) return;
+        delta += Math.round(height * scale) - rowHeight;
+        heightChanges.push({row, delta});
+      });
+      grid.style.cssText = `--rh:${rowHeight}px;font-size:${14*scale}px`;
       layoutColumns();
       return scale;
     }
     for (const item of sheets) {
-      item.widths = new Array(item.width).fill(defaultWidth);
+      item.widths = Array.from({length:item.width}, (_, i) => item.widths[i] || defaultWidth);
       item.fitted = new Map();
       const button = document.createElement("button");
       button.textContent = item.name;
@@ -391,7 +569,7 @@ window.documentViewer = (() => {
           if (c >= 0) {
             match = {r, c};
             previous = query;
-            stage.scrollTo(offsets[c], r * rowHeight);
+            stage.scrollTo(offsets[c], rowTop(r) - rowTop(sheet.frozen));
             draw();
             return true;
           }
@@ -406,7 +584,7 @@ window.documentViewer = (() => {
         if (c >= 0) {
           match = {r,c};
           previous = query;
-          stage.scrollTo(offsets[c],r*rowHeight);
+          stage.scrollTo(offsets[c], rowTop(r) - rowTop(sheet.frozen));
           draw();
           return true;
         }
@@ -415,7 +593,7 @@ window.documentViewer = (() => {
     }};
   }
 
-  async function pdfView({stage, footer, signal, fail, refresh, onCrop, onCropMode}, url) {
+  async function pdfView({stage, footer, signal, fail, refresh}, url) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
     pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
@@ -428,62 +606,6 @@ window.documentViewer = (() => {
     count.textContent = "of " + doc.numPages;
     let number = 1, page = await doc.getPage(1), scale, render, layer, ticket = 0;
     let lastQuery, lastIndex = -1;
-    // Area selection crops the rendered page canvas, so tables, diagrams and
-    // formulas reach the chat even where the text layer is not selectable.
-    let cropping = false, drag, box, currentPaper, currentCanvas;
-    function setCropping(on) {
-      cropping = on;
-      stage.classList.toggle("cropping", on);
-      if (!on) { drag = null; box?.remove(); box = null; }
-      onCropMode(on);
-    }
-    stage.addEventListener("pointerdown", e => {
-      if (!cropping || !e.isPrimary || e.button !== 0 || !currentPaper || !currentCanvas) return;
-      const rect = currentPaper.getBoundingClientRect();
-      const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
-      e.preventDefault();
-      getSelection()?.removeAllRanges();
-      drag = {x0: x, y0: y, x1: x, y1: y};
-      box = document.createElement("div");
-      box.className = "doc-crop";
-      currentPaper.append(box);
-      stage.setPointerCapture?.(e.pointerId);
-    }, {signal});
-    stage.addEventListener("pointermove", e => {
-      if (!drag || !box) return;
-      const rect = currentPaper.getBoundingClientRect();
-      drag.x1 = e.clientX - rect.left;
-      drag.y1 = e.clientY - rect.top;
-      box.style.left = Math.min(drag.x0, drag.x1) + "px";
-      box.style.top = Math.min(drag.y0, drag.y1) + "px";
-      box.style.width = Math.abs(drag.x1 - drag.x0) + "px";
-      box.style.height = Math.abs(drag.y1 - drag.y0) + "px";
-    }, {signal});
-    stage.addEventListener("pointerup", async () => {
-      if (!drag) return;
-      const {x0, y0, x1, y1} = drag, paper = currentPaper, canvas = currentCanvas, where = "page " + number;
-      setCropping(false);
-      const locked = render;
-      try { await locked?.promise; } catch {}
-      if (signal.aborted || canvas !== currentCanvas || !canvas) return;
-      const cr = canvas.getBoundingClientRect(), pr = paper.getBoundingClientRect();
-      const kx = canvas.width / cr.width, ky = canvas.height / cr.height;
-      const sx = Math.max(0, Math.round((Math.min(x0, x1) + pr.left - cr.left) * kx));
-      const sy = Math.max(0, Math.round((Math.min(y0, y1) + pr.top - cr.top) * ky));
-      const sw = Math.min(canvas.width - sx, Math.round(Math.abs(x1 - x0) * kx));
-      const sh = Math.min(canvas.height - sy, Math.round(Math.abs(y1 - y0) * ky));
-      if (sw < 1 || sh < 1) return;
-      const crop = document.createElement("canvas");
-      crop.width = sw;
-      crop.height = sh;
-      crop.getContext("2d").drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-      crop.toBlob(blob => { if (blob && !signal.aborted) onCrop(blob, where); }, "image/png");
-    }, {signal});
-    stage.addEventListener("pointercancel", () => setCropping(false), {signal});
-    stage.addEventListener("keydown", e => {
-      if (cropping && e.key === "Escape") { e.stopPropagation(); setCropping(false); }
-    }, {signal});
     function resize(value) {
       scale = value ?? Math.min(3,(stage.clientWidth-32)/page.getViewport({scale:1}).width);
       const viewport = page.getViewport({scale});
@@ -506,10 +628,6 @@ window.documentViewer = (() => {
       canvas.style.width = width+"px";
       canvas.style.height = height+"px";
       paper.append(canvas,text);
-      currentPaper = paper;
-      currentCanvas = canvas;
-      drag = null;
-      box = null;
       stage.replaceChildren(paper);
       render = page.render({canvasContext:canvas.getContext("2d"),viewport,transform:[ratio,0,0,ratio,0,0]});
       const current = render;
@@ -542,7 +660,7 @@ window.documentViewer = (() => {
     prev.onclick = () => go(number-1);
     next.onclick = () => go(number+1);
     input.onchange = () => go(Number(input.value));
-    return {resize, label: () => "page " + number, crop: setCropping, async find(query, dir = 1) {
+    return {resize, ready: () => render?.promise, async find(query, dir = 1) {
       const id = ++ticket;
       for (let i = 0; i <= doc.numPages; i++) {
         const n = dir < 0 ? ((number-1-i)%doc.numPages+doc.numPages)%doc.numPages+1 : (number+i-1)%doc.numPages+1;

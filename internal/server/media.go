@@ -108,7 +108,11 @@ func compressedScript(name string) http.HandlerFunc {
 			return
 		}
 		defer file.Close()
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		if strings.HasSuffix(name, ".wasm") {
+			w.Header().Set("Content-Type", "application/wasm")
+		} else {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("Vary", "Accept-Encoding")
 		if strings.Contains(", "+r.Header.Get("Accept-Encoding")+",", ", gzip,") {

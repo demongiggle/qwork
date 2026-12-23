@@ -220,7 +220,12 @@ func TestDocumentViewerAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"viewer.js", "office-worker.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "xlsx-0.20.3.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ironcalc-0.9.1/wasm_bg.wasm", nil))
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/wasm" || !strings.HasPrefix(w.Body.String(), "\x00asm") {
+		t.Error("missing formula engine")
+	}
+	for _, name := range []string{"viewer.js", "office-worker.js", "sheet-drawings.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "xlsx-0.20.3.js", "ironcalc-0.9.1/wasm.js", "ironcalc-0.9.1/snippets/ironcalc_base-2500202885b2b58f/inline0.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+name, nil))
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") || w.Body.Len() < 100 || w.Body.Bytes()[0] == 0x1f {
