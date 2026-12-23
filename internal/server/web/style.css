@@ -913,7 +913,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .doc-controls form { flex: 1 1 70px; min-width: 70px; max-width: 180px; margin-left: auto; }
 .doc-controls input { width: 100%; min-width: 0; }
 .doc-status:not(:empty) { padding: 6px 12px; font-size: 13px; }
-.doc-stage { flex: 1; min-height: 0; overflow: auto; background: var(--side); padding: 12px; overscroll-behavior: contain; }
+.doc-stage { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--side); padding: 12px; overscroll-behavior: contain; }
 .doc-stage article, .doc-paper { background: var(--panel); margin: auto; box-shadow: 0 1px 6px #0002; }
 .doc-stage article { width: 740px; padding: 48px; line-height: 1.55; overflow-wrap: anywhere; }
 .doc-stage article img { max-width: 100%; }
@@ -921,7 +921,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .doc-stage :is(td,th) { border: 1px solid #ccc; padding: 5px; }
 .doc-stage:has(.doc-grid) { padding: 0; background: var(--panel); }
 .doc-grid { position: relative; overflow: clip; }
-.doc-grid > :is(b,span) { position: absolute; height: var(--rh); line-height: var(--rh); padding: 0 6px; border: 1px solid var(--border); border-width: 0 1px 1px 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.doc-grid > :is(b,span) { position: absolute; height: var(--rh); line-height: var(--rh); padding: 0 6px; border-style: solid; border-color: var(--border); border-width: 0 1px 1px 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .doc-column-resize {
   position: absolute; z-index: 2; width: 10px; height: var(--rh);
   cursor: col-resize; touch-action: none; user-select: none;
@@ -939,7 +939,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 .doc-stage .found { background: #ffdc4580; }
 .doc-ask { display: inline-flex; align-items: center; gap: 5px; }
 .doc-stage.cropping { cursor: crosshair; touch-action: none; }
-.doc-stage.cropping .doc-text { user-select: none; }
+.doc-stage.cropping > * { pointer-events: none; user-select: none; }
 .doc-crop {
   position: absolute; z-index: 2; pointer-events: none;
   border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent);

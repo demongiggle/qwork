@@ -567,14 +567,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
   }
 
-  return {attach, select, restore, updateActivity, branch: () => selected?.branchID, active: () => Boolean(selected), insert(text) {
-    if (!selected || !text) return false;
-    selected.input.value = [selected.input.value.trimEnd(), text.trimEnd()].filter(Boolean).join("\n\n");
-    selected.input.dispatchEvent(new Event("input"));
-    selected.input.focus();
-    selected.input.setSelectionRange?.(selected.input.value.length, selected.input.value.length);
-    return true;
-  }, remove(id) {
+  return {attach, select, restore, updateActivity, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       fold(tab, false);
