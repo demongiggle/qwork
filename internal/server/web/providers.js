@@ -1,3 +1,15 @@
+function modelLevels(provider, model, catalog) {
+  if (provider.type !== "chatgpt") return provider.thinking_levels;
+  const levels = catalog?.efforts?.[model];
+  return Array.isArray(levels) ? ["", ...levels] : [""];
+}
+
+function fillThinkingLevels(select, levels, choice) {
+  select.replaceChildren(...levels.map(level => new Option(level ? level[0].toUpperCase() + level.slice(1) : "Default", level)));
+  select.value = levels.includes(choice) ? choice : "";
+  select.disabled = levels.length < 2;
+}
+
 function providerLabel(p) {
   const labels = new Map([["chatgpt", "ChatGPT"], ["openai", "OpenAI"], ["ollama", "Ollama"], ["echo", "Echo"], ["opencode-go", "OpenCode Go"]]);
   return p.display_name || labels.get(p.name) || p.name;
@@ -22,14 +34,13 @@ async function manageProviders(api, changed) {
     chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file", env: "Environment variable",
     key: "API key", none: "No API key", keep: "Current authentication",
   };
-  const levelLabels = v => ({"": "Default", off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high"})[v] || v;
   const defaultAuthHint = t => ({
     openai: "Uses OPENAI_API_KEY from QWork's environment — nothing is stored in qwork.toml.",
     "opencode-go": "Uses OPENCODE_API_KEY or QWORK_API_KEY from QWork's environment.",
     ollama: "Uses OLLAMA_API_KEY if set; otherwise no key is sent.",
   })[t] || "";
 
-  let types = [], entries = [], activeID = "";
+  let types = [], entries = [], activeID = "", catalog = null;
   let editing = null, busy = false, idTouched = false, snapshot = "", origURL = "";
   let prevType = null, tested = false, testSnapshot = "", testGoodMessage = "";
   let bannerCallback = null, testAbort = null;
@@ -370,16 +381,69 @@ async function manageProviders(api, changed) {
   }
 
   el("login").onclick = () => run(async () => {
+    // Open during the click, before awaiting the server, so the browser can
+    // honor the user gesture even when QWork runs without a desktop.
+    let tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
     const controller = new AbortController();
-    showBanner("Complete sign-in in your browser, then return here.", "working", "Cancel", () => controller.abort());
+    const cancel = () => controller.abort();
+    catalog = null;
+    updateLevels("");
+    tested = false;
+    setTestStatus("");
+    el("models").replaceChildren();
+    showBanner("Starting ChatGPT sign-in…", "working", "Cancel", cancel);
     try {
-      await request("chatgpt/login", "POST", {}, controller.signal);
+      const response = await api("/api/chatgpt/login", {
+        method: "POST", headers: {...headers, Accept: "application/x-ndjson"}, signal: controller.signal,
+      });
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) throw new Error("ChatGPT sign-in ended early. Try again.");
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const part = JSON.parse(line);
+          if (part.error) throw new Error(part.error);
+          if (part.signed_in) {
+            showBanner("Signed in with ChatGPT. Test the connection to load available models.", "success");
+            return;
+          }
+          const url = new URL(part.authorize_url);
+          if (url.origin !== "https://auth.openai.com" || url.pathname !== "/api/accounts/authorize") {
+            throw new Error("Unexpected ChatGPT sign-in address.");
+          }
+          const opened = tab && !tab.closed;
+          if (opened) tab.location.replace(url.href);
+          tab = null;
+          showBanner(opened ? "Finish signing in on the new tab. " : "Continue in a new tab. ", "working", "Cancel", cancel);
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "Open ChatGPT sign-in";
+          bannerText.append(link);
+        }
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       throw error;
+    } finally {
+      tab?.close();
+      controller.abort();
     }
-    showBanner("Signed in with ChatGPT. Test the connection to load available models.", "ok");
-  });
+  }, "Retry", () => el("login").click());
+
+  function updateLevels(value) {
+    const t = kind();
+    const levels = modelLevels(t, fields.model.value.trim() || t.model, catalog);
+    fillThinkingLevels(fields.level, levels, value);
+    el("level-row").hidden = t.type !== "chatgpt" && levels.length < 2;
+  }
+  fields.model.oninput = () => updateLevels(fields.level.value);
 
   function configure(p) {
     const t = kind();
@@ -396,7 +460,7 @@ async function manageProviders(api, changed) {
     el("url-row").hidden = isEcho || chatGPT;
     el("auth-group").hidden = isEcho || chatGPT;
     el("test-row").hidden = isEcho;
-    el("level-row").hidden = t.thinking_levels.length < 2;
+    catalog = null;
     el("models").replaceChildren();
     tested = false;
     setTestStatus("");
@@ -411,8 +475,18 @@ async function manageProviders(api, changed) {
     auth.value = p ? "keep" : "default";
     showCredential();
 
-    fields.level.replaceChildren(...t.thinking_levels.map(v => new Option(levelLabels(v), v)));
-    fields.level.value = p?.thinking_level || "";
+    updateLevels(p?.thinking_level || "");
+    if (chatGPT && p) {
+      const initial = values();
+      request("providers/" + encodeURIComponent(p.id) + "/models?details=1").then(data => {
+        if (editing !== p || catalog || testAbort || form.hidden) return;
+        catalog = data;
+        updateLevels(p.thinking_level);
+        if (snapshot === JSON.stringify(initial)) snapshot = JSON.stringify({...initial, thinking_level: fields.level.value});
+      }).catch(() => {
+        if (editing === p && !catalog && !testAbort) setTestStatus("Test the connection to load thinking levels.", "warn");
+      });
+    }
     prevType = t;
   }
 
@@ -521,8 +595,10 @@ async function manageProviders(api, changed) {
     testButton.textContent = "Cancel test";
     setTestStatus("Contacting the endpoint to list its models…");
     try {
-      const models = await request("providers/test", "POST", values(), abort.signal);
+      const data = await request("providers/test?details=1", "POST", values(), abort.signal);
       if (testAbort !== abort) return;
+      catalog = data;
+      const models = data.models;
       el("models").replaceChildren(...models.map(id => new Option(id, id)));
       tested = true;
       testSnapshot = connectionSnapshot();
@@ -541,6 +617,7 @@ async function manageProviders(api, changed) {
         mode = "warn";
         message += ` “${fields.model.value.trim()}” wasn't in the returned list — it may still work if the endpoint allows it.`;
       }
+      updateLevels(fields.level.value);
       testGoodMessage = message;
       if (banner.dataset.mode === "error") clearBanner();
       setTestStatus(message, mode);

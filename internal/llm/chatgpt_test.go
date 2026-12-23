@@ -290,3 +290,42 @@ func TestChatGPTFallback(t *testing.T) {
 		t.Fatalf("%v %v %d", resp, err, calls)
 	}
 }
+
+func TestChatGPTModelEfforts(t *testing.T) {
+	p := newTestWSChatGPTProvider(t, "invalid", chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"})
+	var want string
+	lookups := 0
+	p.client.Transport = chatGPTTestTransport(func(r *http.Request) (*http.Response, error) {
+		reply := `data: {"type":"response.completed","response":{"id":"resp_ok","status":"completed"}}
+
+`
+		if r.URL.Path == "/v1/models" {
+			lookups++
+			reply = `{"models":[{"slug":"a","supported_reasoning_levels":[{"effort":"future_effort"},{"effort":"future_effort"}]},{"slug":"b","supported_reasoning_levels":[{"effort":"minimal"}]},{"slug":"c"}]}`
+		} else {
+			var body struct{ Reasoning *struct{ Effort string } }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if want == "" {
+				if body.Reasoning != nil {
+					t.Fatal("expected default reasoning")
+				}
+			} else if body.Reasoning == nil || body.Reasoning.Effort != want {
+				t.Fatalf("want %q got %+v", want, body.Reasoning)
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})
+	for _, tc := range []struct{ model, level, sent string }{
+		{"a", "minimal", ""}, {"a", "future_effort", "future_effort"}, {"b", "minimal", "minimal"}, {"c", "high", ""}, {"b", "", ""},
+	} {
+		want = tc.sent
+		if _, err := p.Complete(context.Background(), Request{Model: tc.model, ThinkingLevel: tc.level, Messages: []Message{{Role: "user", Content: "hello"}}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lookups != 1 || len(p.ThinkingLevels()["a"]) != 1 {
+		t.Fatal(lookups, p.ThinkingLevels())
+	}
+}

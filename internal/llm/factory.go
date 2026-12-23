@@ -29,7 +29,7 @@ func NewProvider(name, model, apiKey, baseURL string) (Provider, string, error) 
 // thinking_level default ("" = provider default, off/minimal/low/medium/high/xhigh).
 // Echo ignores thinking_level (no reasoning to tune) but still validates it.
 func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string) (Provider, string, error) {
-	if _, err := NormalizeThinkingLevel(thinkingLevel); err != nil {
+	if _, err := NormalizeThinkingLevel(thinkingLevel); err != nil && !strings.EqualFold(strings.TrimSpace(name), "chatgpt") {
 		return nil, "", err
 	}
 	switch strings.ToLower(strings.TrimSpace(name)) {

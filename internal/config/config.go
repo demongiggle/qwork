@@ -553,6 +553,14 @@ func parseInto(cfg *Config, data string) error {
 	if cfg.Server.Listen == "" {
 		cfg.Server.Listen = "127.0.0.1:7788"
 	}
+	if err := cfg.Provider.normalizeThinking(); err != nil {
+		return err
+	}
+	for i := range cfg.Providers {
+		if err := cfg.Providers[i].normalizeThinking(); err != nil {
+			return err
+		}
+	}
 	// No [provider] section: the implicit echo default only applies when no
 	// [providers.*] entry exists. Otherwise the first [providers.*] entry
 	// becomes the default and echo stays hidden.
@@ -635,14 +643,26 @@ func applyProviderKey(p *Provider, section, key, val string, line int) error {
 	case "api_key_path":
 		p.APIKeyPath = value
 	case "thinking_level":
-		p.ThinkingLevel, err = normalizeThinkingLevel(value)
-		if err != nil {
-			return fmt.Errorf("line %d: %w", line, err)
-		}
+		// Validate after the whole section, since type may follow this key.
+		p.ThinkingLevel = value
 	default:
 		return fmt.Errorf("line %d: unknown [%s] key %q", line, section, key)
 	}
 	return nil
+}
+
+func (p *Provider) normalizeThinking() error {
+	if p.Backend() == "chatgpt" {
+		// The signed-in model catalog determines supported effort IDs at runtime.
+		p.ThinkingLevel = strings.TrimSpace(p.ThinkingLevel)
+		if p.ThinkingLevel != "" && !ValidID(p.ThinkingLevel) {
+			return fmt.Errorf("invalid ChatGPT thinking level")
+		}
+		return nil
+	}
+	level, err := normalizeThinkingLevel(p.ThinkingLevel)
+	p.ThinkingLevel = level
+	return err
 }
 
 // normalizeThinkingLevel trims, lower-cases and validates thinking_level.

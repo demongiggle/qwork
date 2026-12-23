@@ -3,8 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -189,4 +192,101 @@ func TestChatGPTLoginFlowRejectsMismatchedClient(t *testing.T) {
 		t.Fatalf("err = %v, want client mismatch", err)
 	}
 	assertAuthorizeURLOpened(t, *opened)
+}
+
+// Drive the real HTTP handler and loopback listener. Only the calls that
+// would send a code to OpenAI or fetch its keys are stubbed.
+func TestChatGPTBrowserLogin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	opened := stubBrowser(t)
+	oldExchange, oldVerify := loginExchange, loginVerify
+	t.Cleanup(func() { loginExchange, loginVerify = oldExchange, oldVerify })
+	loginExchange = func(_ context.Context, _ chatgptoauth.Doer, code, verifier, redirect, client string) (chatgptoauth.Tokens, error) {
+		if client != "oaiapp_test" || verifier == "" || redirect == "" {
+			t.Error("missing registration or PKCE parameters")
+		}
+		if code == "expired" {
+			return chatgptoauth.Tokens{}, errors.New("invalid_grant")
+		}
+		if code != "valid" {
+			t.Error("unexpected exchange")
+		}
+		return chatgptoauth.Tokens{AccessToken: "private-access", IDToken: "private-id", Scopes: []string{chatgptoauth.PlanScope}}, nil
+	}
+	loginVerify = func(_ context.Context, _ chatgptoauth.Doer, _, _, _ string) (chatgptoauth.Claims, error) {
+		return chatgptoauth.Claims{Subject: "test-user", Email: "private@example.com"}, nil
+	}
+	s, err := NewWithLogger(testConfig(), ".", "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	client := &http.Client{Timeout: 5 * time.Second}
+	start := func() *json.Decoder {
+		t.Helper()
+		req, _ := http.NewRequest("POST", ts.URL+"/api/chatgpt/login", nil)
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("X-Qwork-Approval", "1")
+		req.Header.Set("Accept", "application/x-ndjson")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Type") != "application/x-ndjson" {
+			t.Fatalf("login returned %s, %v", resp.Status, resp.Header)
+		}
+		return json.NewDecoder(resp.Body)
+	}
+	authorize := func(dec *json.Decoder, clientID string, params url.Values) string {
+		t.Helper()
+		var event struct {
+			URL string `json:"authorize_url"`
+		}
+		if err := dec.Decode(&event); err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(event.URL)
+		if err != nil || !strings.HasPrefix(event.URL, chatgptoauth.AuthorizeEndpoint+"?") || strings.Contains(event.URL, "private") {
+			t.Fatal("invalid or sensitive authorization URL")
+		}
+		q := u.Query()
+		if q.Get("client_id") != clientID || q.Get("state") == "" || q.Has("id_token_hint") || q.Has("login_hint") {
+			t.Fatal("wrong client, state or account hints")
+		}
+		params.Set("state", q.Get("state"))
+		resp, err := client.Get(q.Get("redirect_uri") + "?" + params.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || !bytes.Contains(body, []byte("Return to QWork")) || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("callback response: %v %q", err, body)
+		}
+		return q.Get("state")
+	}
+	dec := start()
+	first := authorize(dec, chatgptoauth.DynamicClientID, url.Values{"client_id": {"oaiapp_test"}, "code": {"expired"}})
+	if next := authorize(dec, "oaiapp_test", url.Values{"code": {"valid"}}); first == next {
+		t.Fatal("expired grant reused state")
+	}
+	var result map[string]any
+	if err := dec.Decode(&result); err != nil || len(result) != 1 || result["signed_in"] != true {
+		t.Fatalf("login did not complete: %v", err)
+	}
+	saved, err := chatgptoauth.Load("")
+	if err != nil || saved.ClientID != "oaiapp_test" || saved.Subject != "test-user" {
+		t.Fatalf("registration not saved: %v", err)
+	}
+	dec = start()
+	authorize(dec, "oaiapp_test", url.Values{"error": {"access_denied"}, "error_description": {"private-message"}})
+	var failure map[string]string
+	if err := dec.Decode(&failure); err != nil || !strings.Contains(failure["error"], "denied") || strings.Contains(failure["error"], "private") {
+		t.Fatalf("expected safe denial message: %v", err)
+	}
+	if len(*opened) != 0 {
+		t.Fatal("web login launched a browser on the server")
+	}
 }

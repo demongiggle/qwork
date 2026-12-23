@@ -86,6 +86,8 @@ Keys currently allowed (per `qwork.toml.example`):
 
 The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
 
+ChatGPT sign-in from the provider manager opens in the user's current browser. The local server handles the loopback callback, token exchange, validation and credential storage. The web UI receives no saved tokens. ChatGPT reasoning options come from the selected model’s catalog entry. Default omits the effort parameter, including when a saved choice is no longer supported.
+
 ## Article 5: Exceptions must be explicit
 
 Only three kinds of exceptions may step outside the working directory:

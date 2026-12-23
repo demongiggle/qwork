@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
@@ -99,6 +101,7 @@ type chatGPTProvider struct {
 	ws       *chatGPTWSTransport
 	thinking string
 	path     string
+	efforts  atomic.Pointer[map[string][]string]
 }
 
 func newChatGPT(level string) *chatGPTProvider {
@@ -150,7 +153,17 @@ func (p *chatGPTProvider) request(ctx context.Context, token, method, path strin
 	}
 	return res.Body, nil
 }
+
+// ThinkingLevels returns the immutable snapshot from the latest successful lookup.
+func (p *chatGPTProvider) ThinkingLevels() map[string][]string {
+	if levels := p.efforts.Load(); levels != nil {
+		return *levels
+	}
+	return nil
+}
+
 func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
+	levels := make(map[string][]string)
 	var ids []string
 	err := p.authorized(ctx, func(creds chatgptoauth.Tokens) error {
 		r, err := p.request(ctx, creds.AccessToken, "GET", "/models", nil)
@@ -158,7 +171,10 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 			return err
 		}
 		defer r.Close()
-		type model struct{ ID, Slug, Visibility string }
+		type model struct {
+			ID, Slug, Visibility string
+			Levels               []struct{ Effort string } `json:"supported_reasoning_levels"`
+		}
 		var catalog struct{ Data, Models []model }
 		if err = json.NewDecoder(io.LimitReader(r, 4<<20)).Decode(&catalog); err != nil {
 			return err
@@ -177,6 +193,11 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 			}
 			if id != "" {
 				ids = append(ids, id)
+				for _, level := range m.Levels {
+					if level.Effort != "" && !slices.Contains(levels[id], level.Effort) {
+						levels[id] = append(levels[id], level.Effort)
+					}
+				}
 			}
 		}
 		if len(ids) == 0 {
@@ -184,13 +205,16 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		p.efforts.Store(&levels)
+	}
 	return ids, err
 }
 
 func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
-	level, err := EffectiveThinkingLevel(input.ThinkingLevel, p.thinking)
-	if err != nil {
-		return Response{}, err
+	level := strings.TrimSpace(input.ThinkingLevel)
+	if level == "" {
+		level = strings.TrimSpace(p.thinking)
 	}
 	instructions, rest := splitChatGPTMessages(input.Messages)
 	items := responsesInput(rest)
@@ -198,8 +222,17 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 		items = append([]any{responsesMessage("developer", instructions, nil)}, items...)
 	}
 	body := map[string]any{"model": input.Model, "input": items, "store": false, "stream": true, "include": []string{"reasoning.encrypted_content"}}
-	if effort, ok := OpenAIReasoningEffort(level); ok {
-		body["reasoning"] = map[string]string{"effort": effort}
+	// A restored selection or CLI request may precede the first picker lookup.
+	// Fall back to the model default if no matching capability is available.
+	if level != "" {
+		if p.ThinkingLevels() == nil {
+			lookup, cancel := context.WithTimeout(ctx, 12*time.Second)
+			_, _ = p.ListModels(lookup)
+			cancel()
+		}
+		if slices.Contains(p.ThinkingLevels()[input.Model], level) {
+			body["reasoning"] = map[string]string{"effort": level}
+		}
 	}
 	if input.PromptCacheKey != "" && !usesAutomaticCacheRouting(input.Model) {
 		body["prompt_cache_key"] = input.PromptCacheKey
@@ -212,7 +245,7 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 		body["tools"] = tools
 	}
 	var result Response
-	err = p.authorized(ctx, func(creds chatgptoauth.Tokens) error {
+	err := p.authorized(ctx, func(creds chatgptoauth.Tokens) error {
 		var sendErr error
 		result, sendErr = p.send(ctx, creds, body, input.PromptCacheKey, onText)
 		var status *chatGPTStatusError

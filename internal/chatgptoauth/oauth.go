@@ -442,20 +442,18 @@ func WaitForCallback(ctx context.Context, ln net.Listener, wantState string) (Ca
 				http.NotFound(w, r)
 				return
 			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
 			// Rebuild a URL string for the shared parser.
 			cb, err := ParseCallbackFull(r.URL.String(), wantState)
 			if err != nil {
-				http.Error(w, "Login failed; return to the terminal.", http.StatusBadRequest)
-				select {
-				case ch <- outcome{err: err}:
-				default:
-				}
-				return
+				http.Error(w, "ChatGPT sign-in failed. Return to QWork to try again.", http.StatusBadRequest)
+			} else {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, "<html><body><h1>Authorization received</h1><p>Return to QWork to check sign-in.</p></body></html>")
 			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = io.WriteString(w, "<html><body><h1>Authorization received</h1><p>Return to QWork to check sign-in.</p></body></html>")
 			select {
-			case ch <- outcome{cb: cb}:
+			case ch <- outcome{cb: cb, err: err}:
 			default:
 			}
 		}),
@@ -468,6 +466,10 @@ func WaitForCallback(ctx context.Context, ln net.Listener, wantState string) (Ca
 	case <-ctx.Done():
 		return CallbackResult{}, ctx.Err()
 	case out := <-ch:
+		// Let the callback response reach the browser before closing the listener.
+		drain, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_ = srv.Shutdown(drain)
 		return out.cb, out.err
 	}
 }

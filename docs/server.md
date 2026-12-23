@@ -132,6 +132,7 @@ Provider management requests require a loopback client and host, plus `X-Qwork-A
 | GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
 | GET | `/api/provider-types`, `/api/providers` | Backend defaults and capabilities, or editable connections without key values, paths or variable names |
 | POST | `/api/providers`, `/api/providers/test` | Add a connection or test model discovery without saving |
+| POST | `/api/chatgpt/login` | With `Accept: application/x-ndjson`, each attempt sends an `authorize_url` for the browser, followed by `signed_in` or `error`. Disconnect to cancel. Other clients use the server's browser launcher and get one JSON response. |
 | PUT, DELETE | `/api/providers/{id}` | Update or remove a connection |
 | GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
 | GET | `/api/update/status` | Running version, channel, last check, progress and pending restart. |
