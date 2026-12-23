@@ -68,9 +68,13 @@ type webSettings struct {
 func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	settings := &webSettings{config: cfg, path: path, catalogs: make(map[string]*modelLookup)}
 	for _, p := range append([]config.Provider{cfg.Provider}, cfg.Providers...) {
-		level, err := llm.NormalizeThinkingLevel(p.ThinkingLevel)
-		if err != nil {
-			return nil, err
+		level := p.ThinkingLevel
+		if p.Backend() != "chatgpt" {
+			var err error
+			level, err = llm.NormalizeThinkingLevel(level)
+			if err != nil {
+				return nil, err
+			}
 		}
 		// Apply effort on each agent request. An empty selection must really
 		// omit effort, even if the initial configured choice was nonempty.
@@ -147,7 +151,7 @@ func (w *webSettings) validateSettings(s selection) error {
 	if strings.TrimSpace(s.Model) == "" || (p.Type == "echo" && s.Model != p.DefaultModel) {
 		return fmt.Errorf("invalid model for %s", p.Name)
 	}
-	if !slices.Contains(p.Levels, s.ThinkingLevel) {
+	if !validLevel(backend(p.Type), s.ThinkingLevel) {
 		return fmt.Errorf("unsupported thinking level %q for %s", s.ThinkingLevel, p.Name)
 	}
 	return nil
@@ -227,7 +231,7 @@ func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
 		return
 	}
-	writeJSON(w, 200, models)
+	writeModels(w, r, p.client, models)
 }
 
 func (w *webSettings) snapshot() selectionState {
@@ -324,7 +328,9 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			p := s.settings.entry(choice.Provider)
-			if p != checked && choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice {
+			checkModel := choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice
+			checkEffort := p.Type == "chatgpt" && choice.ThinkingLevel != ""
+			if p != checked && (checkModel || checkEffort) {
 				lookup := s.settings.lookupModels(p)
 				name := p.Name
 				s.settings.catalogMu.RUnlock()
@@ -333,7 +339,14 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 					writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
 					return
 				}
-				if !slices.Contains(ids, choice.Model) {
+				if checkEffort {
+					l, ok := p.client.(effortCatalog)
+					if !ok || !slices.Contains(l.ThinkingLevels()[choice.Model], choice.ThinkingLevel) {
+						// A provider default or older tab can carry a stale effort.
+						choice.ThinkingLevel = ""
+					}
+				}
+				if checkModel && !slices.Contains(ids, choice.Model) {
 					writeErr(w, 400, fmt.Errorf("unknown model %q for %s", choice.Model, name))
 					return
 				}

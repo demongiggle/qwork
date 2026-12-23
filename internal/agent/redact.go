@@ -139,6 +139,9 @@ func (a *Agent) redactMessages(msgs []llm.Message, cache *redactionCache) {
 			safe = a.redactContent(m.Content)
 			cache.content[m.Content] = safe
 		}
+		if m.Content != safe {
+			m.ResponseItems = nil
+		}
 		m.Content = safe
 		m.Attachments = slices.Clone(m.Attachments)
 		for j := range m.Attachments {
@@ -153,8 +156,23 @@ func (a *Agent) redactMessages(msgs []llm.Message, cache *redactionCache) {
 				cache.arguments[string(args)] = clean
 			}
 			if args != nil {
+				if len(m.ResponseItems) > 0 && string(args) != clean && !sameJSON(args, clean) {
+					m.ResponseItems = nil
+				}
 				m.ToolCalls[j].Arguments = json.RawMessage(clean)
 			}
 		}
 	}
+}
+
+// Preserve encrypted replay when JSON formatting alone changed the arguments.
+func sameJSON(raw json.RawMessage, clean string) bool {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(value)
+	return err == nil && string(canonical) == clean
 }

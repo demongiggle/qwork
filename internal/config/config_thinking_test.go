@@ -47,3 +47,10 @@ func TestLoadThinkingLevel(t *testing.T) {
 		t.Fatalf("thinking = %q", cfg.Provider.ThinkingLevel)
 	}
 }
+
+func TestChatGPTThinkingLevelFromCatalog(t *testing.T) {
+	cfg, _, err := Load(writeTemp(t, "[providers.work]\nthinking_level='future_effort'\ntype='chatgpt'\n"))
+	if err != nil || cfg.Provider.ThinkingLevel != "future_effort" {
+		t.Fatalf("level=%q err=%v", cfg.Provider.ThinkingLevel, err)
+	}
+}

@@ -14,7 +14,7 @@ function createComposerPicker(api, onConfig) {
     low: ["Low", "Favor a quicker response."],
     medium: ["Medium", "Balance response speed and reasoning effort."],
     high: ["High", "Allow more reasoning before answering."],
-    xhigh: ["Extra high", "Request the highest reasoning effort."]
+    xhigh: ["Extra high", "Request extra reasoning effort."]
   };
   let config;
   let choice;
@@ -58,6 +58,10 @@ function createComposerPicker(api, onConfig) {
   }
 
   function choose(next) {
+    const entry = config.providers.find(p => p.name === next.provider);
+    if (listing?.provider === next.provider && !listing.loading && !modelLevels(entry, next.model, listing).includes(next.thinking_level)) {
+      next.thinking_level = "";
+    }
     ++revision;
     ++saving;
     choice = next;
@@ -70,6 +74,7 @@ function createComposerPicker(api, onConfig) {
           method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)
         })).json();
         if (choice === next) {
+          choice = selected(config);
           render();
           onConfig(config);
         }
@@ -112,14 +117,16 @@ function createComposerPicker(api, onConfig) {
     listing = request;
     renderModels(entry);
     try {
-      request.ids = await (await api("/api/providers/" + encodeURIComponent(entry.name) + "/models", {signal: abort.signal})).json();
+      const data = await (await api("/api/providers/" + encodeURIComponent(entry.name) + "/models?details=1", {signal: abort.signal})).json();
+      request.ids = data.models;
+      request.efforts = data.efforts;
     } catch (e) {
       if (abort.signal.aborted) return;
       request.error = e.message;
     } finally {
       if (modelAbort === abort) modelAbort = null;
       request.loading = false;
-      if (listing === request && choice.provider === entry.name) renderModels(entry);
+      if (listing === request && choice.provider === entry.name) render();
     }
   }
 
@@ -175,8 +182,15 @@ function createComposerPicker(api, onConfig) {
     el("pill-model").textContent = choice.model;
     modelPill.dataset.provider = entry.type;
     modelPill.title = providerLabel(entry) + " / " + choice.model + " (Ctrl/Cmd+P)";
-    const [label, hint] = efforts[choice.thinking_level];
-    effortPill.hidden = entry.thinking_levels.length < 2;
+    const catalog = listing?.provider === entry.name ? listing : null;
+    const levels = modelLevels(entry, choice.model, catalog);
+    const active = levels.includes(choice.thinking_level) ? choice.thinking_level : "";
+    const describe = level => {
+      if (!level || (entry.type !== "chatgpt" && Object.hasOwn(efforts, level))) return efforts[level];
+      return [level[0].toUpperCase() + level.slice(1), "Reasoning effort supported by " + choice.model + "."];
+    };
+    const [label, hint] = describe(active);
+    effortPill.hidden = entry.type !== "chatgpt" && levels.length < 2;
     effortPill.textContent = label;
     effortPill.setAttribute("aria-label", "Thinking level: " + label);
     effortPill.title = hint;
@@ -188,13 +202,13 @@ function createComposerPicker(api, onConfig) {
       cursor = -1;
       choose({provider: id, model: p.default_model, thinking_level: p.default_thinking});
     });
-    if (dialog.open && entry.type !== "echo" && listing?.provider !== entry.name) {
+    if ((dialog.open || (entry.type === "chatgpt" && choice.thinking_level)) && entry.type !== "echo" && listing?.provider !== entry.name) {
       loadModels(entry);
     } else {
       renderModels(entry);
     }
     el("effort-section").hidden = effortPill.hidden;
-    renderChoices(el("effort-options"), entry.thinking_levels, choice.thinking_level, v => efforts[v][0],
+    renderChoices(el("effort-options"), levels, active, v => describe(v)[0],
       level => choose({...choice, thinking_level: level}));
     el("effort-hint").textContent = hint;
   }
@@ -217,7 +231,7 @@ function createComposerPicker(api, onConfig) {
     render();
     modelPill.setAttribute("aria-expanded", "true");
     effortPill.setAttribute("aria-expanded", "true");
-    (effort ? el("effort-options").querySelector('[aria-pressed="true"]') : search).focus();
+    (effort ? el("effort-options").querySelector('[aria-pressed="true"]') || search : search).focus();
   }
 
   dialog.addEventListener("close", () => {

@@ -30,15 +30,16 @@ const ToolImagePrompt = "Image data loaded by the requested tool calls."
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
-	Snapshot    string     `json:"snapshot,omitempty"`
-	Internal    bool       `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.
-	Role        string     `json:"role"`
-	Attachments []string   `json:"attachments,omitempty"`
-	Content     string     `json:"content,omitempty"`
-	Name        string     `json:"name,omitempty"`
-	ToolCallID  string     `json:"tool_call_id,omitempty"`
-	ToolCalls   []ToolCall `json:"tool_calls,omitempty"`
-	Images      []Image    `json:"-"`
+	ResponseItems []json.RawMessage `json:"response_items,omitempty"`
+	Snapshot      string            `json:"snapshot,omitempty"`
+	Internal      bool              `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.
+	Role          string            `json:"role"`
+	Attachments   []string          `json:"attachments,omitempty"`
+	Content       string            `json:"content,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	ToolCallID    string            `json:"tool_call_id,omitempty"`
+	ToolCalls     []ToolCall        `json:"tool_calls,omitempty"`
+	Images        []Image           `json:"-"`
 }
 
 // Tool is a JSON-schema style function declaration exposed to the model.
@@ -60,8 +61,8 @@ type Request struct {
 	// PromptCacheKey carries a session-stable namespaced cache identity
 	// (see cachekey.go). Ported from qcode's ResponsesOptions.PromptCacheKey.
 	// Chat-route adapters deliberately omit it on the wire (frozen policy:
-	// implicit prefix caching only), but carrying it keeps the request shape
-	// stable for a future Responses route and lets tests pin the omission.
+	// implicit prefix caching only), while ChatGPT also uses it to isolate
+	// connection-local Responses continuations.
 	PromptCacheKey string
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,6 +29,7 @@ var cloudLevels = []string{"", "minimal", "low", "medium", "high", "xhigh"}
 var providerTypes = []providerType{
 	{"ollama", "Ollama", llm.DefaultOllamaBaseURL, llm.DefaultOllamaModel, false, []string{"", "off", "low", "medium", "high"}},
 	{"opencode-go", "OpenCode Go", llm.DefaultOpenCodeGoBaseURL, llm.DefaultOpenCodeGoModel, true, cloudLevels},
+	{"chatgpt", "ChatGPT", "", llm.DefaultChatGPTModel, false, []string{""}},
 	{"openai", "OpenAI", llm.DefaultOpenAIBaseURL, llm.DefaultOpenAIModel, true, cloudLevels},
 	{"echo", "Echo", "", "echo", false, []string{""}},
 }
@@ -39,6 +41,30 @@ func backend(kind string) *providerType {
 		}
 	}
 	return nil
+}
+
+type effortCatalog interface {
+	ThinkingLevels() map[string][]string
+}
+
+func validLevel(kind *providerType, level string) bool {
+	if kind.Type == "chatgpt" {
+		return level == "" || config.ValidID(level)
+	}
+	return slices.Contains(kind.Levels, level)
+}
+
+// Keep the original array format for callers that only need IDs.
+func writeModels(w http.ResponseWriter, r *http.Request, client llm.Provider, ids []string) {
+	if r.URL.Query().Get("details") == "1" {
+		var levels map[string][]string
+		if l, ok := client.(effortCatalog); ok {
+			levels = l.ThinkingLevels()
+		}
+		writeJSON(w, 200, map[string]any{"models": ids, "efforts": levels})
+		return
+	}
+	writeJSON(w, 200, ids)
 }
 
 type providerForm struct {
@@ -55,6 +81,8 @@ type providerForm struct {
 func publicForm(p config.Provider) providerForm {
 	auth := "default"
 	switch {
+	case p.Backend() == "chatgpt":
+		auth = "chatgpt"
 	case p.APIKeyPath != "":
 		auth = "file"
 	case p.APIKeyEnv == "-" || p.Backend() == "echo":
@@ -74,7 +102,7 @@ func publicForm(p config.Provider) providerForm {
 func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 	p := config.Provider{Name: f.ID, Type: f.Type, DisplayName: strings.TrimSpace(f.Name), BaseURL: strings.TrimSpace(f.URL), Model: strings.TrimSpace(f.Model), ThinkingLevel: f.Level}
 	kind := backend(f.Type)
-	if !config.ValidID(f.ID) || kind == nil || !slices.Contains(kind.Levels, f.Level) {
+	if !config.ValidID(f.ID) || kind == nil || !validLevel(kind, f.Level) {
 		return p, errors.New("check ID, provider type and thinking level")
 	}
 	if reserved := backend(f.ID); reserved != nil && reserved != kind {
@@ -85,6 +113,12 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
 			return p, errors.New("enter an HTTP or HTTPS base URL without credentials, query or fragment")
 		}
+	}
+	if f.Type == "chatgpt" {
+		if p.BaseURL != "" || f.Credential != "" || (f.Auth != "default" && f.Auth != "chatgpt" && f.Auth != "keep") {
+			return p, errors.New("use Sign in with ChatGPT without a custom endpoint or key")
+		}
+		return p, nil
 	}
 	if f.Type == "echo" {
 		p.BaseURL = ""
@@ -268,6 +302,14 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		defer cancel()
 		ids, err = lister.ListModels(ctx)
 		if err != nil {
+			if p.Backend() == "chatgpt" {
+				if errors.Is(err, fs.ErrNotExist) {
+					writeErr(w, 400, errors.New("Sign in with ChatGPT before testing the connection."))
+					return
+				}
+				writeErr(w, 502, errors.New("Could not load ChatGPT models. Check your connection and ChatGPT plan access, then try again."))
+				return
+			}
 			writeErr(w, 502, fmt.Errorf("could not list models from %s, check the URL and credentials", p.ID()))
 			return
 		}
@@ -275,5 +317,5 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 	if ids == nil {
 		ids = []string{}
 	}
-	writeJSON(w, 200, ids)
+	writeModels(w, r, client, ids)
 }

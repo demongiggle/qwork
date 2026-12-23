@@ -53,6 +53,12 @@ func (s *Session) PublicView() Session {
 	}
 	v := *s
 	v.CacheSessionID = ""
+	if v.Messages != nil {
+		v.Messages = append([]llm.Message{}, s.Messages...)
+		for i := range v.Messages {
+			v.Messages[i].ResponseItems = nil
+		}
+	}
 	return v
 }
 

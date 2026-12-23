@@ -1,6 +1,6 @@
 // Package llm - provider factory for qwork.
 //
-// Names mirror qcode/internal/llm registry kinds: "openai", "ollama" and
+// Names mirror qcode/internal/llm registry kinds: "openai", "chatgpt", "ollama" and
 // "opencode-go". "echo" stays for offline smoke tests.
 package llm
 
@@ -29,7 +29,7 @@ func NewProvider(name, model, apiKey, baseURL string) (Provider, string, error) 
 // thinking_level default ("" = provider default, off/minimal/low/medium/high/xhigh).
 // Echo ignores thinking_level (no reasoning to tune) but still validates it.
 func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string) (Provider, string, error) {
-	if _, err := NormalizeThinkingLevel(thinkingLevel); err != nil {
+	if _, err := NormalizeThinkingLevel(thinkingLevel); err != nil && !strings.EqualFold(strings.TrimSpace(name), "chatgpt") {
 		return nil, "", err
 	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
@@ -38,6 +38,14 @@ func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string)
 			model = "echo"
 		}
 		return EchoProvider{}, model, nil
+	case "chatgpt":
+		if baseURL != "" || apiKey != "" {
+			return nil, "", fmt.Errorf("chatgpt uses a fixed endpoint and qwork login chatgpt")
+		}
+		if strings.TrimSpace(model) == "" {
+			model = DefaultChatGPTModel
+		}
+		return newChatGPT(thinkingLevel), model, nil
 	case "openai":
 		if strings.TrimSpace(model) == "" {
 			model = DefaultOpenAIModel
@@ -70,6 +78,6 @@ func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string)
 		_ = p.SetThinkingLevel(thinkingLevel)
 		return p, model, nil
 	default:
-		return nil, "", fmt.Errorf("unknown provider %q: want one of echo/openai/ollama/opencode-go", name)
+		return nil, "", fmt.Errorf("unknown provider %q: want one of echo/chatgpt/openai/ollama/opencode-go", name)
 	}
 }

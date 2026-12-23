@@ -35,6 +35,7 @@ When launched from the portable package directory, qwork uses this layout.
   tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
+    auth/             local ChatGPT OAuth credentials and host ID (launch directory)
     workspace.json    data schema version for this work root
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed
@@ -84,6 +85,8 @@ Keys currently allowed (per `qwork.toml.example`):
 ```
 
 The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
+
+ChatGPT sign-in from the provider manager opens in the user's current browser. The local server handles the loopback callback, token exchange, validation and credential storage. The web UI receives no saved tokens. ChatGPT reasoning options come from the selected model’s catalog entry. Default omits the effort parameter, including when a saved choice is no longer supported.
 
 ## Article 5: Exceptions must be explicit
 

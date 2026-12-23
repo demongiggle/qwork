@@ -418,6 +418,7 @@ func (s *Server) routes() {
 	for _, pattern := range []string{"GET /api/provider-types", "GET /api/providers", "POST /api/providers", "PUT /api/providers/{id}", "DELETE /api/providers/{id}", "POST /api/providers/test"} {
 		s.mux.HandleFunc(pattern, s.manageProviders)
 	}
+	s.mux.HandleFunc("POST /api/chatgpt/login", s.loginChatGPT)
 	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	// Prefix route for /api/sessions/{id}[...].

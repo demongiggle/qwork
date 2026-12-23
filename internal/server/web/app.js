@@ -1258,7 +1258,7 @@ function setupSettings(api, picker, refreshUpdates) {
   const field = name => document.getElementById("settings-" + name);
   const page = field("page"), provider = field("provider"), model = field("model");
   const thinking = field("thinking"), image = field("image"), save = field("save");
-  const names = {openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
+  const names = {chatgpt: "ChatGPT", openai: "OpenAI", gemini: "Gemini", ollama: "Ollama", "opencode-go": "OpenCode Go", echo: "Echo"};
   let config, loading = 0, saving = false, modelAbort = null;
   function cancelModelLoad() {
     if (!modelAbort) return;
@@ -1272,11 +1272,12 @@ function setupSettings(api, picker, refreshUpdates) {
     const p = config.providers.find(item => item.name === provider.value);
     const current = p.name === config.provider;
     const selected = current ? config.model : p.default_model;
-    thinking.replaceChildren(...p.thinking_levels.map(level =>
-      new Option(level ? level[0].toUpperCase() + level.slice(1) : "Default", level)));
-    thinking.value = current ? config.thinking_level : p.default_thinking;
-    thinking.disabled = p.thinking_levels.length < 2;
+    let catalog;
+    const initial = current ? config.thinking_level : p.default_thinking;
+    const updateLevels = value => fillThinkingLevels(thinking, modelLevels(p, model.value, catalog), value);
+    model.onchange = () => updateLevels(thinking.value);
     model.replaceChildren(...[...new Set([selected, p.default_model])].map(id => new Option(id, id)));
+    updateLevels(initial);
     const hint = field("discovery");
     hint.textContent = "";
     if (p.type === "echo") return;
@@ -1284,8 +1285,10 @@ function setupSettings(api, picker, refreshUpdates) {
     const abort = new AbortController();
     modelAbort = abort;
     try {
-      const ids = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models", {signal: abort.signal})).json();
+      catalog = await (await api("/api/providers/" + encodeURIComponent(p.name) + "/models?details=1", {signal: abort.signal})).json();
       if (ticket !== loading) return;
+      const ids = catalog.models;
+      if (p.type === "chatgpt") updateLevels(initial);
       const known = new Set([selected, p.default_model]);
       for (const id of new Set(ids)) if (!known.has(id)) model.add(new Option(id, id));
       hint.textContent = "";
