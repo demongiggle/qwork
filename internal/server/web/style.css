@@ -907,10 +907,10 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #document-viewer footer:has(input) { justify-content: center; }
 #document-viewer footer input { width: 6em; }
 #document-viewer header { flex-wrap: wrap; }
-#document-viewer header strong { flex: 1 1 90px; }
-#document-viewer .doc-controls { flex: 1 1 auto; flex-wrap: wrap; gap: 4px; }
+#document-viewer header strong { flex: 1 1 70px; }
+#document-viewer .doc-controls { flex: 1 1 auto; flex-wrap: wrap; gap: 3px; }
 #document-viewer header :is(button,a):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; }
-.doc-controls form { flex: 1 1 80px; min-width: 80px; max-width: 180px; margin-left: auto; }
+.doc-controls form { flex: 1 1 70px; min-width: 70px; max-width: 180px; margin-left: auto; }
 .doc-controls input { width: 100%; min-width: 0; }
 .doc-status:not(:empty) { padding: 6px 12px; font-size: 13px; }
 .doc-stage { flex: 1; min-height: 0; overflow: auto; background: var(--side); padding: 12px; overscroll-behavior: contain; }

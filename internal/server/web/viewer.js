@@ -50,7 +50,7 @@ window.documentViewer = (() => {
         <button class="zoom-out" aria-label="Zoom out">−</button><output>100%</output><button class="zoom-in" aria-label="Zoom in">+</button>
         <button class="zoom-fit">Fit</button>
         <button class="doc-ask" aria-pressed="false" disabled title="Ask about the selected text, or select an area of the page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.5 2.5" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/></svg><span>Ask</span></button>
-        <form><input type="search" size="8" aria-label="Search document" placeholder="Find…"><button aria-label="Next" title="Next match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
+        <form><input type="search" size="8" aria-label="Search document" placeholder="Find…"><button type="button" class="find-prev" aria-label="Previous" title="Previous match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button><button aria-label="Next" title="Next match"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
         <button class="expand" aria-pressed="false" title="Expand" aria-label="Expand"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v4M16 3h4v4M8 21H4v-4M16 21h4v-4"/></svg></button>
         <a download aria-label="Download" title="Download"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7 10l5 5 5-5M4 21h16"/></svg></a>
         <button class="close" aria-label="Close preview" title="Close preview">×</button>
@@ -174,15 +174,16 @@ window.documentViewer = (() => {
       get(".zoom-out").onclick = () => scale(zoom / 1.2);
       get(".zoom-in").onclick = () => scale(zoom * 1.2);
       get(".zoom-fit").onclick = () => scale(null);
-      get("form").onsubmit = async e => {
-        e.preventDefault();
+      async function findWithStatus(dir) {
         const query = get("input").value.trim().toLowerCase();
         status.textContent = "";
         if (!query) return;
         try {
-          if (!await find(query)) status.textContent = "No matches";
+          if (!await find(query, dir)) status.textContent = "No matches";
         } catch { fail(); }
-      };
+      }
+      get("form").onsubmit = e => { e.preventDefault(); findWithStatus(1); };
+      get(".find-prev").onclick = () => findWithStatus(-1);
       get("input").oninput = () => status.textContent = "";
       const observer = new ResizeObserver(() => scale(fit ? null : zoom));
       observer.observe(stage);
@@ -210,7 +211,28 @@ window.documentViewer = (() => {
         article.style.zoom = scale;
         return scale;
       },
-      find(query) {
+      find(query, dir = 1) {
+        if (dir < 0) {
+          if (query !== previous) {
+            previous = query;
+            index = nodes.length - 1;
+            start = (nodes[index]?.data.length ?? 0) + query.length;
+          }
+          for (let n = 0; nodes.length && n <= nodes.length; n++) {
+            const node = nodes[index];
+            const limit = start - 2 * query.length;
+            const at = limit < 0 ? -1 : node.data.toLowerCase().lastIndexOf(query, limit);
+            if (at >= 0) {
+              start = at + query.length;
+              node.parentElement.scrollIntoView({block: "center"});
+              getSelection().setBaseAndExtent(node, at, node, start);
+              return true;
+            }
+            index = (index - 1 + nodes.length) % nodes.length;
+            start = nodes[index].data.length + query.length;
+          }
+          return false;
+        }
         if (query !== previous) { index = start = 0; previous = query; }
         for (let n = 0; nodes.length && n <= nodes.length; n++) {
           const node = nodes[index];
@@ -354,8 +376,28 @@ window.documentViewer = (() => {
     }
     footer.firstChild.click();
     stage.addEventListener("scroll", draw, {signal});
-    return {resize, find(query) {
+    return {resize, find(query, dir = 1) {
       const {rows} = sheet;
+      if (dir < 0) {
+        const same = previous === query && match;
+        const from = same ? match.r : rows.length - 1;
+        for (let n = 0; rows.length && n <= rows.length; n++) {
+          const r = ((from - n) % rows.length + rows.length) % rows.length;
+          const row = rows[r] ?? [];
+          let c = -1;
+          for (let i = Math.min(!n && same ? match.c - 1 : row.length - 1, row.length - 1); i >= 0; i--) {
+            if (row[i]?.toLowerCase().includes(query)) { c = i; break; }
+          }
+          if (c >= 0) {
+            match = {r, c};
+            previous = query;
+            stage.scrollTo(offsets[c], r * rowHeight);
+            draw();
+            return true;
+          }
+        }
+        return false;
+      }
       const from = previous === query && match ? match.r : 0;
       for (let n = 0; rows.length && n <= rows.length; n++) {
         const r = (from+n) % rows.length;
@@ -500,15 +542,23 @@ window.documentViewer = (() => {
     prev.onclick = () => go(number-1);
     next.onclick = () => go(number+1);
     input.onchange = () => go(Number(input.value));
-    return {resize, label: () => "page " + number, crop: setCropping, async find(query) {
+    return {resize, label: () => "page " + number, crop: setCropping, async find(query, dir = 1) {
       const id = ++ticket;
       for (let i = 0; i <= doc.numPages; i++) {
-        const n = (number+i-1)%doc.numPages+1;
+        const n = dir < 0 ? ((number-1-i)%doc.numPages+doc.numPages)%doc.numPages+1 : (number+i-1)%doc.numPages+1;
         const target = await doc.getPage(n);
         const {items} = await target.getTextContent();
         if (signal.aborted || id !== ticket) return true;
-        const start = !i && query === lastQuery ? lastIndex : -1;
-        const at = items.findIndex((item,k) => k > start && item.str?.toLowerCase().includes(query));
+        let at = -1;
+        if (dir < 0) {
+          const start = !i && query === lastQuery && lastIndex >= 0 ? lastIndex : items.length;
+          for (let k = Math.min(start - 1, items.length - 1); k >= 0; k--) {
+            if (items[k].str?.toLowerCase().includes(query)) { at = k; break; }
+          }
+        } else {
+          const start = !i && query === lastQuery ? lastIndex : -1;
+          at = items.findIndex((item,k) => k > start && item.str?.toLowerCase().includes(query));
+        }
         if (at >= 0) {
           lastQuery = query;
           await go(n, at);
