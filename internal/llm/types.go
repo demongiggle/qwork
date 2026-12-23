@@ -30,6 +30,7 @@ const ToolImagePrompt = "Image data loaded by the requested tool calls."
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
+	Usage         *Usage            `json:"usage,omitempty"` // Local completion metadata, excluded from provider requests.
 	ResponseItems []json.RawMessage `json:"response_items,omitempty"`
 	Snapshot      string            `json:"snapshot,omitempty"`
 	Internal      bool              `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.

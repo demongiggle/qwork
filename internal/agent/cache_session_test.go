@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"testing"
 
 	"github.com/DemonGiggle/qwork/internal/llm"
@@ -48,5 +49,27 @@ func TestCacheSessionRestoreAndRotate(t *testing.T) {
 	}
 	if after == before {
 		t.Fatal("Reset should rotate cache session")
+	}
+}
+
+func TestUsageStaysInTranscript(t *testing.T) {
+	p := &scriptProvider{resps: []llm.Response{{
+		Message: llm.Message{Role: "assistant", Content: "first"},
+		Usage:   &llm.Usage{InputTokens: llm.IntPtr(100), CacheReadTokens: llm.IntPtr(0)},
+	}}}
+	a := New(p, "m", &stubToolset{}, nil, 5, "")
+	for _, prompt := range []string{"one", "two"} {
+		if _, err := a.Run(context.Background(), prompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range p.last.Messages {
+		if m.Usage != nil {
+			t.Fatal("usage leaked into the next model request")
+		}
+	}
+	msgs := a.Messages()
+	if n, ok := msgs[2].Usage.KnownCacheRead(); !ok || n != 0 || msgs[4].Usage != nil {
+		t.Fatal("expected a reported zero followed by missing usage")
 	}
 }
