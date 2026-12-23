@@ -51,6 +51,8 @@ window.documentViewer = (() => {
       <div class="doc-tools">
         <button aria-label="Zoom out">−</button><output>100%</output><button aria-label="Zoom in">+</button>
         <button>Fit</button>
+        <button class="ask-selection" disabled>Ask about selection</button>
+        <button class="select-area" aria-pressed="false" hidden>Select area</button>
         <form><input type="search" aria-label="Search document" placeholder="Find…"><button>Next</button></form>
       </div>
       <div class="doc-status" role="status"></div>
@@ -59,6 +61,26 @@ window.documentViewer = (() => {
     const get = selector => dialog.querySelector(selector);
     const stage = get(".doc-stage"), status = get(".doc-status"), footer = get("footer");
     const expand = get(".expand"), divider = get(".doc-divider");
+    const askBtn = get(".ask-selection"), areaBtn = get(".select-area");
+    let viewLabel = () => "";
+    // Asking hands the quoted text or cropped area to the composer (app.js).
+    // Close a modal viewer first so its focus restore cannot steal the
+    // composer's focus; a docked viewer stays open for continued reading.
+    function askAbout(detail) {
+      if (dialog.matches(":modal")) close();
+      window.dispatchEvent(new CustomEvent("qwork:ask-about", {detail}));
+    }
+    function selectedText() {
+      const selection = getSelection();
+      if (!selection || selection.isCollapsed || !selection.anchorNode || !stage.contains(selection.anchorNode)) return "";
+      let text = selection.toString().replace(/\u00a0/g, " ").trim().replace(/\n{3,}/g, "\n\n");
+      if (text.length > 4000) text = text.slice(0, 4000).trimEnd() + " […]";
+      return text;
+    }
+    askBtn.onclick = () => {
+      const text = selectedText();
+      if (text) askAbout({file: name, text, context: viewLabel()});
+    };
     const local = source instanceof Blob;
     const url = local ? URL.createObjectURL(source) : source;
     get("strong").textContent = get("strong").title = name;
@@ -102,9 +124,10 @@ window.documentViewer = (() => {
       get(".doc-tools").hidden = true;
     }
     try {
-      const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom)};
+      const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom),
+        cropButton: areaBtn, onCrop: (blob, label) => askAbout({file: name, blob, context: label})};
       if (/\.pdf$/i.test(name)) {
-        ({resize, find} = await pdfView(context, url));
+        ({resize, find, label: viewLabel} = await pdfView(context, url));
       } else {
         const response = local ? source : await fetch(url, {signal});
         if (!local && !response.ok) throw Error();
@@ -144,6 +167,7 @@ window.documentViewer = (() => {
       const observer = new ResizeObserver(() => scale(fit ? null : zoom));
       observer.observe(stage);
       signal.addEventListener("abort", () => observer.disconnect());
+      document.addEventListener("selectionchange", () => { askBtn.disabled = !selectedText(); }, {signal});
       scale(null);
     } catch { fail(); }
   }
@@ -329,19 +353,78 @@ window.documentViewer = (() => {
     }};
   }
 
-  async function pdfView({stage, footer, signal, fail, refresh}, url) {
+  async function pdfView({stage, footer, signal, fail, refresh, cropButton, onCrop}, url) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
     pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
     const task = pdf.getDocument({url, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
     signal.addEventListener("abort", () => task.destroy());
     const doc = await task.promise.catch(error => { task.destroy(); throw error; });
+    cropButton.hidden = false;
     footer.innerHTML = '<button aria-label="Previous page">‹</button><input aria-label="Page" type="number" min="1"><span></span><button aria-label="Next page">›</button>';
     const [prev, input, count, next] = footer.children;
     input.max = doc.numPages;
     count.textContent = "of " + doc.numPages;
     let number = 1, page = await doc.getPage(1), scale, render, layer, ticket = 0;
     let lastQuery, lastIndex = -1;
+    // Area selection crops the rendered page canvas, so tables, diagrams and
+    // formulas reach the chat even where the text layer is not selectable.
+    let cropping = false, drag, box, currentPaper, currentCanvas;
+    function setCropping(on) {
+      cropping = on;
+      cropButton.setAttribute("aria-pressed", String(on));
+      cropButton.textContent = on ? "Cancel area" : "Select area";
+      stage.classList.toggle("cropping", on);
+      if (!on) { drag = null; box?.remove(); box = null; }
+    }
+    cropButton.onclick = () => setCropping(!cropping);
+    stage.addEventListener("pointerdown", e => {
+      if (!cropping || !e.isPrimary || e.button !== 0 || !currentPaper || !currentCanvas) return;
+      const rect = currentPaper.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+      e.preventDefault();
+      getSelection()?.removeAllRanges();
+      drag = {x0: x, y0: y, x1: x, y1: y};
+      box = document.createElement("div");
+      box.className = "doc-crop";
+      currentPaper.append(box);
+      stage.setPointerCapture?.(e.pointerId);
+    }, {signal});
+    stage.addEventListener("pointermove", e => {
+      if (!drag || !box) return;
+      const rect = currentPaper.getBoundingClientRect();
+      drag.x1 = e.clientX - rect.left;
+      drag.y1 = e.clientY - rect.top;
+      box.style.left = Math.min(drag.x0, drag.x1) + "px";
+      box.style.top = Math.min(drag.y0, drag.y1) + "px";
+      box.style.width = Math.abs(drag.x1 - drag.x0) + "px";
+      box.style.height = Math.abs(drag.y1 - drag.y0) + "px";
+    }, {signal});
+    stage.addEventListener("pointerup", async () => {
+      if (!drag) return;
+      const {x0, y0, x1, y1} = drag, paper = currentPaper, canvas = currentCanvas, where = "page " + number;
+      setCropping(false);
+      const locked = render;
+      try { await locked?.promise; } catch {}
+      if (signal.aborted || canvas !== currentCanvas || !canvas) return;
+      const cr = canvas.getBoundingClientRect(), pr = paper.getBoundingClientRect();
+      const kx = canvas.width / cr.width, ky = canvas.height / cr.height;
+      const sx = Math.max(0, Math.round((Math.min(x0, x1) + pr.left - cr.left) * kx));
+      const sy = Math.max(0, Math.round((Math.min(y0, y1) + pr.top - cr.top) * ky));
+      const sw = Math.min(canvas.width - sx, Math.round(Math.abs(x1 - x0) * kx));
+      const sh = Math.min(canvas.height - sy, Math.round(Math.abs(y1 - y0) * ky));
+      if (sw < 1 || sh < 1) return;
+      const crop = document.createElement("canvas");
+      crop.width = sw;
+      crop.height = sh;
+      crop.getContext("2d").drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      crop.toBlob(blob => { if (blob && !signal.aborted) onCrop(blob, where); }, "image/png");
+    }, {signal});
+    stage.addEventListener("pointercancel", () => setCropping(false), {signal});
+    stage.addEventListener("keydown", e => {
+      if (cropping && e.key === "Escape") { e.stopPropagation(); setCropping(false); }
+    }, {signal});
     function resize(value) {
       scale = value ?? Math.min(3,(stage.clientWidth-32)/page.getViewport({scale:1}).width);
       const viewport = page.getViewport({scale});
@@ -364,6 +447,10 @@ window.documentViewer = (() => {
       canvas.style.width = width+"px";
       canvas.style.height = height+"px";
       paper.append(canvas,text);
+      currentPaper = paper;
+      currentCanvas = canvas;
+      drag = null;
+      box = null;
       stage.replaceChildren(paper);
       render = page.render({canvasContext:canvas.getContext("2d"),viewport,transform:[ratio,0,0,ratio,0,0]});
       const current = render;
@@ -396,7 +483,7 @@ window.documentViewer = (() => {
     prev.onclick = () => go(number-1);
     next.onclick = () => go(number+1);
     input.onchange = () => go(Number(input.value));
-    return {resize, async find(query) {
+    return {resize, label: () => "page " + number, async find(query) {
       const id = ++ticket;
       for (let i = 0; i <= doc.numPages; i++) {
         const n = (number+i-1)%doc.numPages+1;

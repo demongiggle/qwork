@@ -186,6 +186,34 @@ function setToolDebug(enabled) {
     inputEl.focus();
   }
 
+  // "Ask about selection/area" in the document viewer (viewer.js) lands here:
+  // quote the text, or attach the cropped page area, in the current composer
+  // so the user only has to type the actual question.
+  window.addEventListener("qwork:ask-about", event => {
+    const {file, text, context, blob} = event.detail || {};
+    if (!file || (!text && !blob)) return;
+    const where = context ? `${file} (${context})` : file;
+    // Follow-up prompts are text-only, so a cropped area goes to the main chat.
+    if (blob && followUps.active()) followUps.select(currentId);
+    let attached = !blob;
+    if (blob) {
+      const cropName = file.replace(/\.[^.]+$/, "") + "-area.png";
+      const before = draft.files.filter(entry => entry.file.name === cropName).length;
+      attachFiles([new File([blob], cropName, {type: blob.type || "image/png"})]);
+      attached = draft.files.filter(entry => entry.file.name === cropName).length > before;
+    }
+    const quote = text
+      ? `About ${where}:\n${text.split("\n").map(line => "> " + line).join("\n")}`
+      : attached ? `About this cropped area of ${where}:`
+      : `About ${where} (the cropped area could not be attached while a reply is running):`;
+    if (!blob && followUps.active() && followUps.insert(quote)) return;
+    draft.text = [draft.text.trimEnd(), quote].filter(Boolean).join("\n\n");
+    renderDraft();
+    if (blob && !attached) status.textContent = "Stop the current reply, then select the area again to attach it.";
+    inputEl.focus();
+    inputEl.setSelectionRange?.(inputEl.value.length, inputEl.value.length);
+  });
+
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",

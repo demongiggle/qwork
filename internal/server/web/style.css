@@ -934,6 +934,12 @@ qwork-widget:empty { height: min(340px, 65vh); }
   transform: rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(var(--min-font-size-inv));
 }
 .doc-stage .found { background: #ffdc4580; }
+.doc-stage.cropping { cursor: crosshair; touch-action: none; }
+.doc-stage.cropping .doc-text { user-select: none; }
+.doc-crop {
+  position: absolute; z-index: 2; pointer-events: none;
+  border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 
 #manage-providers, #settings-manage, #provider-manager :is(button,input,select) {
   padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border);
