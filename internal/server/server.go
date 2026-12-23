@@ -399,10 +399,11 @@ func (s *Server) routes() {
 		panic(err)
 	}
 	s.mux.Handle("/katex/", http.StripPrefix("/katex/", http.FileServerFS(katex)))
-	for _, name := range []string{"katex-0.19.1.min.js", "mermaid-12.4.1.min.js", "xlsx-0.20.3.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
+	for _, name := range []string{"katex-0.19.1.min.js", "mermaid-12.4.1.min.js", "xlsx-0.20.3.js", "ironcalc-0.9.1/wasm.js", "ironcalc-0.9.1/snippets/ironcalc_base-2500202885b2b58f/inline0.js", "mammoth-1.13.1.js", "purify-3.5.1.js", "pdf-6.5.438.mjs", "pdf.worker-6.5.438.mjs"} {
 		s.mux.HandleFunc("/"+name, compressedScript(name))
 	}
-	for _, name := range []string{"viewer.js", "office-worker.js"} {
+	s.mux.HandleFunc("/ironcalc-0.9.1/wasm_bg.wasm", compressedScript("ironcalc-0.9.1/wasm_bg.wasm"))
+	for _, name := range []string{"viewer.js", "office-worker.js", "sheet-drawings.js"} {
 		s.mux.HandleFunc("/"+name, s.serveFile("web/"+name, "text/javascript; charset=utf-8"))
 	}
 	s.mux.HandleFunc("/palettes.js", s.serveFile("web/vendor/themes.js", "text/javascript; charset=utf-8"))

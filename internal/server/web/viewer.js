@@ -197,6 +197,11 @@ window.documentViewer = (() => {
           if (signal.aborted) return;
           ({resize, find} = wordView(stage, data.html));
         } else {
+          if (Array.from(data.parts.keys()).some(path => path.startsWith("xl/drawings/"))) {
+            const {loadDrawings} = await import("/sheet-drawings.js");
+            await loadDrawings(data);
+            if (signal.aborted) return;
+          }
           ({resize, find} = sheetView(context, data.sheets));
         }
       }
@@ -339,6 +344,17 @@ window.documentViewer = (() => {
     function column(i) {
       return (i >= 26 ? column(Math.floor(i/26)-1) : "") + String.fromCharCode(65 + i%26);
     }
+    // Sparse height changes keep scrolling independent of the last used row.
+    const heightChanges = [];
+    function rowTop(r) {
+      let lo = 0, hi = heightChanges.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (heightChanges[mid].row < r) lo = mid + 1;
+        else hi = mid;
+      }
+      return rowHeight + r * rowHeight + (heightChanges[lo - 1]?.delta || 0);
+    }
     function layoutColumns() {
       for (let c = 0; c < sheet.width; c++) {
         const fitted = sheet.fitted.get(c);
@@ -346,7 +362,18 @@ window.documentViewer = (() => {
         const width = Math.max(24, Math.round(pixels));
         offsets[c + 1] = offsets[c] + width;
       }
-      grid.style.width = gutter + offsets[sheet.width] + "px";
+      // Drawing-only sheets can extend well beyond the last populated cell.
+      let width = offsets[sheet.width], height = rowTop(sheet.rows.length) - rowHeight;
+      for (const {from, to, width: w, height: h, image} of sheet.drawings || []) {
+        const x = offsets[from.col] + from.x * scale, y = rowTop(from.row) - rowHeight + from.y * scale;
+        const right = to ? offsets[to.col] + to.x * scale : x + w * scale;
+        const bottom = to ? rowTop(to.row) - rowHeight + to.y * scale : y + h * scale;
+        image.style.cssText = `left:${gutter+x}px;top:${rowHeight+y}px;width:${right-x}px;height:${bottom-y}px`;
+        width = Math.max(width, right);
+        height = Math.max(height, bottom);
+      }
+      grid.style.width = gutter + width + "px";
+      grid.style.height = rowHeight + height + "px";
       draw();
     }
 
@@ -394,25 +421,87 @@ window.documentViewer = (() => {
     // Keep only the visible rows and columns in the DOM.
     function draw() {
       if (!rowHeight) return;
-      const top = Math.floor(stage.scrollTop / rowHeight);
+      let top = 0, high = sheet.rows.length;
+      while (top < high) {
+        const mid = (top + high) >> 1;
+        if (rowTop(mid + 1) <= stage.scrollTop + rowHeight) top = mid + 1;
+        else high = mid;
+      }
       let left = 0;
       while (left < sheet.width && offsets[left + 1] <= stage.scrollLeft) left++;
-      const end = Math.min(sheet.rows.length, top + Math.ceil(stage.clientHeight / rowHeight) + 1);
+      let end = top;
+      while (end < sheet.rows.length && rowTop(end) < stage.scrollTop + stage.clientHeight) end++;
       let right = left;
       const limit = stage.scrollLeft + stage.clientWidth - gutter;
       while (right < sheet.width && offsets[right] < limit) right++;
+      let frozen = 0;
+      while (frozen < sheet.frozen && frozen < end && rowTop(frozen + 1) < stage.clientHeight) frozen++;
+      const visible = [];
+      for (let r = 0; r < frozen; r++) visible.push(r);
+      for (let r = Math.max(top, frozen); r < end; r++) visible.push(r);
       const cells = document.createDocumentFragment();
-      function cell(r, c, text) {
+      function cell(r, c, text, last = {r,c}) {
         const el = document.createElement(r < 0 || c < 0 ? "b" : "span");
         el.style.left = (c < 0 ? stage.scrollLeft : offsets[c] + gutter) + "px";
-        el.style.top = (r < 0 ? stage.scrollTop : (r + 1) * rowHeight) + "px";
-        el.style.width = (c < 0 ? gutter : offsets[c + 1] - offsets[c]) + "px";
+        el.style.top = (r < 0 ? stage.scrollTop : rowTop(r)) + "px";
+        el.style.width = (c < 0 ? gutter : offsets[last.c + 1] - offsets[c]) + "px";
         if (match?.r === r && match.c === c) el.className = "found";
         el.textContent = el.title = text;
+        if (r >= 0) {
+          const height = rowTop(last.r + 1) - rowTop(r);
+          el.style.height = el.style.lineHeight = height + "px";
+        }
+        if (r >= 0 && c >= 0) {
+          const format = sheet.formats.get(r * 16384 + c);
+          if (format) {
+            const style = sheet.styles[format.style] || {};
+            if (/^[a-f0-9]{6}$/i.test(format.fill)) {
+              el.style.backgroundColor = "#" + format.fill;
+              el.style.color = "#1c1917";
+            }
+            if (/^[a-f0-9]{6}$/i.test(format.color || style.color)) el.style.color = "#" + (format.color || style.color);
+            if (style.bold) el.style.fontWeight = "bold";
+            if (style.italic) el.style.fontStyle = "italic";
+            if (style.size) el.style.fontSize = style.size * scale * 4/3 + "px";
+            el.style.textAlign = style.align || (format.number ? "right" : "left");
+            if (style.wrap === true || style.wrap === "1" || last.r > r) {
+              el.style.whiteSpace = "pre-wrap";
+              el.style.lineHeight = "1.25";
+            }
+            if (format.formula) el.title += "\n=" + format.formula;
+            if (format.note) {
+              el.classList.add("doc-note");
+              el.title += "\n" + format.note;
+            }
+            const target = format.link?.match(/^#'?(.+?)'?![A-Z]+[0-9]+$/i)?.[1];
+            const tab = target && sheets.findIndex(item => item.name === target);
+            if (Number.isInteger(tab) && tab >= 0) {
+              el.classList.add("doc-sheet-link");
+              el.onclick = () => footer.children[tab].click();
+            }
+          }
+        }
+        if (r >= 0 && r < frozen) {
+          el.style.top = stage.scrollTop + rowTop(r) + "px";
+          el.style.zIndex = c < 0 ? 2 : 1;
+          if (!el.style.backgroundColor) el.style.backgroundColor = "var(--panel)";
+        }
         cells.append(el);
       }
-      for (let r = top; r < end; r++) {
-        for (let c = left; c < right; c++) cell(r,c,sheet.rows[r]?.[c] ?? "");
+      // Draw the whole merge even when its origin has scrolled out of view.
+      const covered = new Set();
+      for (const {s, e} of sheet.merges) {
+        if (s.r >= end || s.c >= right || (e.r < top && e.r >= frozen) || e.c < left || e.c >= sheet.width || e.r >= sheet.rows.length) continue;
+        cell(s.r, s.c, sheet.rows[s.r]?.[s.c] ?? "", e);
+        for (const r of visible) {
+          if (r < s.r || r > e.r) continue;
+          for (let c = Math.max(s.c, left); c <= Math.min(e.c, right-1); c++) covered.add(r * 16384 + c);
+        }
+      }
+      for (const r of visible) {
+        for (let c = left; c < right; c++) {
+          if (!covered.has(r * 16384 + c)) cell(r,c,sheet.rows[r]?.[c] ?? "");
+        }
         cell(r,-1,String(r+1));
       }
       for (let c = left; c < right; c++) {
@@ -426,18 +515,31 @@ window.documentViewer = (() => {
         cells.append(handle);
       }
       cell(-1,-1,"");
+      for (const drawing of sheet.drawings || []) cells.append(drawing.image);
       grid.replaceChildren(cells);
     }
     function resize(value) {
-      const total = sheet.widths.reduce((sum, width) => sum + width, 0);
+      const starts = [0];
+      for (const width of sheet.widths) starts.push(starts.at(-1) + width);
+      let total = starts.at(-1);
+      for (const {from, width} of sheet.drawings || []) {
+        if (width) total = Math.max(total, starts[from.col] + from.x + width);
+      }
       scale = value ?? Math.max(.6, Math.min(1, (stage.clientWidth - 72) / total));
-      rowHeight = Math.round(30*scale);
-      grid.style.cssText = `height:${(sheet.rows.length+1)*rowHeight}px;--rh:${rowHeight}px;font-size:${14*scale}px`;
+      rowHeight = Math.round(21*scale);
+      heightChanges.length = 0;
+      let delta = 0;
+      sheet.heights.forEach((height, row) => {
+        if (!height) return;
+        delta += Math.round(height * scale) - rowHeight;
+        heightChanges.push({row, delta});
+      });
+      grid.style.cssText = `--rh:${rowHeight}px;font-size:${14*scale}px`;
       layoutColumns();
       return scale;
     }
     for (const item of sheets) {
-      item.widths = new Array(item.width).fill(defaultWidth);
+      item.widths = Array.from({length:item.width}, (_, i) => item.widths[i] || defaultWidth);
       item.fitted = new Map();
       const button = document.createElement("button");
       button.textContent = item.name;
@@ -467,7 +569,7 @@ window.documentViewer = (() => {
           if (c >= 0) {
             match = {r, c};
             previous = query;
-            stage.scrollTo(offsets[c], r * rowHeight);
+            stage.scrollTo(offsets[c], rowTop(r) - rowTop(sheet.frozen));
             draw();
             return true;
           }
@@ -482,7 +584,7 @@ window.documentViewer = (() => {
         if (c >= 0) {
           match = {r,c};
           previous = query;
-          stage.scrollTo(offsets[c],r*rowHeight);
+          stage.scrollTo(offsets[c], rowTop(r) - rowTop(sheet.frozen));
           draw();
           return true;
         }
