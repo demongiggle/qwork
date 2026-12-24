@@ -231,6 +231,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 		a.log.Providerf("done model=%s step=%d/%d took=%s reply=%dchars toolcalls=%d%s",
 			a.model, step+1, maxSteps, provTook, len(resp.Message.Content), len(resp.Message.ToolCalls), usage)
 		msg := resp.Message
+		msg.Usage = llm.NormalizeUsage(resp.Usage)
 		if writeTurn && msg.Content != "" && !strings.HasSuffix(msg.Content, "\n") {
 			fmt.Fprintln(a.out)
 		}
@@ -278,6 +279,9 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 
 func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	msgs := append([]llm.Message(nil), a.messages...)
+	for i := range msgs {
+		msgs[i].Usage = nil
+	}
 	_, guarded := a.tools.(ApprovalPolicy)
 	var catalog string
 	ws, hasWS := a.tools.(WorkspaceInfo)

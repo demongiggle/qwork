@@ -58,6 +58,7 @@
       </button>
       <button type="button" id="btn-files" disabled>Files</button>
       <div class="header-actions">
+        <button type="button" id="btn-cache" class="debug-only" aria-haspopup="dialog" aria-controls="cache-report" disabled>Cache</button>
         <button id="btn-raw" class="debug-only" title="Download raw debug JSON (prompts, thinking level, tool calls)" disabled>Raw</button>
         <button type="button" id="btn-delete" class="header-icon" aria-label="Delete chat" title="Delete chat" disabled>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -125,6 +126,26 @@
     <div id="hint"><span id="image-state" hidden>Image generation enabled</span>Find uploads and results in Files. Save finished work to Vault.</div>
   </main>
 </div>
+<dialog id="cache-report" aria-labelledby="cache-title">
+  <header>
+    <h2 id="cache-title">Cache report</h2>
+    <form method="dialog"><button aria-label="Close cache report" autofocus>×</button></form>
+  </header>
+  <p id="cache-share"></p>
+  <div id="cache-details">
+    <table>
+      <caption>Session tokens</caption>
+      <thead><tr><th>Metric</th><th>Tokens</th><th>Requests reporting</th></tr></thead>
+      <tbody id="cache-totals"></tbody>
+    </table>
+    <table>
+      <caption>Recent requests</caption>
+      <thead><tr><th>#</th><th>Input</th><th>Output</th><th>Read</th><th>Write</th></tr></thead>
+      <tbody id="cache-recent"></tbody>
+    </table>
+    <p>Input includes cached tokens. A dash means the count was unavailable.</p>
+  </div>
+</dialog>
 <dialog id="follow-tree" aria-labelledby="tree-heading">
   <header>
     <h2 id="tree-heading">Tree map</h2>

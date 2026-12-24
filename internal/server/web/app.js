@@ -523,6 +523,7 @@ function setToolDebug(enabled) {
     const widgets = appendTurn ? activeChat.widgets : [];
     if (!appendTurn) msgsEl.replaceChildren();
     shownMessages = msgs;
+    if ($("cache-report").open) renderCacheReport();
     if (!msgs || msgs.length === 0) {
       const d = document.createElement("div");
       d.className = "msg assistant";
@@ -789,6 +790,7 @@ function setToolDebug(enabled) {
     $("btn-files").disabled = !currentId;
     renameBtn.disabled = !currentId;
     rawBtn.disabled = !currentId;
+    $("btn-cache").disabled = !currentId;
     deleteBtn.disabled = !currentId;
   }
 
@@ -1191,6 +1193,55 @@ function setToolDebug(enabled) {
     titleEl.textContent = j.title;
     await loadSessions(false);
   };
+  function renderCacheReport() {
+    const requests = shownMessages.filter(m => m.role === "assistant").map(m => m.usage || {});
+    const count = requests.length;
+    const share = $("cache-share");
+    $("cache-details").hidden = !count;
+    if (!count) {
+      share.textContent = "No completed requests yet.";
+      return;
+    }
+
+    // Use the same subset for both sides of the ratio, as in qcode's /usage.
+    const paired = requests.filter(u => u.prompt_tokens != null && u.cache_read_tokens != null);
+    const sum = (rows, key) => rows.reduce((total, u) => total + u[key], 0);
+    const input = sum(paired, "prompt_tokens");
+    const read = sum(paired, "cache_read_tokens");
+    if (input) {
+      const percent = (100 * read / input).toFixed(1);
+      const label = read && percent === "0.0" ? "<0.1" : percent;
+      share.textContent = `${label}% cached · ${read.toLocaleString()} of ${input.toLocaleString()} input tokens across ${paired.length}/${count} requests`;
+    } else {
+      share.textContent = "Cached input share unavailable for this chat.";
+    }
+
+    const metrics = [
+      ["Input", "prompt_tokens"], ["Output", "completion_tokens"],
+      ["Cache read", "cache_read_tokens"], ["Cache write", "cache_write_tokens"],
+    ];
+    function addRow(body, values) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value?.toLocaleString() ?? "—";
+    }
+    const totals = $("cache-totals");
+    totals.replaceChildren();
+    for (const [name, key] of metrics) {
+      const reported = requests.filter(u => u[key] != null);
+      addRow(totals, [name, reported.length ? sum(reported, key) : null, `${reported.length}/${count}`]);
+    }
+    const recent = $("cache-recent");
+    recent.replaceChildren();
+    requests.slice(-5).reverse().forEach((u, i) => {
+      addRow(recent, [count - i, ...metrics.map(([, key]) => u[key])]);
+    });
+  }
+
+  $("btn-cache").onclick = () => {
+    renderCacheReport();
+    $("cache-report").showModal();
+  };
+
   rawBtn.onclick = async () => {
     if (!currentId) return;
     try {

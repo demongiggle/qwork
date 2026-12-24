@@ -1040,3 +1040,15 @@ qwork-widget:empty { height: min(340px, 65vh); }
   .pm-row { flex-wrap: wrap; }
   .pm-actions { justify-content: flex-start; }
 }
+
+#cache-report { width: min(480px, 94vw); padding: 20px; border-radius: var(--radius); }
+#cache-report::backdrop { background: #0005; }
+#cache-report header { display: flex; align-items: center; justify-content: space-between; }
+#cache-title { font-size: 18px; margin: 0; }
+#cache-report button { padding: 0 8px; font-size: 22px; }
+#cache-report table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+#cache-report caption { margin-top: 12px; text-align: left; font-weight: 600; }
+#cache-report :is(th, td) { padding: 6px 3px; border-bottom: 1px solid var(--border); text-align: right; }
+#cache-report :is(th, td):first-child { text-align: left; }
+#cache-report th, #cache-details p { color: var(--subtle); font-size: 13px; }
+#cache-details p { margin-bottom: 0; }
