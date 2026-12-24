@@ -215,3 +215,39 @@ func TestInternalImageHistory(t *testing.T) {
 		t.Fatalf("unexpected transcript: %+v", msgs)
 	}
 }
+
+func TestPinnedSessions(t *testing.T) {
+	root := t.TempDir()
+	st, _ := NewStore(root)
+	a, _ := st.Create("a")
+	b, _ := st.Create("b")
+	c, _ := st.Create("c")
+	b.UpdatedAt = a.UpdatedAt.Add(1)
+	c.UpdatedAt = b.UpdatedAt.Add(1)
+	for _, sess := range []*Session{a, b} {
+		if err := st.SetPinned(sess.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Save(sess); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Delete(sess.ID); err != ErrPinned {
+			t.Fatalf("delete = %v", err)
+		}
+	}
+	if err := st.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = NewStore(root)
+	rows, err := st.List()
+	if err != nil || len(rows) != 3 || rows[0].ID != b.ID || rows[1].ID != a.ID || !rows[1].Pinned || rows[2].Pinned {
+		t.Fatalf("pinned list = %v, %v", rows, err)
+	}
+	if err := st.SetPinned(b.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = st.List()
+	if err != nil || len(rows) != 3 || rows[0].ID != a.ID || rows[1].ID != c.ID || rows[2].Pinned {
+		t.Fatalf("after unpin = %v, %v", rows, err)
+	}
+}

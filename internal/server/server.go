@@ -14,11 +14,12 @@
 //	GET  /app.js /style.css           static assets (embedded)
 //	GET  /api/health                  {ok, version, provider, model}
 //	GET  /api/config                  public config (no api_key)
-//	GET  /api/sessions                list summaries (newest first)
+//	GET  /api/sessions                list summaries (pinned first)
 //	POST /api/sessions                create {title?}
 //	GET  /api/sessions/{id}            full session with messages
 //	GET  /api/sessions/{id}/raw        debug export (session + provider/model/thinking, system prompt, tool schemas)
-//	DELETE /api/sessions/{id}          delete session + workspace/{id}/ + tmp/{id}/ (404 missing, 409 running)
+//	DELETE /api/sessions/{id}          delete session + workspace/{id}/ + tmp/{id}/ (404 missing, 409 running or pinned)
+//	POST /api/sessions/{id}/pin        {pinned} -> set pin state
 //	POST /api/sessions/{id}/rename     {title} -> renamed session
 //	POST /api/sessions/{id}/chat       {prompt} -> SSE stream or JSON
 //	POST /api/sessions/{id}/steer      update a streaming run
@@ -548,6 +549,8 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.handleCancel(w, r, id)
+		case sub == "pin":
+			s.handlePin(w, r, id)
 		case sub == "rename":
 			if r.Method != http.MethodPost {
 				writeErr(w, 405, fmt.Errorf("method not allowed"))
@@ -614,6 +617,14 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, err)
 			return
 		}
+		if err := s.store.CheckUnpinned(id); err != nil {
+			if errors.Is(err, sessions.ErrPinned) {
+				writeErr(w, 409, err)
+			} else {
+				writeErr(w, 500, err)
+			}
+			return
+		}
 		if err := s.removeTrees(id); err != nil {
 			s.log.Sessionf("delete id=%s workspace error err=%v", id, err)
 			writeErr(w, 500, err)
@@ -632,6 +643,41 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, 405, fmt.Errorf("method not allowed"))
 	}
+}
+
+func (s *Server) handlePin(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, fmt.Errorf("method not allowed"))
+		return
+	}
+	if err := sessions.ValidateID(id); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	var body struct {
+		Pinned *bool `json:"pinned"`
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	if err != nil || json.Unmarshal(data, &body) != nil || body.Pinned == nil {
+		writeErr(w, 400, fmt.Errorf("pinned must be a boolean"))
+		return
+	}
+	// Delete holds an exclusive lease through workspace and transcript removal.
+	lease, err := s.vault.Lease("session/"+id, false, true)
+	if err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	defer lease.Close()
+	if err := s.store.SetPinned(id, *body.Pinned); err != nil {
+		if os.IsNotExist(err) {
+			writeErr(w, 404, fmt.Errorf("session not found"))
+		} else {
+			writeErr(w, 500, err)
+		}
+		return
+	}
+	writeJSON(w, 200, body)
 }
 
 func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, id string) {

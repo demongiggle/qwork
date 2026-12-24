@@ -17,6 +17,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,6 +65,7 @@ func (s *Session) PublicView() Session {
 
 // Summary is the sidebar row: no message bodies.
 type Summary struct {
+	Pinned       bool      `json:"pinned"`
 	ID           string    `json:"id"`
 	Title        string    `json:"title"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -250,7 +252,51 @@ func markLegacyToolImages(messages []llm.Message) {
 	}
 }
 
-// List returns summaries newest-first. Missing dir => empty list, no error.
+// A marker beside the transcript keeps in-flight chat saves from undoing a pin.
+func (s *Store) SetPinned(id string, pinned bool) error {
+	p, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(p); err != nil {
+		return err
+	}
+	if pinned {
+		return s.writeAtomic(p+".pinned", nil)
+	}
+	if err := os.Remove(p + ".pinned"); !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+var ErrPinned = errors.New("unpin this chat before deleting it")
+
+func checkPin(p string) error {
+	_, err := os.Lstat(p + ".pinned")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrPinned
+}
+
+// CheckUnpinned guards workspace cleanup before deletion.
+func (s *Store) CheckUnpinned(id string) error {
+	p, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return checkPin(p)
+}
+
+// List returns pinned sessions first, newest first within each group. Missing dir => empty list, no error.
 func (s *Store) List() ([]Summary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -278,7 +324,12 @@ func (s *Store) List() ([]Summary, error) {
 		if err := json.Unmarshal(data, &sess); err != nil {
 			continue
 		}
+		pinErr := checkPin(filepath.Join(s.dir, e.Name()))
+		if pinErr != nil && pinErr != ErrPinned {
+			return nil, pinErr
+		}
 		out = append(out, Summary{
+			Pinned:       pinErr == ErrPinned,
 			ID:           sess.ID,
 			Title:        sess.Title,
 			CreatedAt:    sess.CreatedAt,
@@ -287,6 +338,9 @@ func (s *Store) List() ([]Summary, error) {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pinned != out[j].Pinned {
+			return out[i].Pinned
+		}
 		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
 			return out[i].ID > out[j].ID
 		}
@@ -303,6 +357,9 @@ func (s *Store) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := checkPin(p); err != nil {
+		return err
+	}
 	if err := os.Remove(p + ".branches"); err != nil && !os.IsNotExist(err) {
 		return err
 	}

@@ -20,6 +20,8 @@ function setToolDebug(enabled) {
   const searchEl = $("search");
   const renameBtn = $("btn-rename");
   const rawBtn = $("btn-raw");
+  const pinBtn = $("btn-pin");
+  let pinPending = false;
   const deleteBtn = $("btn-delete");
   const backendInfo = $("backend-info");
 
@@ -264,6 +266,14 @@ function setToolDebug(enabled) {
       const d = document.createElement("div");
       d.className = "t";
       d.textContent = s.title || "(untitled)";
+      if (s.pinned) {
+        const pin = pinBtn.querySelector("svg").cloneNode(true);
+        pin.classList.add("session-pin");
+        pin.removeAttribute("aria-hidden");
+        pin.setAttribute("role", "img");
+        pin.setAttribute("aria-label", "Pinned");
+        d.prepend(pin);
+      }
       const m = document.createElement("div");
       m.className = "m";
       m.textContent = `${s.message_count} messages · ${fmtTime(s.updated_at)}`;
@@ -792,7 +802,12 @@ function setToolDebug(enabled) {
     renameBtn.disabled = !currentId;
     rawBtn.disabled = !currentId;
     $("btn-cache").disabled = !currentId;
-    deleteBtn.disabled = !currentId;
+    pinBtn.disabled = !s || pinPending;
+    pinBtn.classList.toggle("pinned", !!s?.pinned);
+    pinBtn.title = s?.pinned ? "Unpin chat" : "Pin chat";
+    pinBtn.setAttribute("aria-label", pinBtn.title);
+    deleteBtn.disabled = !s || pinPending || !!s.pinned;
+    deleteBtn.title = s?.pinned ? "Unpin chat to delete" : "Delete chat";
   }
 
   async function selectSession(id) {
@@ -830,7 +845,8 @@ function setToolDebug(enabled) {
     // A background completion may still be refreshing an older list.
     sessionListRequest++;
     sessions = sessions.filter(row => row.id !== s.id);
-    sessions.unshift({ id: s.id, title: s.title, created_at: s.created_at, updated_at: s.updated_at, message_count: 0 });
+    const pinnedCount = sessions.filter(row => row.pinned).length;
+    sessions.splice(pinnedCount, 0, { id: s.id, title: s.title, created_at: s.created_at, updated_at: s.updated_at, message_count: 0 });
     useDraft(s.id, !currentId);
     followUps.select(s.id);
     renderList();
@@ -1263,8 +1279,26 @@ function setToolDebug(enabled) {
       status.textContent = "Raw export failed: " + e.message;
     }
   };
+  pinBtn.onclick = async () => {
+    const session = sessions.find(row => row.id === currentId);
+    if (!session || pinPending) return;
+    pinPending = true;
+    updateHeader();
+    try {
+      await api("/api/sessions/" + encodeURIComponent(session.id) + "/pin", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned: !session.pinned }),
+      });
+      await loadSessions(false);
+    } catch (e) {
+      status.textContent = "Could not update pin: " + e.message;
+    } finally {
+      pinPending = false;
+      updateHeader();
+    }
+  };
   deleteBtn.onclick = async () => {
-    if (!currentId) return;
+    if (!currentId || deleteBtn.disabled) return;
     if (!confirm("Delete this chat, follow-ups and working copies? Saved artifacts and file history will remain on disk.")) return;
     try {
       await api("/api/sessions/" + encodeURIComponent(currentId), { method: "DELETE" });

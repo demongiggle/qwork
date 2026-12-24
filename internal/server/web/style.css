@@ -71,6 +71,10 @@ body {
 }
 .session-item:hover { background: var(--hover); }
 .session-item.active { background: var(--panel); border-color: var(--border); }
+.session-pin {
+  width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px;
+  fill: currentColor; color: var(--accent);
+}
 .session-item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-item .m { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .side-foot { padding: 8px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
@@ -95,6 +99,7 @@ body {
   padding: 0; border-color: transparent; color: var(--muted);
 }
 #chat-header .header-icon:enabled:hover { background: var(--bg); color: var(--text); }
+#chat-header #btn-pin.pinned svg { fill: currentColor; color: var(--accent); }
 #chat-header #btn-delete:enabled:hover { background: var(--danger-bg); color: var(--danger); }
 #chat-header button:disabled { opacity: .4; cursor: default; }
 #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }

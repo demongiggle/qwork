@@ -135,6 +135,27 @@ func TestSessionCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, step := range []struct {
+		method, suffix, body string
+		code                 int
+	}{
+		{"POST", "/pin", `{"pinned":true}`, 200},
+		{"POST", "/pin", `{}`, 400},
+		{"DELETE", "", "", 409},
+		{"POST", "/pin", `{"pinned":false}`, 200},
+	} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(step.method, "/api/sessions/"+id+step.suffix, strings.NewReader(step.body)))
+		if w.Code != step.code {
+			t.Fatalf("%+v got %d %s", step, w.Code, w.Body.String())
+		}
+	}
+	for _, path := range []string{filepath.Join(wsDir, "artifact.txt"), filepath.Join(tmpDir, "scratch.txt")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Delete removes session JSON, workspace/<id>/, and tmp/<id>/ while preserving shared tools/.
 	r = httptest.NewRequest("DELETE", "/api/sessions/"+id, nil)
 	w = httptest.NewRecorder()
