@@ -278,19 +278,13 @@
       <section class="pm-group">
         <h3>Connection</h3>
         <div class="pm-field">
-          <label for="pm-name">Display name</label>
-          <input id="pm-name" placeholder="Work account">
-          <small class="pm-field-hint">Shown in the picker. Optional — the type or ID is shown when blank.</small>
-        </div>
-        <div class="pm-field">
           <label for="pm-type">Provider type</label>
           <select id="pm-type"></select>
         </div>
         <div class="pm-field">
-          <label for="pm-id">Provider ID</label>
-          <input id="pm-id" maxlength="64" placeholder="work-go" aria-describedby="pm-id-hint pm-id-error">
-          <small id="pm-id-hint" class="pm-field-hint">Stable name in qwork.toml and for <code>-provider</code>. Cannot be changed after saving.</small>
-          <small id="pm-id-error" class="pm-field-error" role="alert" hidden></small>
+          <label for="pm-name">Display name</label>
+          <input id="pm-name" placeholder="Work account">
+          <small class="pm-field-hint">Optional. Use a name to distinguish accounts in the picker.</small>
         </div>
         <div class="pm-field" id="pm-url-row">
           <label for="pm-url">Base URL</label>
@@ -311,30 +305,10 @@
         </div>
         <div class="pm-field" id="pm-credential-row">
           <label for="pm-credential" id="pm-source"></label>
-          <span class="pm-credential-wrap">
-            <input id="pm-credential" autocomplete="new-password" spellcheck="false" aria-describedby="pm-auth-hint pm-credential-error">
-            <button type="button" id="pm-show-credential" hidden aria-pressed="false">Show</button>
-          </span>
+          <input id="pm-credential" autocomplete="off" spellcheck="false" aria-describedby="pm-auth-hint pm-credential-error">
           <small id="pm-credential-error" class="pm-field-error" role="alert" hidden></small>
         </div>
         <small id="pm-auth-hint" class="pm-field-hint"></small>
-      </section>
-      <section class="pm-group">
-        <h3>Model</h3>
-        <div class="pm-field">
-          <label for="pm-model">Default model</label>
-          <input id="pm-model" list="pm-models" spellcheck="false">
-          <small class="pm-field-hint">Test the connection to list models, pick one, or type any model ID your endpoint supports.</small>
-        </div>
-        <datalist id="pm-models"></datalist>
-        <div class="pm-test-row" id="pm-test-row">
-          <button type="button" id="pm-test">Test connection</button>
-          <p id="pm-test-status" class="pm-test-status" role="status"></p>
-        </div>
-        <div class="pm-field" id="pm-level-row">
-          <label for="pm-level">Thinking level</label>
-          <select id="pm-level"></select>
-        </div>
       </section>
     </form>
   </div>
@@ -347,6 +321,11 @@
     </span>
     <button type="submit" form="pm-form" id="pm-save">Save provider</button>
   </footer>
+</dialog>
+<dialog id="pm-connecting" aria-labelledby="pm-connecting-label">
+  <span class="tool-spinner" aria-hidden="true"></span>
+  <span id="pm-connecting-label">Connecting to provider…</span>
+  <button type="button" id="pm-stop">Cancel</button>
 </dialog>
 <script src="/providers.js"></script>
 <script src="/picker.js"></script>

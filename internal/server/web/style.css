@@ -961,7 +961,10 @@ qwork-widget:empty { height: min(340px, 65vh); }
 }
 #provider-manager:not([open]) { display: none; }
 #provider-manager :is(section,form,footer,div)[hidden] { display: none; }
-#provider-manager::backdrop { background: #0005; }
+#provider-manager:has(+ #pm-connecting[open]) { visibility: hidden; }
+#pm-connecting[open] { display: flex; align-items: center; gap: 12px; border-radius: 12px; padding: 20px; }
+#pm-connecting button { cursor: pointer; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; }
+#pm-connecting::backdrop, #provider-manager::backdrop { background: #0005; }
 #provider-manager > header {
   display: flex; align-items: flex-start; gap: 12px;
   padding: 18px 20px 12px; border-bottom: 1px solid var(--border);
@@ -1022,16 +1025,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #provider-manager input[aria-invalid="true"] { border-color: var(--danger); }
 .pm-field-hint { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .pm-field-error { display: block; color: var(--danger); font-size: 12px; line-height: 1.45; }
-.pm-credential-wrap { display: flex; gap: 8px; }
-.pm-credential-wrap input { flex: 1; }
-#pm-show-credential { flex: none; min-width: 4.5em; }
 #pm-auth-hint { margin-top: 8px; }
-.pm-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
-.pm-test-status { margin: 0; flex: 1 1 220px; font-size: 13px; line-height: 1.45; color: var(--muted); }
-.pm-test-status:empty { display: none; }
-.pm-test-status.ok { color: var(--success); }
-.pm-test-status.warn { color: var(--secondary); }
-.pm-test-status.error { color: var(--danger); }
 #pm-discard { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--danger); }
 #pm-discard[hidden] { display: none; }
 #pm-cancel[hidden] { display: none; }

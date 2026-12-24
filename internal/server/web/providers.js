@@ -12,11 +12,15 @@ function fillThinkingLevels(select, levels, choice) {
 
 function providerLabel(p) {
   const labels = new Map([["chatgpt", "ChatGPT"], ["openai", "OpenAI"], ["ollama", "Ollama"], ["echo", "Echo"], ["opencode-go", "OpenCode Go"]]);
-  return p.display_name || labels.get(p.name) || p.name;
+  if (p.display_name) return p.display_name;
+  const label = labels.get(p.type || p.name);
+  if (!label) return p.name;
+  const suffix = p.name.startsWith(p.type + "-") ? p.name.slice(p.type.length + 1) : "";
+  return /^\d+$/.test(suffix) ? label + " " + suffix : label;
 }
 
 // Two views in one dialog: a scannable list of connections, then one grouped
-// form (Connection / Authentication / Model) with inline validation. Saving
+// form (Connection / Authentication) with inline validation. Saving
 // returns to the list with a persistent confirmation and the option to use
 // the provider right away, so the add/edit loop always ends somewhere useful.
 async function manageProviders(api, changed) {
@@ -25,7 +29,7 @@ async function manageProviders(api, changed) {
   const form = el("form"), listView = el("list-view"), list = el("list"), scroll = el("scroll");
   const footer = el("form-footer"), type = el("type"), auth = el("auth"), credential = el("credential");
   const banner = el("banner"), bannerText = el("banner-text"), bannerAction = el("banner-action");
-  const fields = {name: el("name"), id: el("id"), url: el("url"), model: el("model"), level: el("level")};
+  const fields = {name: el("name"), url: el("url")};
   const headers = {"X-Qwork-Approval": "1", "Content-Type": "application/json"};
   const request = async (path, method = "GET", data, signal) =>
     (await api("/api/" + path, {method, headers, body: JSON.stringify(data), signal})).json();
@@ -34,21 +38,16 @@ async function manageProviders(api, changed) {
     chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file", env: "Environment variable",
     key: "API key", none: "No API key", keep: "Current authentication",
   };
-  const defaultAuthHint = t => ({
-    openai: "Uses OPENAI_API_KEY from QWork's environment — nothing is stored in qwork.toml.",
-    "opencode-go": "Uses OPENCODE_API_KEY or QWORK_API_KEY from QWork's environment.",
-    ollama: "Uses OLLAMA_API_KEY if set; otherwise no key is sent.",
-  })[t] || "";
+  const defaultEnv = {openai: "OPENAI_API_KEY", "opencode-go": "OPENCODE_API_KEY", ollama: "OLLAMA_API_KEY"};
 
-  let types = [], entries = [], activeID = "", catalog = null;
-  let editing = null, busy = false, idTouched = false, snapshot = "", origURL = "";
-  let prevType = null, tested = false, testSnapshot = "", testGoodMessage = "";
-  let bannerCallback = null, testAbort = null;
+  let types = [], entries = [], activeID = "";
+  let editing = null, busy = false, snapshot = "", origURL = "";
+  let prevType = null;
+  let bannerCallback = null;
 
   const kind = () => types.find(t => t.type === type.value);
   const byID = id => entries.find(p => p.id === id);
-  const displayOf = p => p.name || (p.id === p.type ? types.find(t => t.type === p.type)?.label : null) || p.id;
-  const labelOf = p => displayOf(p) === p.id ? p.id : `${displayOf(p)} (${p.id})`;
+  const displayOf = p => providerLabel({display_name: p.name, name: p.id, type: p.type});
 
   // --- Banner: the one place for working / success / error / warning. ---
 
@@ -79,13 +78,12 @@ async function manageProviders(api, changed) {
 
   async function run(action, retryLabel = "", retry = null) {
     if (busy) return;
-    cancelTest();
     busy = true;
     dialog.setAttribute("aria-busy", "true");
     showBanner("Working…", "working");
     form.inert = listView.inert = footer.inert = true;
     try {
-      await action();
+      return await action();
     } catch (error) {
       showBanner(error.message, "error", retryLabel, retry);
     } finally {
@@ -125,11 +123,11 @@ async function manageProviders(api, changed) {
     container.replaceChildren();
     if (p.id !== activeID) {
       const use = button("Use", () => useProvider(p));
-      use.setAttribute("aria-label", "Use " + labelOf(p));
+      use.setAttribute("aria-label", "Use " + displayOf(p));
       container.append(use);
     }
     const edit = button("Edit", () => editProvider(p), "pm-edit");
-    edit.setAttribute("aria-label", "Edit " + labelOf(p));
+    edit.setAttribute("aria-label", "Edit " + displayOf(p));
     container.append(edit);
     if (entries.length > 1 || p.id !== "echo") {
       container.append(button("Delete", () => confirmDelete(p, container), "pm-delete"));
@@ -140,7 +138,7 @@ async function manageProviders(api, changed) {
     container.replaceChildren();
     const text = document.createElement("span");
     text.className = "pm-confirm-text";
-    text.textContent = `Delete ${labelOf(p)}? ` +
+    text.textContent = `Delete ${displayOf(p)}? ` +
       (p.id === activeID ? "It is in use — the default provider will take over." : "This cannot be undone.");
     const yes = button("Delete", () =>
       run(async () => {
@@ -148,9 +146,9 @@ async function manageProviders(api, changed) {
         await changed();
         await loadData();
         showListView({focusId: entries[0]?.id});
-        showBanner(`Deleted ${labelOf(p)}.`, "success");
+        showBanner(`Deleted ${displayOf(p)}.`, "success");
       }), "pm-danger-solid");
-    yes.setAttribute("aria-label", "Confirm delete " + labelOf(p));
+    yes.setAttribute("aria-label", "Confirm delete " + displayOf(p));
     const no = button("Cancel", () => fillActions(p, container));
     container.append(text, yes, no);
     yes.focus();
@@ -214,7 +212,6 @@ async function manageProviders(api, changed) {
       meta.className = "pm-row-meta";
       meta.textContent = [
         t?.label || p.type,
-        p.id,
         p.model ? "Model " + p.model : null,
         p.base_url || (t?.base_url ? t.base_url + " (default)" : null),
         authLabels[p.auth] || p.auth,
@@ -244,20 +241,6 @@ async function manageProviders(api, changed) {
     return !message;
   }
 
-  function validateID({announce = true} = {}) {
-    if (editing) return setFieldError(fields.id, "id-error", "");
-    const v = fields.id.value.trim();
-    let message = "";
-    if (!v) message = announce ? "Give this provider an ID — it is how qwork.toml and -provider name it." : "";
-    else if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)) message = "Use lowercase letters, digits, underscores or hyphens, starting with a letter or digit (max 64).";
-    else if (byID(v)) message = `“${v}” already exists. Pick a different ID.`;
-    else {
-      const taken = types.find(t => t.type === v);
-      if (taken && taken.type !== type.value) message = `“${v}” is the built-in ${taken.label} ID. Use “${v}-work” (or similar) for this connection.`;
-    }
-    return setFieldError(fields.id, "id-error", message);
-  }
-
   function validateURL() {
     const v = fields.url.value.trim();
     if (!v) return setFieldError(fields.url, "url-error", "");
@@ -272,7 +255,7 @@ async function manageProviders(api, changed) {
   }
 
   function validateCredential() {
-    const source = {file: "Enter the path of the one-line key file.", env: "Name the environment variable QWork should read.", key: "Paste the API key."}[auth.value];
+    const source = {file: "Enter the path of the one-line key file.", env: "Name the environment variable QWork should read."}[auth.value];
     if (!source) return setFieldError(credential, "credential-error", "");
     const v = credential.value.trim();
     let message = "";
@@ -283,84 +266,44 @@ async function manageProviders(api, changed) {
   }
 
   function validateForm() {
-    const results = [validateID(), validateURL(), validateCredential()];
+    const results = [validateURL(), validateCredential()];
     if (results.every(Boolean)) return true;
     showBanner("Fix the highlighted fields, then try again.", "error");
-    const first = [fields.id, fields.url, credential].find(f => f.getAttribute("aria-invalid") === "true");
+    const first = [fields.url, credential].find(f => f.getAttribute("aria-invalid") === "true");
     first?.scrollIntoView({block: "center"});
     first?.focus();
     return false;
   }
 
-  function suggestsID() {
-    if (editing || idTouched) return;
-    const slug = fields.name.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || type.value;
-    let candidate = slug, n = 2;
-    const unusable = id => byID(id) || types.some(t => t.type === id && t.type !== type.value);
-    while (unusable(candidate)) candidate = `${slug}-${n++}`;
-    fields.id.value = candidate.slice(0, 64);
-    setFieldError(fields.id, "id-error", "");
-  }
-
-  function connectionSnapshot() {
-    return JSON.stringify([type.value, fields.url.value.trim(), auth.value, auth.value === "keep" ? "" : credential.value]);
-  }
-
-  function setTestStatus(message, mode = "") {
-    const status = el("test-status");
-    status.className = "pm-test-status " + mode;
-    status.setAttribute("role", mode === "error" ? "alert" : "status");
-    status.textContent = message;
-  }
-
-  function cancelTest(message = "") {
-    if (!testAbort) return;
-    const abort = testAbort;
-    testAbort = null;
-    abort.abort();
-    el("test").textContent = "Test connection";
-    setTestStatus(message);
-  }
-
-  function markTestStale() {
-    if (testAbort) cancelTest();
-    if (!tested) return;
-    if (connectionSnapshot() === testSnapshot) setTestStatus(testGoodMessage, "ok");
-    else {
-      tested = false;
-      setTestStatus("Connection settings changed — test again before saving.", "warn");
-    }
+  function newProviderID() {
+    let id = type.value;
+    for (let n = 2; byID(id); n++) id = type.value + "-" + n;
+    return id;
   }
 
   function values() {
     return {
-      id: fields.id.value.trim(), name: fields.name.value, type: type.value,
-      base_url: fields.url.value, model: fields.model.value, thinking_level: fields.level.value,
-      auth: auth.value, credential: credential.value,
+      id: editing?.id ?? newProviderID(), name: fields.name.value, type: type.value,
+      base_url: fields.url.value, model: editing?.model ?? (type.value === "echo" ? "echo" : ""),
+      thinking_level: editing?.thinking_level ?? "",
+      auth: auth.value || "default", credential: credential.value,
     };
   }
 
   function showCredential() {
-    const label = {file: "Key file path", env: "Environment variable", key: "API key"}[auth.value];
+    credential.value = auth.value === "env" ? defaultEnv[type.value] : "";
+    const label = {file: "Key file path", env: "Environment variable"}[auth.value];
     el("credential-row").hidden = !label;
     el("source").textContent = label || "";
     credential.required = Boolean(label);
-    credential.type = auth.value === "key" ? "password" : "text";
-    credential.placeholder = {file: "~/keys/provider.key or work.key", env: "WORK_API_KEY", key: "Paste the API key"}[auth.value] || "";
-    credential.autocomplete = auth.value === "key" ? "new-password" : "off";
-    const toggle = el("show-credential");
-    toggle.hidden = auth.value !== "key";
-    toggle.textContent = credential.type === "password" ? "Show" : "Hide";
-    toggle.setAttribute("aria-pressed", String(credential.type === "text"));
+    credential.placeholder = auth.value === "file" ? "~/keys/provider.key or work.key" : "WORK_API_KEY";
     el("auth-hint").textContent = {
-      key: "Saved as plain text in qwork.toml — prefer a key file or environment variable.",
       file: "One line of text. Relative paths start beside qwork.toml.",
       env: "QWork must be launched with this variable set.",
       keep: "Reused only while the type and base URL stay the same.",
       none: "Sent without a key. The endpoint must accept unauthenticated requests, and ambient env keys will not be used.",
-      default: defaultAuthHint(type.value),
     }[auth.value] || "";
-    if (!label) setFieldError(credential, "credential-error", "");
+    setFieldError(credential, "credential-error", "");
   }
 
   // "Keep" only works for the endpoint it was saved against; the moment the
@@ -374,24 +317,27 @@ async function manageProviders(api, changed) {
       keep.textContent = changedURL ? "Keep current authentication (endpoint changed)" : "Keep current authentication";
     }
     if (changedURL && auth.value === "keep") {
-      auth.value = "default";
+      auth.selectedIndex = 0;
       showCredential();
       showBanner("Base URL changed — the saved credential can't be reused for a new endpoint. Choose authentication again.", "warning");
     }
   }
 
-  el("login").onclick = () => run(async () => {
+  el("login").onclick = async () => {
+    if (busy || !validateForm()) return;
+    const signedIn = await run(signInWithChatGPT, "Retry", () => el("login").click());
+    if (!signedIn) return;
+    if (editing) showBanner("Signed in with ChatGPT.", "success");
+    else form.requestSubmit();
+  };
+
+  async function signInWithChatGPT() {
     // Open during the click, before awaiting the server, so the browser can
     // honor the user gesture even when QWork runs without a desktop.
     let tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     const controller = new AbortController();
     const cancel = () => controller.abort();
-    catalog = null;
-    updateLevels("");
-    tested = false;
-    setTestStatus("");
-    el("models").replaceChildren();
     showBanner("Starting ChatGPT sign-in…", "working", "Cancel", cancel);
     try {
       const response = await api("/api/chatgpt/login", {
@@ -408,10 +354,7 @@ async function manageProviders(api, changed) {
           if (!line.trim()) continue;
           const part = JSON.parse(line);
           if (part.error) throw new Error(part.error);
-          if (part.signed_in) {
-            showBanner("Signed in with ChatGPT. Test the connection to load available models.", "success");
-            return;
-          }
+          if (part.signed_in) return !controller.signal.aborted;
           const url = new URL(part.authorize_url);
           if (url.origin !== "https://auth.openai.com" || url.pathname !== "/api/accounts/authorize") {
             throw new Error("Unexpected ChatGPT sign-in address.");
@@ -435,15 +378,7 @@ async function manageProviders(api, changed) {
       tab?.close();
       controller.abort();
     }
-  }, "Retry", () => el("login").click());
-
-  function updateLevels(value) {
-    const t = kind();
-    const levels = modelLevels(t, fields.model.value.trim() || t.model, catalog);
-    fillThinkingLevels(fields.level, levels, value);
-    el("level-row").hidden = t.type !== "chatgpt" && levels.length < 2;
   }
-  fields.model.oninput = () => updateLevels(fields.level.value);
 
   function configure(p) {
     const t = kind();
@@ -452,48 +387,31 @@ async function manageProviders(api, changed) {
     el("url-hint").textContent = t.base_url
       ? `Leave blank to use the default: ${t.base_url}`
       : "This provider runs locally — no endpoint is needed.";
-    fields.model.placeholder = t.model;
-    fields.model.disabled = isEcho;
     const chatGPT = t.type === "chatgpt";
     if (chatGPT) fields.url.value = "";
+    if (!p) el("subtitle").textContent = chatGPT
+      ? "After you sign in, QWork will connect and save this provider automatically."
+      : "QWork will check the connection and choose a model. You can change it in the model picker.";
     el("chatgpt").hidden = !chatGPT;
     el("url-row").hidden = isEcho || chatGPT;
     el("auth-group").hidden = isEcho || chatGPT;
-    el("test-row").hidden = isEcho;
-    catalog = null;
-    el("models").replaceChildren();
-    tested = false;
-    setTestStatus("");
-
     auth.replaceChildren();
-    if (p) auth.add(new Option("Keep current authentication", "keep"));
-    auth.add(new Option("QWork default for this backend", "default"));
-    if (!t.key_required) auth.add(new Option("None — no API key", "none"));
-    auth.add(new Option("Environment variable", "env"));
-    auth.add(new Option("API key file", "file"));
-    auth.add(new Option("API key (stored in qwork.toml)", "key"));
-    auth.value = p ? "keep" : "default";
+    if (!isEcho && !chatGPT) {
+      if (!t.key_required) auth.add(new Option("No API key", "none"));
+      auth.add(new Option("API key file", "file"));
+      auth.add(new Option("Environment variable", "env"));
+      if (p) {
+        auth.add(new Option("Keep current authentication", "keep"));
+        auth.value = "keep";
+      }
+    }
     showCredential();
 
-    updateLevels(p?.thinking_level || "");
-    if (chatGPT && p) {
-      const initial = values();
-      request("providers/" + encodeURIComponent(p.id) + "/models?details=1").then(data => {
-        if (editing !== p || catalog || testAbort || form.hidden) return;
-        catalog = data;
-        updateLevels(p.thinking_level);
-        if (snapshot === JSON.stringify(initial)) snapshot = JSON.stringify({...initial, thinking_level: fields.level.value});
-      }).catch(() => {
-        if (editing === p && !catalog && !testAbort) setTestStatus("Test the connection to load thinking levels.", "warn");
-      });
-    }
     prevType = t;
   }
 
   function editProvider(p) {
-    cancelTest();
     editing = p;
-    idTouched = false;
     origURL = p?.base_url || "";
     clearBanner();
     el("discard").hidden = true;
@@ -502,155 +420,94 @@ async function manageProviders(api, changed) {
     form.hidden = false;
     footer.hidden = false;
     el("title").textContent = p ? "Edit provider" : "Add provider";
-    el("subtitle").textContent = p
-      ? "Changes apply immediately. Replies already running keep the provider they started with."
-      : "Test the connection, then save — no restart needed.";
+    if (p) el("subtitle").textContent = "Changes apply immediately. Replies already running keep the provider they started with.";
     el("save").textContent = p ? "Save changes" : "Add provider";
 
     type.value = p?.type || types[0].type;
     type.disabled = !!p;
-    fields.id.readOnly = !!p;
-    fields.id.value = p?.id || "";
     fields.name.value = p?.name || "";
     fields.url.value = p?.base_url || "";
-    fields.model.value = p?.model || "";
-    credential.value = "";
-    el("id-hint").textContent = p
-      ? `Stored as [providers.${p.id}] in qwork.toml. The ID cannot be changed.`
-      : "Stable name in qwork.toml and for -provider. Cannot be changed after saving.";
-    setFieldError(fields.id, "id-error", "");
     setFieldError(fields.url, "url-error", "");
     configure(p);
-    if (!p) type.onchange();
-    if (p?.type === "echo") fields.model.value = p.model || "echo";
     snapshot = JSON.stringify(values());
     scroll.scrollTop = 0;
-    fields.name.focus();
+    (p ? fields.name : type).focus();
   }
 
   // --- Wiring ---
 
   type.onchange = () => {
-    // Keep a custom URL/model: only clear values that were the old type's defaults.
-    if (fields.url.value.trim() === (prevType?.base_url || "") ) fields.url.value = "";
-    if (fields.model.value.trim() === (prevType?.model || "")) fields.model.value = "";
-    if (kind()?.type === "echo") fields.model.value = "echo";
-    credential.value = "";
+    if (fields.url.value.trim() === prevType?.base_url) fields.url.value = "";
     configure(null);
-    suggestsID();
-    markTestStale();
   };
 
-  auth.onchange = () => {
-    credential.value = "";
-    showCredential();
-    markTestStale();
-  };
-
-  el("show-credential").onclick = () => {
-    credential.type = credential.type === "password" ? "text" : "password";
-    const show = credential.type === "password";
-    el("show-credential").textContent = show ? "Show" : "Hide";
-    el("show-credential").setAttribute("aria-pressed", String(!show));
-    credential.focus();
-  };
+  auth.onchange = showCredential;
 
   form.addEventListener("input", () => {
     if (banner.dataset.mode === "error") clearBanner();
   });
-  fields.name.oninput = suggestsID;
-  fields.id.oninput = () => {
-    idTouched = fields.id.value.trim() !== "";
-    if (fields.id.value) validateID();
-    else setFieldError(fields.id, "id-error", "");
-    if (testAbort) cancelTest();
-  };
-  fields.id.onblur = () => validateID();
   fields.url.onblur = validateURL;
   fields.url.oninput = () => {
     if (fields.url.value.trim()) validateURL();
     syncKeep();
-    markTestStale();
   };
   credential.oninput = () => {
     if (credential.value) validateCredential();
-    markTestStale();
   };
   credential.onblur = validateCredential;
 
-  el("test").onclick = async () => {
-    if (testAbort) {
-      cancelTest("Connection test cancelled.");
-      return;
-    }
-    if (![validateID(), validateURL(), validateCredential()].every(Boolean)) {
-      showBanner("Fix the highlighted fields, then test.", "error");
-      [fields.id, fields.url, credential].find(f => f.getAttribute("aria-invalid") === "true")?.focus();
-      return;
-    }
-    if (busy) return;
-    const abort = new AbortController();
-    testAbort = abort;
-    const testButton = el("test");
-    testButton.textContent = "Cancel test";
-    setTestStatus("Contacting the endpoint to list its models…");
+  async function connectProvider(provider) {
+    const progress = el("connecting");
+    const controller = new AbortController();
+    const stop = el("stop");
+    stop.disabled = false;
+    stop.onclick = () => controller.abort();
+    progress.oncancel = event => {
+      event.preventDefault();
+      if (!stop.disabled) controller.abort();
+    };
+    clearBanner();
+    el("connecting-label").textContent = provider.type === "chatgpt" ? "Connecting to ChatGPT…" : "Connecting to provider…";
+    progress.showModal();
     try {
-      const data = await request("providers/test?details=1", "POST", values(), abort.signal);
-      if (testAbort !== abort) return;
-      catalog = data;
-      const models = data.models;
-      el("models").replaceChildren(...models.map(id => new Option(id, id)));
-      tested = true;
-      testSnapshot = connectionSnapshot();
-      let message = `Connected — ${models.length} model${models.length === 1 ? "" : "s"} found.`;
-      let mode = "ok";
-      if (models.length && !fields.model.value.trim()) {
-        const pick = models.includes(kind().model) ? kind().model : models[0];
-        fields.model.value = pick;
-        // Autofill is a suggestion, not an edit — don't dirty the form with it.
-        try {
-          const saved = JSON.parse(snapshot);
-          if (!saved.model) snapshot = JSON.stringify({...saved, model: pick});
-        } catch {}
-        message += ` Default model set to ${pick}.`;
-      } else if (models.length && !models.includes(fields.model.value.trim())) {
-        mode = "warn";
-        message += ` “${fields.model.value.trim()}” wasn't in the returned list — it may still work if the endpoint allows it.`;
-      }
-      updateLevels(fields.level.value);
-      testGoodMessage = message;
-      if (banner.dataset.mode === "error") clearBanner();
-      setTestStatus(message, mode);
+      const models = await request("providers/test", "POST", provider, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!models.length) throw new Error("Connected, but no models were available. Check model access and try again.");
+      const preferred = kind().model;
+      provider.model = models.includes(preferred) ? preferred : models[0];
+      // Once saving starts, cancellation can no longer prevent a write.
+      stop.disabled = true;
+      await saveProvider(provider);
     } catch (error) {
-      if (abort.signal.aborted || testAbort !== abort) return;
-      tested = false;
-      setTestStatus(error.message, "error");
+      if (!controller.signal.aborted) throw error;
     } finally {
-      if (testAbort === abort) {
-        testAbort = null;
-        testButton.textContent = "Test connection";
-      }
+      progress.close();
     }
-  };
+  }
 
-  form.onsubmit = e => {
+  async function saveProvider(saved) {
+    await request(editing ? "providers/" + encodeURIComponent(editing.id) : "providers", editing ? "PUT" : "POST", saved);
+    credential.value = "";
+    await changed();
+    await loadData();
+    showListView({focusId: saved.id});
+    const label = saved.name.trim() || displayOf(byID(saved.id) || {...saved, type: saved.type});
+    if (saved.id === activeID) {
+      showBanner(`Saved ${label}.`, "success");
+    } else {
+      showBanner(`Saved ${label}.`, "success", "Use this provider", () => useProvider(byID(saved.id)));
+    }
+  }
+
+  form.onsubmit = async e => {
     e.preventDefault();
     if (busy || !validateForm()) return;
-    run(async () => {
-      const wasEditing = editing;
-      const saved = values();
-      await request(wasEditing ? "providers/" + encodeURIComponent(wasEditing.id) : "providers", wasEditing ? "PUT" : "POST", saved);
-      credential.value = "";
-      await changed();
-      await loadData();
-      showListView({focusId: saved.id});
-      const label = saved.name.trim() || displayOf(byID(saved.id) || {...saved, type: saved.type});
-      if (saved.id === activeID) {
-        showBanner(`Saved ${label}.`, "success");
-      } else {
-        showBanner(`Saved ${label}.`, "success", "Use this provider", () => useProvider(byID(saved.id)));
-      }
+    const saved = values();
+    await run(() => {
+      if (!editing && saved.type !== "echo") return connectProvider(saved);
+      return saveProvider(saved);
     });
+    if (!form.hidden && !editing) el("save").focus();
   };
 
   function isDirty() {
@@ -658,7 +515,6 @@ async function manageProviders(api, changed) {
   }
 
   function leaveForm() {
-    cancelTest();
     credential.value = "";
     el("discard").hidden = true;
     el("cancel").hidden = false;
@@ -693,7 +549,7 @@ async function manageProviders(api, changed) {
       requestLeave();
     }
   };
-  dialog.onclose = () => { cancelTest(); credential.value = ""; };
+  dialog.onclose = () => { credential.value = ""; };
 
   form.hidden = true;
   footer.hidden = true;

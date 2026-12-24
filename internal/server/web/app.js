@@ -227,7 +227,8 @@ function setToolDebug(enabled) {
   const selectionPicker = createComposerPicker(api, (config) => {
     $("image-state").hidden = !config.image_active;
     $("image-state").title = config.image_active || "";
-    backendInfo.textContent = [config.provider + "/" + config.model, version].filter(Boolean).join(" · ");
+    const current = config.providers.find(p => p.name === config.provider);
+    backendInfo.textContent = [providerLabel(current) + "/" + config.model, version].filter(Boolean).join(" · ");
   });
 
   async function refreshBackend() {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -304,13 +303,13 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		if err != nil {
 			if p.Backend() == "chatgpt" {
 				if errors.Is(err, fs.ErrNotExist) {
-					writeErr(w, 400, errors.New("Sign in with ChatGPT before testing the connection."))
+					writeErr(w, 400, errors.New("Sign in with ChatGPT before connecting."))
 					return
 				}
 				writeErr(w, 502, errors.New("Could not load ChatGPT models. Check your connection and ChatGPT plan access, then try again."))
 				return
 			}
-			writeErr(w, 502, fmt.Errorf("could not list models from %s, check the URL and credentials", p.ID()))
+			writeErr(w, 502, errors.New("Could not list models. Check the URL and credentials."))
 			return
 		}
 	}
