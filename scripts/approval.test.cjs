@@ -22,6 +22,15 @@ test("one-time review uses the server proposal and sends only the decision", asy
   });
   vm.runInContext(source.slice(source.indexOf("function attachToolApproval("),
     source.indexOf("function finishToolCard(")), context);
+  const clone = Object.assign(element("div"), {_toolId: "git", _toolName: "git_clone"});
+  const repo = "https://example.org/team/project.git";
+  assert.ok(context.attachToolApproval(clone, "chat", {
+    id: "git", name: "git_clone", access: "Clone the latest commit", nonce: "clone",
+    expires: new Date(Date.now() + 90000).toISOString(),
+    arguments: JSON.stringify({url: repo, destination: "local-project"}),
+  }));
+  const fields = clone._approval.children.find(el => el.tag === "pre");
+  assert.equal(fields.textContent, `url = "${repo}"\ndestination = "local-project"`);
   const cur = Object.assign(element("div"), {_toolId: "a", _toolName: "upload_file"});
   const request = {
     id: "a", name: "upload_file", access: "POST this file", nonce: "single",

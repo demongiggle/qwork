@@ -548,7 +548,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	var snapshot string
 	if r.OnMutation != nil {
 		switch call.Name {
-		case "import_document", "copy_session_document", "download_file", "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
+		case "git_clone", "import_document", "copy_session_document", "download_file", "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
 			var captureErr error
 			snapshot, captureErr = r.OnMutation(call.Name)
 			if captureErr != nil {

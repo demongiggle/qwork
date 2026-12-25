@@ -30,6 +30,7 @@ var accessSpecs = []accessSpec{
 	{"copy_session_document", "Copy a named top-level document from another main chat into this workspace.", []string{"session", "file"}},
 	{"download_file", "GET a public HTTPS URL once into a new workspace file. For internal GETs the operator must also enable the exact URL. No redirects.", []string{"url", "file"}},
 	{"upload_file", "POST a workspace document as raw bytes to one public HTTPS URL. No redirects.", []string{"url", "file"}},
+	{"git_clone", "Shallow clone one public HTTPS Git repository (default branch, latest commit) into a new directory in this workspace. No credentials, redirects or submodules.", []string{"url", "destination"}},
 	{"install_wheel", "Install one exact pure Python package version from PyPI in this session's TMPDIR/packages, without dependencies. Use sys.path.insert(0, os.path.join(os.environ['TMPDIR'],'packages')) in Python.", []string{"package", "version"}},
 }
 
@@ -43,13 +44,14 @@ func isAccessTool(name string) bool {
 }
 func accessSchemas() []llm.Tool {
 	fields := map[string]any{
-		"folder":    map[string]any{"type": "string", "enum": []string{"Desktop", "Downloads", "Documents"}},
-		"file":      strParam("One ordinary document filename without directories, such as report.pdf, data.csv or sales.xlsx."),
-		"overwrite": map[string]any{"type": "boolean", "description": "True only to replace an existing document."},
-		"url":       strParam("Exact URL without credentials, fragments or signed query parameters."),
-		"session":   strParam("Source chat ID provided by the user."),
-		"package":   strParam("PyPI project name, for example openpyxl."),
-		"version":   strParam("Exact release, for example 3.1.5."),
+		"folder":      map[string]any{"type": "string", "enum": []string{"Desktop", "Downloads", "Documents"}},
+		"file":        strParam("One ordinary document filename without directories, such as report.pdf, data.csv or sales.xlsx."),
+		"overwrite":   map[string]any{"type": "boolean", "description": "True only to replace an existing document."},
+		"url":         strParam("Exact URL without credentials, fragments or signed query parameters."),
+		"session":     strParam("Source chat ID provided by the user."),
+		"package":     strParam("PyPI project name, for example openpyxl."),
+		"destination": strParam("New top-level directory name, for example project. Do not include workspace/ or a path separator."),
+		"version":     strParam("Exact release, for example 3.1.5."),
 	}
 	var out []llm.Tool
 	for _, spec := range accessSpecs {
@@ -92,6 +94,9 @@ func (r *Registry) CheckAccessRequest(tc llm.ToolCall) error {
 		args, err := parseAccess(tc.Arguments, spec.fields)
 		if err != nil {
 			return err
+		}
+		if tc.Name == "git_clone" {
+			return validateClone(args["url"], args["destination"])
 		}
 		if tc.Name == "upload_file" || tc.Name == "download_file" {
 			return validateTransferURL(args["url"], tc.Name == "download_file")
@@ -153,7 +158,7 @@ func parseAccess(raw json.RawMessage, fields []string) (map[string]string, error
 			if len(s) > 40 || !packageVersion.MatchString(s) {
 				return nil, errAccess
 			}
-		case "url":
+		case "url", "destination":
 		default:
 			return nil, errAccess
 		}
@@ -182,6 +187,8 @@ func (r *Registry) runAccess(ctx context.Context, tc llm.ToolCall) (string, erro
 			return "", err
 		}
 		switch tc.Name {
+		case "git_clone":
+			return r.gitClone(ctx, a["url"], a["destination"])
 		case "install_wheel":
 			return r.installWheel(ctx, a["package"], a["version"])
 		case "download_file", "upload_file":

@@ -182,13 +182,19 @@ one exact operation. 🔴 **Blocked** has no approval override.
 | Upload one workspace document to a public HTTPS address | 🔴 | 🟡 |
 | Fetch an operator-enabled intranet or loopback URL | 🔴 | 🟡 |
 | Install one supported Python wheel at a specific version | 🔴 | 🟡 |
-| Run a networked shell command such as `curl`, `pip install` or `git clone` | 🔴 | 🔴 |
+| Clone a public HTTPS repository into a new workspace folder with `git_clone` | 🔴 | 🟡 |
+| Connect directly from the shell with `curl`, `pip install` or Git | 🔴 | 🔴 |
 | Read private key stores, OAuth tokens, browser cookies or host environment secrets | 🔴 | 🔴 |
 | Modify QWork itself, gain administrator privileges or disable isolation | 🔴 | 🔴 |
 
 For example, you can approve a single GET to save stock prices as `prices.json`.
 Python then analyzes that file offline without another prompt. QWork performs
 the approved transfer. The shell stays offline, even after approval.
+
+To clone a project, ask “Clone https://github.com/example/project.git into
+`project`.” Check the repository URL and destination before approving.
+QWork uses installed Git to fetch the latest commit of the default branch.
+Private repositories, SSH and recursive submodules are unsupported.
 
 Use **Allow once** in the local Web UI or enter the displayed code in the
 interactive CLI with `-approve-tools`. Requests expire after 90 seconds.

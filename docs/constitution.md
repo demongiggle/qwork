@@ -171,6 +171,9 @@ before execution. Deny changed, secret-bearing, cancelled, expired or replayed
 requests and deny when no trusted review channel exists. Do not grant access
 to credential storage. File transfers are limited to named documents in
 approved locations. Never grant a shell extra network or filesystem rights.
+A one-time Git clone approval covers one public HTTPS repository and a new
+folder in the current workspace. Use a read-only Git transport without host
+credentials, redirects, hooks or submodule recursion. Keep Shell offline.
 Image billing preferences apply only to image generation.
 
 ## Browser appearance
