@@ -6,6 +6,7 @@ function checkArchive(buffer, word) {
   let end = buffer.byteLength - 22;
   while (end >= 0 && u32(end) !== 0x06054b50) end--;
   if (end < 0 || u16(end + 10) > 5000) throw Error();
+  const layout = {};
   let offset = u32(end + 16), total = 0, found = false;
   for (let i = 0; i < u16(end + 10); i++) {
     if (u32(offset) !== 0x02014b50 || u16(offset + 8) & 1) throw Error();
@@ -13,9 +14,45 @@ function checkArchive(buffer, word) {
     if (total > buffer.byteLength * 1000) throw Error();
     const name = new TextDecoder().decode(new Uint8Array(buffer, offset + 46, u16(offset + 28)));
     if (name === (word ? "word/document.xml" : "xl/workbook.xml")) found = true;
+    if (word && (name === "word/document.xml" || name === "word/styles.xml")) {
+      layout[name] = {offset:u32(offset + 42), compressed:u32(offset + 20), size:u32(offset + 24), method:u16(offset + 10)};
+    }
     offset += 46 + u16(offset + 28) + u16(offset + 30) + u16(offset + 32);
   }
   if (!found || offset !== end) throw Error();
+  return layout;
+}
+
+// Read only the two optional layout inputs. Bound this extra pass separately
+// so large documents and older browsers still get Mammoth's semantic preview.
+async function wordLayout(buffer, entries) {
+  async function read({offset, compressed, size, method}) {
+    if (!size || size > 4 * 1024 * 1024) return;
+    const view = new DataView(buffer, offset);
+    const start = offset + 30 + view.getUint16(26, true) + view.getUint16(28, true);
+    const input = new Uint8Array(buffer, start, compressed);
+    let bytes;
+    if (method === 0 && size === compressed) bytes = input;
+    if (method === 8) {
+      const stream = new Blob([input]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      const reader = stream.getReader();
+      bytes = new Uint8Array(size);
+      let pos = 0;
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        if (pos + value.length > size) { await reader.cancel(); return; }
+        bytes.set(value, pos);
+        pos += value.length;
+      }
+      if (pos !== size) return;
+    }
+    return bytes && new TextDecoder().decode(bytes);
+  }
+  try {
+    const document = await read(entries["word/document.xml"]);
+    if (document) return {document, styles:await read(entries["word/styles.xml"] || {})};
+  } catch { /* Layout is optional. */ }
 }
 
 // Evaluate only missing formula results, inside the disposable Office worker.
@@ -195,17 +232,20 @@ async function workbook(buffer) {
 
 onmessage = async ({data:{buffer, word}}) => {
   try {
-    checkArchive(buffer, word);
+    const entries = checkArchive(buffer, word);
     if (!word) return postMessage(await workbook(buffer));
     importScripts("/mammoth-1.13.1.js");
     const result = await mammoth.convertToHtml({arrayBuffer:buffer}, {
-      externalFileAccess:false, includeEmbeddedStyleMap:false,
+      externalFileAccess:false, includeEmbeddedStyleMap:false, ignoreEmptyParagraphs:false,
+      styleMap:["p.Title => h1.word-title:fresh", "p.Subtitle => p.word-subtitle:fresh",
+        "p[style-name='Title'] => h1.word-title:fresh", "p[style-name='Subtitle'] => p.word-subtitle:fresh",
+        "u => u", "strike => s", "br[type='page'] => br.word-break"],
       convertImage:mammoth.images.imgElement(async image => {
         if (!/^image\/(png|jpeg|gif|webp)$/.test(image.contentType)) return {};
         return {src:"data:" + image.contentType + ";base64," + await image.readAsBase64String()};
       })
     });
-    postMessage({html:result.value});
+    postMessage({html:result.value, layout:await wordLayout(buffer, entries)});
   } catch {
     postMessage({error:true});
   }

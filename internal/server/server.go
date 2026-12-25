@@ -110,7 +110,9 @@ type Server struct {
 	approvals       map[string]*toolApproval
 	imageGrants     map[string]bool // In-memory per chat, shared with its follow-ups.
 
-	mux *http.ServeMux
+	officePath string
+	officeBusy sync.Mutex
+	mux        *http.ServeMux
 }
 
 // New builds a server. workRoot "" means "." (cwd).
@@ -160,6 +162,7 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 		activeFollowUps: map[string]int{},
 		steering:        map[string]steerRun{},
 		deleting:        map[string]bool{},
+		officePath:      libreOfficePath(),
 		mux:             http.NewServeMux(),
 	}
 	s.vault, err = vault.New(workRoot)
@@ -404,7 +407,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("/"+name, compressedScript(name))
 	}
 	s.mux.HandleFunc("/ironcalc-0.9.1/wasm_bg.wasm", compressedScript("ironcalc-0.9.1/wasm_bg.wasm"))
-	for _, name := range []string{"viewer.js", "office-worker.js", "sheet-drawings.js"} {
+	for _, name := range []string{"viewer.js", "office-worker.js", "sheet-drawings.js", "word-view.js"} {
 		s.mux.HandleFunc("/"+name, s.serveFile("web/"+name, "text/javascript; charset=utf-8"))
 	}
 	s.mux.HandleFunc("/palettes.js", s.serveFile("web/vendor/themes.js", "text/javascript; charset=utf-8"))
@@ -415,6 +418,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/update/check", s.handleUpdate)
 	s.mux.HandleFunc("POST /api/update/install", s.handleUpdate)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
+	s.mux.HandleFunc("HEAD /api/preview/docx", s.handleDOCXPreview)
+	s.mux.HandleFunc("POST /api/preview/docx", s.handleDOCXPreview)
 	s.mux.HandleFunc("/api/config", s.handlePublicConfig)
 	for _, pattern := range []string{"GET /api/provider-types", "GET /api/providers", "POST /api/providers", "PUT /api/providers/{id}", "DELETE /api/providers/{id}", "POST /api/providers/test"} {
 		s.mux.HandleFunc(pattern, s.manageProviders)

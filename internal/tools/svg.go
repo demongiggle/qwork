@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 
@@ -85,28 +84,7 @@ func (r *Registry) generateSVG(args map[string]json.RawMessage) (string, error) 
 	} else if !customSVGName.MatchString(name) || strings.Contains(name, "..") {
 		return "", fmt.Errorf("filename %q must be a plain .svg basename such as bar-chart.svg (no directories)", filename)
 	}
-	r.fileMu.Lock()
-	defer r.fileMu.Unlock()
-	root, err := r.OpenWorkspace()
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	// Replace the workspace entry instead of truncating a target that might
-	// share an inode with a file outside this root (same rule as write).
-	perm, preserve := os.FileMode(0o644), false
-	if info, err := root.Lstat(name); err == nil {
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("generate_svg target %q must be a regular file", name)
-		}
-		perm, preserve = info.Mode().Perm(), true
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
-	if err := writeFileAtomic(root, name, []byte(source), perm, preserve); err != nil {
-		return "", fmt.Errorf("could not save generated SVG: %w", err)
-	}
-	return name, nil
+	return r.saveGeneratedFile("generate_svg", name, []byte(source))
 }
 
 // Elements that can run script, embed active content, or pull in external

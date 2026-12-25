@@ -100,6 +100,8 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
 - `generate_svg(svg, filename?)` — validate and save model-authored SVG markup in the session workspace (no provider call). Markup must be well-formed XML with an `<svg>` root, ≤1 MiB, with no `<script>`, `<foreignObject>`, `on*` handlers, DOCTYPE, or external `href`/`src`/`style` references (internal `#id` references only); rejected markup writes no file and returns a fixable error. The result filename is displayed inline with a download link automatically. Always available unless toggled off; it never enters the paid-image approval flow
+- `edit_docx(path, edits, output_path?)` — replace text in existing Word paragraphs or cells. Read the file first. See [Word editing and preview](#word-editing-and-preview).
+- `generate_docx(filename, blocks, title?, subtitle?)` — create or replace an editable Word file in the session workspace using a plain `.docx` filename. Use `heading`, `subheading`, `paragraph`, `bullet` and `number` blocks with `text` and optional `align`. Use `**bold**` for emphasis. A `table` block takes rectangular `rows` of strings with column headings in the first row. A `page_break` block starts a new page. The tool runs locally and returns the filename.
 - `preview_html(path)` — render a workspace HTML file in headless Chrome/Edge (1280x800 screenshot plus JS errors with file/line/column and source excerpt); reports directly when no browser is available. On errors use the excerpt or `read(path, offset, limit)`, fix with `edit`, then preview again
 - `create_artifact(path, title, description)` — save a finished web chat file to Vault
 - `save_artifact_version(path, artifact_id, token, change)` — save an updated file with a change note using the previous save’s ID and token in the same web chat
@@ -224,3 +226,32 @@ A model can still see the ordinary workspace data it is allowed to read, and a
 shell command runs with host privileges without asking. Treat prompts that
 read untrusted content as potentially able to cause shell or network actions.
 Do not run qwork's local Web UI as a public service.
+
+## Word editing and preview
+
+Use `generate_docx` for a new document. To fill a template, use `read` on the DOCX first. Each body paragraph has a one-based number, including blank paragraphs and paragraphs inside table cells. The output marks cells with `[cell]` and unsupported fields with `[read-only]`. Use `offset` and `limit` to read a range of paragraphs.
+
+For example, if paragraph 8 contains “Document Version” and paragraph 20 is an empty cell, call `edit_docx` with the following arguments.
+
+```json
+{
+  "path": "uploads/template.docx",
+  "output_path": "report.docx",
+  "edits": [
+    {"paragraph": 8, "old_text": "Document Version", "new_text": "Document Version 1.0"},
+    {"paragraph": 20, "old_text": "", "new_text": "2026-04-01"}
+  ]
+}
+```
+
+- Use a new `output_path` to preserve an uploaded template. Omit it to update the working file in place. Both paths are relative to the active workspace.
+- Each batch contains 1–256 changes against the original text. Matches must be unique and non-overlapping. Specify a paragraph number to disambiguate repeated text or fill an empty paragraph. Changes are written together only after validation.
+- Replacement text inherits the first matched run’s formatting. Target each side of a tab or line break separately. The editor keeps headers, footers, styles, media, and relationships. It edits the main document XML only (up to 32 MiB). It does not recalculate fields, update the table of contents, or edit complex objects, tracked revisions, or bound content controls. Update generated fields in Word before final publication.
+
+### Optional LibreOffice preview
+
+Install LibreOffice with Writer on the machine running qwork and restart qwork. It searches PATH for `soffice` or `libreoffice`, plus common macOS and Windows locations. Set `QWORK_LIBREOFFICE` to the absolute path of the executable to override discovery, or to `off` to disable native conversion. The app and its built-in Word preview also work without LibreOffice.
+
+On localhost, opening a DOCX can send the file bytes (including an unsent attachment) to the local qwork process. It uses a private temporary directory and LibreOffice profile, disables macros and active content, and removes the temporary files after the request. The PDF is used only for display. Download returns the original DOCX. Search, page navigation, exported document links, zoom, and Ask are available in the PDF view. Pagination depends on the installed fonts and LibreOffice version.
+
+The browser displays **Basic Word preview** if conversion is unavailable, busy, takes over 30 seconds, or the file is ineligible. Conversion accepts up to 64 MiB of DOCX data, 192 MiB expanded and 5,000 ZIP entries. It skips embedded objects, external data relationships and encrypted files. The fallback may simplify layout or reject a damaged or protected document. Keep LibreOffice up to date when opening files from others.

@@ -406,6 +406,14 @@ function setToolDebug(enabled) {
       return { cat: "read", title: image ? "Viewing image" : "Previewing page",
         doneTitle: image ? "Viewed image" : "Previewed page", detail: fileBase(args.path) };
     }
+    if (nm === "edit_docx") {
+      return { cat: "write", detail: fileBase(args.output_path || args.path),
+        title: "Editing Word document", doneTitle: "Edited Word document" };
+    }
+    if (nm === "generate_docx") {
+      return { cat: "write", detail: fileBase(args.filename),
+        title: "Creating Word document", doneTitle: "Created Word document" };
+    }
     if (nm === "generate_svg") {
       return { cat: "write", detail: fileBase(args.filename),
         title: "Generating SVG", doneTitle: "Generated SVG" };

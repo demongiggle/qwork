@@ -24,7 +24,7 @@ func TestDefaultApprovalsAndConfinedFileOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"read", "view_image", "preview_html", "generate_svg", "write", "edit", "save_tool", "shell", "web_fetch", "web_search"} {
+	for _, name := range []string{"read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search"} {
 		if s.RequiresToolApproval(name) {
 			t.Errorf("%s should be available without approval", name)
 		}

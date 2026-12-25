@@ -183,20 +183,17 @@ window.documentViewer = (() => {
     try {
       const context = {stage, footer, signal, fail, refresh: () => scale(fit ? null : zoom)};
       if (/\.pdf$/i.test(name)) {
-        ({resize, find, ready} = await pdfView(context, url));
+        ({resize, find, ready} = await pdfView(context, {url}));
       } else {
         const response = local ? source : await fetch(url, {signal});
         if (!local && !response.ok) throw Error();
         const buffer = await response.arrayBuffer();
         if (signal.aborted) return;
-        const word = /\.docx$/i.test(name);
-        const data = await parseOffice(buffer, word, signal);
-        if (signal.aborted) return;
-        if (word) {
-          await import("/purify-3.5.1.js");
-          if (signal.aborted) return;
-          ({resize, find} = wordView(stage, data.html));
+        if (/\.docx$/i.test(name)) {
+          ({resize, find, ready} = await wordPreview(context, buffer));
         } else {
+          const data = await parseOffice(buffer, false, signal);
+          if (signal.aborted) return;
           if (Array.from(data.parts.keys()).some(path => path.startsWith("xl/drawings/"))) {
             const {loadDrawings} = await import("/sheet-drawings.js");
             await loadDrawings(data);
@@ -272,64 +269,6 @@ window.documentViewer = (() => {
       ctx.drawImage(image, 0, 0);
     }
     return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-  }
-
-  function wordView(stage, html) {
-    const article = document.createElement("article");
-    article.append(DOMPurify.sanitize(html, {
-      RETURN_DOM_FRAGMENT:true,
-      ALLOWED_TAGS:"p br strong em u s sup sub h1 h2 h3 h4 h5 h6 table thead tbody tr td th ol ul li blockquote pre code img".split(" "),
-      ALLOWED_ATTR:["src","alt","colspan","rowspan"]
-    }));
-    stage.replaceChildren(article);
-    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    let previous, index = 0, start = 0;
-    return {
-      resize(value) {
-        const scale = value ?? Math.min(1, (stage.clientWidth - 24) / 740);
-        article.style.zoom = scale;
-        return scale;
-      },
-      find(query, dir = 1) {
-        if (dir < 0) {
-          if (query !== previous) {
-            previous = query;
-            index = nodes.length - 1;
-            start = (nodes[index]?.data.length ?? 0) + query.length;
-          }
-          for (let n = 0; nodes.length && n <= nodes.length; n++) {
-            const node = nodes[index];
-            const limit = start - 2 * query.length;
-            const at = limit < 0 ? -1 : node.data.toLowerCase().lastIndexOf(query, limit);
-            if (at >= 0) {
-              start = at + query.length;
-              node.parentElement.scrollIntoView({block: "center"});
-              getSelection().setBaseAndExtent(node, at, node, start);
-              return true;
-            }
-            index = (index - 1 + nodes.length) % nodes.length;
-            start = nodes[index].data.length + query.length;
-          }
-          return false;
-        }
-        if (query !== previous) { index = start = 0; previous = query; }
-        for (let n = 0; nodes.length && n <= nodes.length; n++) {
-          const node = nodes[index];
-          const at = node.data.toLowerCase().indexOf(query, start);
-          if (at >= 0) {
-            start = at + query.length;
-            node.parentElement.scrollIntoView({block:"center"});
-            getSelection().setBaseAndExtent(node, at, node, start);
-            return true;
-          }
-          index = (index + 1) % nodes.length;
-          start = 0;
-        }
-        return false;
-      }
-    };
   }
 
   function sheetView({stage, footer, signal, refresh}, sheets) {
@@ -593,11 +532,79 @@ window.documentViewer = (() => {
     }};
   }
 
-  async function pdfView({stage, footer, signal, fail, refresh}, url) {
+  // Only a local qwork instance may receive unsent attachment bytes. Keep the
+  // original buffer for the browser renderer if native conversion fails.
+  async function wordPreview(context, buffer) {
+    const {signal, stage, footer} = context;
+    const endpoint = "/api/preview/docx";
+    if (["localhost","127.0.0.1","[::1]"].includes(location.hostname) && buffer.byteLength <= 64 * 1024 * 1024) {
+      try {
+        const available = await fetch(endpoint, {method:"HEAD", signal});
+        if (available.status === 200) {
+          stage.textContent = "Preparing Word preview with LibreOffice…";
+          const response = await fetch(endpoint, {
+            method:"POST", body:buffer, signal,
+            headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+          });
+          if (response.ok && response.headers.get("Content-Type") === "application/pdf") {
+            const pdf = await pdfView(context, {data:await response.arrayBuffer()});
+            footer.append("LibreOffice");
+            return pdf;
+          }
+        }
+      } catch {
+        signal.throwIfAborted();
+        footer.replaceChildren();
+      }
+    }
+    signal.throwIfAborted();
+    const [data, {wordView}] = await Promise.all([
+      parseOffice(buffer, true, signal), import("/word-view.js"), import("/purify-3.5.1.js")
+    ]);
+    signal.throwIfAborted();
+    footer.textContent = "Basic Word preview · Layout may differ";
+    return wordView(stage, data);
+  }
+
+  // Use only explicit link destinations, never actions or embedded scripts.
+  async function wordLinks(doc, page, viewport, paper, go) {
+    const matrix = new DOMMatrix(viewport.transform);
+    for (const link of await page.getAnnotations({intent:"display"})) {
+      if (!paper.isConnected) return;
+      if (link.subtype !== "Link" || !link.rect) continue;
+      const {x:x1,y:y1} = matrix.transformPoint({x:link.rect[0], y:link.rect[1]});
+      const {x:x2,y:y2} = matrix.transformPoint({x:link.rect[2], y:link.rect[3]});
+      const a = document.createElement("a");
+      if (link.dest) {
+        a.href = "#";
+        a.title = "Go to section";
+        a.onclick = async event => {
+          event.preventDefault();
+          try {
+            const dest = typeof link.dest === "string" ? await doc.getDestination(link.dest) : link.dest;
+            const index = Number.isInteger(dest[0]) ? dest[0] : await doc.getPageIndex(dest[0]);
+            if (paper.isConnected && index >= 0 && index < doc.numPages) go(index + 1);
+          } catch { /* A stale bookmark should not close the preview. */ }
+        };
+      } else if (/^https?:\/\//i.test(link.url)) {
+        a.href = a.title = link.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      } else continue;
+      a.className = "doc-word-link";
+      Object.assign(a.style, {
+        left:Math.min(x1,x2)+"px", top:Math.min(y1,y2)+"px",
+        width:Math.abs(x2-x1)+"px", height:Math.abs(y2-y1)+"px"
+      });
+      paper.append(a);
+    }
+  }
+
+  async function pdfView({stage, footer, signal, fail, refresh}, source) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
     pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
-    const task = pdf.getDocument({url, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
+    const task = pdf.getDocument({...source, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
     signal.addEventListener("abort", () => task.destroy());
     const doc = await task.promise.catch(error => { task.destroy(); throw error; });
     footer.innerHTML = '<button aria-label="Previous page">‹</button><input aria-label="Page" type="number" min="1"><span></span><button aria-label="Next page">›</button>';
@@ -629,6 +636,7 @@ window.documentViewer = (() => {
       canvas.style.height = height+"px";
       paper.append(canvas,text);
       stage.replaceChildren(paper);
+      if (source.data) wordLinks(doc, page, viewport, paper, go).catch(() => {});
       render = page.render({canvasContext:canvas.getContext("2d"),viewport,transform:[ratio,0,0,ratio,0,0]});
       const current = render;
       render.promise.catch(() => { if (current === render) fail(); });

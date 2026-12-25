@@ -9,6 +9,8 @@
 //   - web_fetch:   fetch a public HTTP(S) URL and return readable text or JSON (url)
 //   - web_search:  search DuckDuckGo (query, max_results)
 //   - view_image:  load an image for the model to inspect (path)
+//   - edit_docx: edit a Word template in place or in a new file
+//   - generate_docx: create an editable Word document (filename, blocks, title?, subtitle?)
 //   - generate_svg: validate, sanitize, and save model-authored SVG markup (svg, filename?)
 //   - preview_html: render a workspace HTML file to a screenshot plus JS errors (path)
 //   - save_tool:   save/update a reusable script in tools/ with metadata
@@ -30,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/docx"
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
@@ -249,9 +252,34 @@ func (r *Registry) OpenSessionWorkspaceFile(sessionID, path string) (*os.File, e
 	return sessRoot.Open(name)
 }
 
+func (r *Registry) saveGeneratedFile(tool, name string, data []byte) (string, error) {
+	r.fileMu.Lock()
+	defer r.fileMu.Unlock()
+	root, err := r.OpenWorkspace()
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	// Replace the workspace entry instead of truncating a target that might
+	// share an inode with a file outside this root (same rule as write).
+	perm, preserve := os.FileMode(0o644), false
+	if info, err := root.Lstat(name); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%s target %q must be a regular file", tool, name)
+		}
+		perm, preserve = info.Mode().Perm(), true
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := writeFileAtomic(root, name, data, perm, preserve); err != nil {
+		return "", fmt.Errorf("%s could not save %q: %w", tool, name, err)
+	}
+	return name, nil
+}
+
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "preview_html", "save_tool", "delete_tool"}
+	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
 	if r.artifacts != nil {
 		names = append(names, "create_artifact", "save_artifact_version")
 	}
@@ -290,7 +318,7 @@ func strArrayParam(desc string) map[string]any {
 
 func (r *Registry) Schemas() []llm.Tool {
 	schemas := []llm.Tool{
-		{Name: "read", Description: "Read lines from a file.", Parameters: map[string]any{
+		{Name: "read", Description: "Read lines from a file. For DOCX, returns numbered body paragraphs and table cells for edit_docx.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":   strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
@@ -372,10 +400,8 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
-	// generate_svg is local text output: unlike generate_image it needs no
-	// provider configuration, so it is always declared (the toggle can
-	// still disable it).
-	schemas = append(schemas, svgToolSchema())
+	// Local generators need no provider configuration. Each has its own toggle.
+	schemas = append(schemas, svgToolSchema(), docxToolSchema(), editDOCXSchema())
 	if r.artifacts != nil {
 		schemas = append(schemas, artifactSchemas()...)
 	}
@@ -459,6 +485,10 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.generateImage(ctx, args)
 	case "generate_svg":
 		content, err = r.generateSVG(args)
+	case "edit_docx":
+		content, err = r.editDOCX(ctx, call.Arguments)
+	case "generate_docx":
+		content, err = r.generateDOCX(call.Arguments)
 	case "view_image":
 		content, images, err = r.viewImage(str("path"))
 	case "preview_html":
@@ -483,7 +513,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	var snapshot string
 	if r.OnMutation != nil {
 		switch call.Name {
-		case "write", "edit", "shell", "generate_image", "generate_svg", "save_tool", "delete_tool":
+		case "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
 			var captureErr error
 			snapshot, captureErr = r.OnMutation(call.Name)
 			if captureErr != nil {
@@ -623,6 +653,13 @@ func (r *Registry) read(p string, offset, limit int) (string, error) {
 		}
 		return "", err
 	}
+	if strings.EqualFold(filepath.Ext(name), ".docx") {
+		template, err := docx.Open(data)
+		if err != nil {
+			return "", err
+		}
+		data = []byte(template.Lines())
+	}
 	if offset < 1 {
 		offset = 1
 	}
@@ -697,7 +734,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true
