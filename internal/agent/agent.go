@@ -305,11 +305,11 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 			sb.WriteString(msgs[0].Content)
 			sb.WriteString("\n\nRuntime directories:")
 			if wsDir != "" {
-				sb.WriteString("\n- Workspace (current working directory for read, write, edit, and shell): ")
+				sb.WriteString("\n- Workspace (read/write/edit paths, use relative paths inside the isolated shell): ")
 				sb.WriteString(wsDir)
 			}
 			if tmpDir != "" {
-				sb.WriteString("\n- Scratch (TMPDIR): ")
+				sb.WriteString("\n- Scratch (file tools only, use TMPDIR inside the shell): ")
 				sb.WriteString(tmpDir)
 			}
 			if toolsDir != "" {

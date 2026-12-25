@@ -8,8 +8,8 @@
 <workdir>/          # cwd = workdir, data follows cwd not binary
   qwork.toml        # only config source (or -config)
   .qwork/sessions/  # one <id>.json per chat, auto-created
-  workspace/        # workspace/<session-id>/ per web chat (direct in CLI)
-  tmp/              # tmp/<session-id>/ scratch per web chat (direct in CLI)
+  workspace/        # workspace/<session-id>/ per web chat (.cli/ in CLI)
+  tmp/              # tmp/<session-id>/ scratch per web chat (.cli/ in CLI)
   tools/            # reusable LLM-authored scripts + manifest, shared across chats
   bin/qwork         # built binary (qwork.exe on Windows)
   bin/python-dist/  # optional portable Python beside the launcher
@@ -94,7 +94,7 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
 - `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
-- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `shell(command)` — isolated offline `sh` on Linux or `cmd.exe` on Windows, 30s timeout, 64 KiB output limit. See [Shell isolation](shell-isolation.md)
 - `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
@@ -107,7 +107,7 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
 - `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
-Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or pinned copy of the shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to the turn’s temporary copy of `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
+Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/.cli/` and `tmp/.cli/`. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or pinned copy of the shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. For shell commands use relative filenames, `TMPDIR` for scratch and `QWORK_TOOLS_DIR` for the turn's read-only tool snapshot. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
 Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` and `preview_html` screenshots use the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
@@ -189,9 +189,7 @@ headers and PEM private keys). This applies to the current prompt, resumed
 history and text tool results in both Web and CLI. It does not change the
 original local transcript or the provider's authentication header.
 
-This is an accidental-disclosure safeguard, not a sandbox or a guarantee
-against every leak. It does not inspect images, recognize all personal data,
-or stop shell commands from accessing files or the network with host permissions.
+Credential masking does not inspect images or recognize every type of personal data. Shell isolation is enforced separately by the OS.
 Do not put data that must never be exposed to the agent in its accessible workspace.
 
 ## Prompt injection safeguards
@@ -203,7 +201,7 @@ The runtime enforces approvals even if a model ignores those distinctions:
 - Built-in reads, writes, edits, image reads and saving reusable tools work
   without confirmation. They are confined to the current session's
   `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
-  its own un-namespaced workspace and scratch directories as usual.
+  reserved `.cli` subdirectories for workspace and scratch.
 - Shell, HTML previews, and the built-in web fetch/search tools run without asking.
   Deleting saved tools and using new tools still need approval
   of the exact call. Saving a script does not execute it.
@@ -220,10 +218,7 @@ The runtime enforces approvals even if a model ignores those distinctions:
   Interactive widgets in completed replies run automatically in sandboxed frames
   when visible. Workspace media and Mermaid diagrams also render inline.
 
-This limits the effects of prompt injection, not every misleading answer.
-A model can still see the ordinary workspace data it is allowed to read, and a
-shell command runs with host privileges without asking. Treat prompts that
-read untrusted content as potentially able to cause shell or network actions.
+Untrusted input may still prompt the model to send session data to a provider or web tool. The shell's network restrictions only apply to its own process tree.
 Do not run qwork's local Web UI as a public service.
 
 ## Word editing and preview

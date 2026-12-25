@@ -2,6 +2,7 @@ package tools
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/DemonGiggle/qwork/internal/vault"
 )
@@ -35,11 +36,14 @@ func (r *Registry) PinTools(v *vault.Store) (func(), error) {
 	if e != nil {
 		return nil, e
 	}
-	dir, e := os.MkdirTemp(r.TmpDir(), "tools-")
+	// A tools snapshot must not also be reachable through writable scratch.
+	dir, e := os.MkdirTemp(filepath.Dir(r.TmpDir()), ".tools-")
 	if e != nil {
 		return nil, e
 	}
-	cleanup := func() { os.RemoveAll(dir) }
+	turn := &shellTurn{}
+	r.shellTurn = turn
+	cleanup := func() { turn.close(); os.RemoveAll(dir) }
 	c, e := v.Read()
 	if e == nil {
 		e = v.Materialize(c, snap.ID, dir)

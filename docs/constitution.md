@@ -17,9 +17,9 @@
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
-- Built-in file tools can read and write inside the active workspace, scratch, and reusable-tools directories under that root (`workspace/` and `tmp/` in CLI one-shot mode; `workspace/<session-id>/` and `tmp/<session-id>/` per web chat session; `tools/` shared across all chats). Relative file paths start in the active workspace.
-- Shell commands start in the active workspace with ordinary host permissions. Their child environment points `TMPDIR`, `TMP`, and `TEMP` at the active scratch folder, and `QWORK_TOOLS_DIR` at a private copy of the active shared tools for the turn.
-- Shell commands use the host's command syntax (`cmd.exe` on Windows and `sh` on Unix).
+- Built-in file tools can read and write inside the active workspace, scratch, and reusable-tools directories under that root (`workspace/.cli/` and `tmp/.cli/` in CLI one-shot mode; `workspace/<session-id>/` and `tmp/<session-id>/` per web chat session; `tools/` shared across all chats). Relative file paths start in the active workspace.
+- Shell commands and their descendants require OS isolation on Linux (Bubblewrap) and Windows (standard AppContainer). Only the active workspace and scratch are writable project data. Tools and required runtime files are read-only. Use a minimal environment and deny direct networking by default. Unsupported or unavailable isolation disables shell with an explicit error. Never retry on the host. Provider requests and dedicated web tools stay separate.
+- Shell commands use `cmd.exe` on Windows and `sh` on Linux. Use workspace-relative names and the shell's `TMPDIR` and `QWORK_TOOLS_DIR`. Windows may stage files under a disposable OS temporary directory and create a disposable AppContainer profile. Windows ACLs granting read access to all application packages are a [known limitation](shell-isolation.md).
 
 The chat displays assistant replies as Markdown during streaming and when a saved conversation is reopened. Completed assistant replies can display session workspace media, Mermaid diagrams, and self-contained interactive widgets, and link session workspace files for download. Widgets run in isolated browser frames. On Send, the web composer saves attached files under `workspace/<session-id>/uploads/`. The session transcript stores the original message text and workspace-relative attachment paths. Web sessions must retain automatic revisions of regular workspace files and uploads locally across session deletion. Each follow-up inherits a private writable copy of the selected reply. Automatic checkpoints belong in chat Files. Vault holds independently saved deliverables with required titles and descriptions. Subsequent versions require change notes. Restoring a saved version changes only the current version in Vault. Removing a saved artifact and deleting chat file history are separate explicit actions. Shared scripts and metadata have independent history. Portable metadata uses relative paths, and Windows and Linux must support native locking and replacement. Deleting a session removes its transcript along with its `workspace/<session-id>/` and `tmp/<session-id>/` directories.
 
@@ -31,8 +31,8 @@ When launched from the portable package directory, qwork uses this layout.
 <workdir>/
   qwork.toml          config file (the only source of config)
   bin/                qwork executable and portable tools, located beside the launcher
-  workspace/          inputs, generated code, and results (workspace/<session-id>/ per web chat; direct in CLI)
-  tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; direct in CLI)
+  workspace/          inputs, generated code, and results (workspace/<session-id>/ per web chat; .cli/ in CLI)
+  tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; .cli/ in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
     auth/             local ChatGPT OAuth credentials and host ID (launch directory)
@@ -46,7 +46,7 @@ When launched from the portable package directory, qwork uses this layout.
     logs/             reserved for log files (current logs go to stderr)
 ```
 
-CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate working files inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. Portable qwork keeps its own `bin/` on the shell search path when invoked from another directory.
+CLI and web chat create `workspace/`, `tmp/`, and `tools/` during tool setup and preserve their contents between runs; web sessions isolate working files inside `workspace/<session-id>/` and `tmp/<session-id>/`, which are removed when the session is deleted. Session saves use temporary files beside the transcript for atomic replacement. The shell can use the trusted standalone Python distribution in `bin/python-dist/` beside the executable. It never imports arbitrary host PATH entries.
 
 Before CLI or Web opens managed data, qwork checks the schema at the selected
 tool and session root (independent of the binary version and config path).
@@ -105,7 +105,7 @@ Only three kinds of exceptions may step outside the working directory:
    when saving provider changes. Explicit migration may create private key
    files beside the selected config.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
-   discardable after the process exits.
+   including temporary Windows shell staging and disposable AppContainer profiles, cleaned up after use.
 3. Portable startup and automatic or manual updates may write inside the installation’s
    `bin/` even when launched from another working directory. Verified updates
    may also replace the installation’s `run.sh` and `run.bat`, with backups of
@@ -162,9 +162,7 @@ approval for the exact call. Web chat uses
 a one-use, expiring approval for its active session;
 non-interactive clients fail closed. Model-generated text does not count as
 approval. The chat UI must not automatically load remote media from model output.
-Approval is not a sandbox: shell commands run with host permissions without
-an approval prompt. A model misled by untrusted content may still request a
-shell or web action.
+Shell commands always require isolation. No approval can disable it. Dedicated web tools continue to operate separately and may still send user data over the network.
 
 ## Browser appearance
 

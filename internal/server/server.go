@@ -139,6 +139,9 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if err != nil {
 		return nil, err
 	}
+	if err := reg.CheckPrivatePaths(cfg); err != nil {
+		return nil, err
+	}
 	reg.ConfigureImages(cfg.ImageGen)
 	store, err := sessions.NewStore(workRoot)
 	if err != nil {

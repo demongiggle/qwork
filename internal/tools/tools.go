@@ -37,12 +37,13 @@ import (
 )
 
 const (
-	maxOutput   = 64 * 1024
-	shellTimout = 30 * time.Second
+	maxOutput    = 64 * 1024
+	shellTimeout = 30 * time.Second
 )
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	shellTurn     *shellTurn
 	artifacts     *artifactPublisher
 	OnMutation    func(string) (string, error)
 	publish       func(func(*Registry) (string, error)) (string, error)
@@ -51,6 +52,7 @@ type Registry struct {
 	historyImages map[string]os.FileInfo
 	preparedImage imageInput
 	sessionID     string
+	runtimeDir    string
 	workspace     toolDirectory
 	tmp           toolDirectory
 	tools         toolDirectory
@@ -128,12 +130,13 @@ func New(root string) (*Registry, error) {
 		return nil, err
 	}
 	return &Registry{
-		workspace: workspace,
-		tmp:       tmp,
-		tools:     toolsDir,
-		web:       newWebTools(),
-		fileMu:    &sync.Mutex{},
-		disabled:  map[string]bool{},
+		runtimeDir: portableRuntime(),
+		workspace:  workspace,
+		tmp:        tmp,
+		tools:      toolsDir,
+		web:        newWebTools(),
+		fileMu:     &sync.Mutex{},
+		disabled:   map[string]bool{},
 	}, nil
 }
 
@@ -143,6 +146,14 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 	if err := validateSessionDir(sessionID); err != nil {
 		return nil, err
 	}
+	return r.scoped(sessionID)
+}
+
+// ForCLI reserves a directory that cannot be a Web session ID. The workspace
+// parent itself contains all conversations and must never be a CLI shell root.
+func (r *Registry) ForCLI() (*Registry, error) { return r.scoped(".cli") }
+
+func (r *Registry) scoped(sessionID string) (*Registry, error) {
 	wsParent, err := openCheckedRoot(r.workspace)
 	if err != nil {
 		return nil, err
@@ -171,14 +182,15 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 	r.mu.RUnlock()
 
 	return &Registry{
-		sessionID: sessionID,
-		generator: r.generator.forTurn(),
-		workspace: ws,
-		tmp:       tmp,
-		tools:     r.tools,
-		web:       r.web,
-		fileMu:    r.fileMu,
-		disabled:  disabled,
+		sessionID:  sessionID,
+		runtimeDir: r.runtimeDir,
+		generator:  r.generator.forTurn(),
+		workspace:  ws,
+		tmp:        tmp,
+		tools:      r.tools,
+		web:        r.web,
+		fileMu:     r.fileMu,
+		disabled:   disabled,
 	}, nil
 }
 
@@ -345,7 +357,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run in the workspace with TMPDIR and QWORK_TOOLS_DIR set. Returns truncated combined output.", Parameters: map[string]any{
+		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -711,21 +723,19 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	if strings.TrimSpace(command) == "" {
 		return "", fmt.Errorf("command is required")
 	}
-	ctx, cancel := context.WithTimeout(ctx, shellTimout)
+	if r.sessionID == "" {
+		return "", fmt.Errorf("%w: select a CLI or Web session", errNoIsolation)
+	}
+	ctx, cancel := context.WithTimeout(ctx, shellTimeout)
 	defer cancel()
-	cmd, err := r.shellCommand(ctx, command)
-	if err != nil {
-		return "", err
+	var output shellOutput
+	err := r.runShell(ctx, command, &output)
+	if ctx.Err() != nil {
+		err = ctx.Err()
 	}
-	cmd.Dir = r.workspace.path
-	cmd.Env = append(cmd.Environ(), "TMPDIR="+r.tmp.path, "TMP="+r.tmp.path, "TEMP="+r.tmp.path, "QWORK_TOOLS_DIR="+r.tools.path)
-	out, err := cmd.CombinedOutput()
-	s := string(out)
-	if len(s) > maxOutput {
-		s = s[:maxOutput] + "\n…(truncated)"
-	}
+	s := output.String()
 	if err != nil {
-		return s, fmt.Errorf("exit: %v\n%s", err, s)
+		return s, fmt.Errorf("shell: %w\n%s", err, s)
 	}
 	return s, nil
 }
@@ -749,6 +759,7 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 		return nil, err
 	}
 	dirs.tools = r.tools
+	dirs.runtimeDir = r.runtimeDir
 	dirs.fileMu = r.fileMu
 	dirs.generator = r.generator
 	dirs.web = r.web

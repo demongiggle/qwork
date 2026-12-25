@@ -241,6 +241,10 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if test {
+			if err := s.tools.CheckPrivatePaths(config.Config{Path: cfg.Path, Provider: p}); err != nil {
+				writeErr(w, 400, err)
+				return
+			}
 			testConnection(w, r, cfg, p)
 			return
 		}
@@ -249,6 +253,10 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	next, err := cfg.EditProvider(id, replacement)
 	if err != nil {
 		writeErr(w, 400, errors.New("check the configuration and credential source"))
+		return
+	}
+	if err := s.tools.CheckPrivatePaths(next); err != nil {
+		writeErr(w, 400, err)
 		return
 	}
 	candidate, err := newWebSettings(next, settings.path)

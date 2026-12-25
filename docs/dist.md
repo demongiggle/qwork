@@ -93,13 +93,7 @@ cp -r dist/qwork-linux-amd64 /usb/my-work
 cd /usb/my-work && ./run.sh serve
 ```
 
-After that, the `shell` tool running `python script.py` hits the portable copy
-first, because qwork prepends `./bin` + `python-dist/bin` to `PATH`.
-`pip install` writes only into `bin/python-dist/...`, never the system python.
-Verify: after `./run.sh` starts, `./bin/python-dist/bin/python3 --version` should report 3.12.16.
-
-The old manual route (`cp python3 bin/python`) still works: qwork sees
-an existing `bin/python` and downloads nothing, overwrites nothing.
+The isolated shell gets a read-only view of `bin/python-dist/`. Install packages in that interpreter from a trusted host terminal before launching QWork. Legacy `bin/python` still suppresses the bootstrap but the shell does not get access to the whole `bin/` directory. Linux requires Bubblewrap. Windows uses AppContainer. See [Shell isolation](shell-isolation.md) for setup and the Windows ACL known issue.
 
 Notes:
 

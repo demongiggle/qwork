@@ -196,6 +196,12 @@ func main() {
 	lease := openWorkspace(*root)
 	defer lease.Close()
 	reg, err := tools.New(*root)
+	if err == nil {
+		err = reg.CheckPrivatePaths(cfg)
+	}
+	if err == nil {
+		reg, err = reg.ForCLI()
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tools:", err)
 		os.Exit(1)
@@ -224,13 +230,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "tools:", err)
 		os.Exit(1)
 	}
-	defer cleanup()
 	reg.ConfigureImages(cfg.ImageGen)
 	ag := agent.NewWithDefaultSystem(provider, model, reg, os.Stdout, steps)
 	ag.SetSensitiveValues(cfg.ProviderSecrets())
 	if *approveTools {
 		fi, err := os.Stdin.Stat()
 		if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+			cleanup()
 			fmt.Fprintln(os.Stderr, "-approve-tools requires terminal stdin")
 			os.Exit(2)
 		}
@@ -242,6 +248,7 @@ func main() {
 		})
 	}
 	final, err := ag.Run(context.Background(), prompt)
+	cleanup()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "run:", err)
 		os.Exit(1)

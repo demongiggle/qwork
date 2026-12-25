@@ -159,7 +159,9 @@ Non-streaming chat cannot approve calls. CLI generation requires
 
 ## Security
 
-Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and a pinned copy of shared tools. Use save_tool to publish changes for future turns. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.
+Keep the Web UI bound to localhost. It has no built-in authentication. Shell commands and their child processes run offline in Bubblewrap on Linux or a standard Windows AppContainer. Install Bubblewrap at `/usr/bin/bwrap` on Linux. If isolation is unavailable, only the shell is disabled. Providers, web search and web fetch have separate network access.
+
+**Windows known issue** — Files readable by `ALL APPLICATION PACKAGES` may be visible outside the session. Keep secrets out of those directories. See [Shell isolation](docs/shell-isolation.md) for requirements, limitations and the CLI move to `workspace/.cli/`.
 
 qwork masks recognized text credentials before model calls and treats external content as reference data. These safeguards cannot prevent every leak or every prompt injection. See [credential filtering](docs/reference.md#model-bound-credential-filtering) and [approval rules](docs/reference.md#prompt-injection-safeguards).
 

@@ -720,3 +720,38 @@ func TestAPIKeyPathWindowsForms(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckPrivatePaths(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "workspace")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(input, "synthetic.key")
+	if err := os.WriteFile(secret, []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "settings.toml")
+	t.Setenv("QWORK_PROBE_DIR", input)
+	for _, cfg := range []Config{
+		{Path: filepath.Join(input, "qwork.toml")},
+		{Path: cfgPath, Provider: Provider{APIKeyPath: "workspace/synthetic.key"}},
+		{Path: cfgPath, Providers: []Provider{{APIKeyPath: secret}}},
+		{Path: cfgPath, ImageGen: ImageGen{Providers: map[string]ImageProvider{"openai": {APIKeyPath: "$QWORK_PROBE_DIR/synthetic.key"}}}},
+	} {
+		if err := cfg.CheckPrivatePaths(input); err == nil || strings.Contains(err.Error(), secret) {
+			t.Fatal("unsafe private path accepted or disclosed")
+		}
+	}
+	cfg := Config{Path: cfgPath, Provider: Provider{APIKeyPath: "workspace-backup/other.key"}}
+	if err := cfg.CheckPrivatePaths(input); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "outside.key")
+	if os.Symlink(secret, link) == nil {
+		cfg.Provider.APIKeyPath = link
+		if err := cfg.CheckPrivatePaths(input); err == nil {
+			t.Fatal("accepted symlink into workspace")
+		}
+	}
+}

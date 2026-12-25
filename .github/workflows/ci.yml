@@ -17,6 +17,7 @@ jobs:
           go-version-file: go.mod
       - if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
+      - uses: ./.github/actions/shell-test-runtime
       - run: go vet ./...
       - run: go test ./... -count=1
       - run: go build ./...
