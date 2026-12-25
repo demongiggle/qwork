@@ -96,6 +96,7 @@ func (r *Registry) transferDocument(ctx context.Context, operation string, a map
 	defer ws.Close()
 	name := a["file"]
 	var parent *os.Root
+	var external string
 	folder := a["folder"]
 	if operation == "copy_session_document" {
 		parent, err = openCheckedRoot(r.chats)
@@ -108,6 +109,7 @@ func (r *Registry) transferDocument(ctx context.Context, operation string, a map
 		if e != nil || !filepath.IsAbs(home) {
 			return "", errDocument
 		}
+		external = filepath.Join(home, folder)
 		parent, err = os.OpenRoot(home)
 	}
 	if err != nil {
@@ -120,7 +122,7 @@ func (r *Registry) transferDocument(ctx context.Context, operation string, a map
 	}
 	defer dir.Close()
 	allowed := func(file string) bool {
-		return documentName(file) && (operation == "copy_session_document" || r.CheckDocument(filepath.Join(dir.Name(), file)) == nil)
+		return documentName(file) && (operation == "copy_session_document" || r.CheckDocument(filepath.Join(external, file)) == nil)
 	}
 	if operation == "list_documents" {
 		f, err := dir.Open(".")
@@ -128,7 +130,7 @@ func (r *Registry) transferDocument(ctx context.Context, operation string, a map
 			return "", errDocument
 		}
 		defer f.Close()
-		entries, err := f.ReadDir(501)
+		entries, err := f.Readdirnames(501)
 		if err != nil && err != io.EOF || len(entries) > 500 {
 			return "", errors.New("cannot list this folder (limit 500 entries)")
 		}
@@ -137,8 +139,8 @@ func (r *Registry) transferDocument(ctx context.Context, operation string, a map
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if info, e := entry.Info(); e == nil && info.Mode().IsRegular() && safeStageEntry(info) && allowed(entry.Name()) {
-				names = append(names, entry.Name())
+			if info, e := dir.Lstat(entry); e == nil && info.Mode().IsRegular() && safeStageEntry(info) && allowed(entry) {
+				names = append(names, entry)
 			}
 		}
 		sort.Strings(names)
