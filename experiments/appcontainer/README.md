@@ -78,3 +78,24 @@ The Python test is an unrestricted positive control on synthetic data. It
 requires the four office dependencies and loopback. Both processes must be able
 to reach the listener and open every fixture, including ones that should be
 inaccessible inside AppContainer. Only a Windows run tests actual isolation.
+
+## Optional Windows network comparison
+
+Run `qwork-appcontainer.exe -python .\bin\python-dist -network-comparison`
+on a disposable machine with a trusted standalone interpreter. This separate
+mode contacts public services. It runs the fixed script as the host first
+(C), then in standard AppContainer with no capabilities (A) and with
+`internetClient` (B). A and B use the same disposable profile. Both Python
+processes report their actual AppContainer identity and capability.
+
+All groups use the same public IPv4 address resolved by the launcher for
+a certificate-verified HTTPS HEAD request to github.com. The script also
+checks a Windows DNS API lookup of www.python.org bypassing the resolver
+cache, a normal system lookup and a synthetic IPv4 loopback listener on
+one random port. A successful resolver lookup does not demonstrate direct
+UDP access. No proxy credentials or user files are sent.
+
+The comparison checks the host controls, B HTTPS availability and explicit
+connect denial in A. It reports the DNS and loopback observations separately.
+A timeout is inconclusive. The experiment does not change firewall rules
+or loopback exemptions and cannot certify isolation on other Windows builds.

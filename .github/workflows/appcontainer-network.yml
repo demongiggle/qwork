@@ -1,0 +1,42 @@
+name: Windows network comparison
+
+on:
+  push:
+    branches: [poc/windows-appcontainer]
+
+permissions:
+  contents: read
+
+jobs:
+  network:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build and check the standalone launcher
+        run: |
+          go test ./experiments/appcontainer/internal/check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -o qwork-appcontainer.exe ./experiments/appcontainer
+      - name: Stage standalone CPython 3.12.12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'portable'
+          python -m pip install --only-binary=:all: uv==0.9.5
+          python -m uv python install 3.12.12 --no-bin
+          $interpreters = @(Get-ChildItem -LiteralPath $env:UV_PYTHON_INSTALL_DIR -Recurse -File -Filter python.exe |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'Lib\os.py') })
+          if ($interpreters.Count -ne 1) { throw "Expected one standalone Python, found $($interpreters.Count)" }
+          $exe = $interpreters[0].FullName
+          $dist = $interpreters[0].DirectoryName
+          Write-Host "Standalone Python: $exe"
+          & $exe -I -B -c "import sys,platform; print(platform.platform(), sys.version)"
+          "PY_DIST=$dist" >> $env:GITHUB_ENV
+      - name: Compare C (host), A (no capabilities), B (internetClient)
+        run: .\qwork-appcontainer.exe -python "$env:PY_DIST" -network-comparison

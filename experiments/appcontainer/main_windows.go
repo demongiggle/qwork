@@ -27,17 +27,26 @@ func main() {
 	classic := flag.Bool("classic", false, "compare standard AppContainer with the default LPAC")
 	office := flag.Bool("office", false, "require NumPy, pandas, openpyxl and Matplotlib")
 	direct := flag.Bool("direct", false, "launch isolated Python directly to diagnose shell compatibility")
+	network := flag.Bool("network-comparison", false, "run fixed HTTPS, resolver and loopback controls on Windows")
 	flag.Parse()
-	if err := experiment(*dist, !*classic, *office, *direct); err != nil {
+	if *network && (*classic || *direct || *office) {
+		fmt.Fprintln(os.Stderr, "use -network-comparison separately from the office and LPAC tests")
+		os.Exit(2)
+	}
+	if err := experiment(*dist, !*classic && !*network, *office, *direct, *network); err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL:", err)
 		os.Exit(1)
 	}
-	fmt.Println("PASS for selected checks only")
+	if *network {
+		fmt.Println("Network measurements complete. Inspect outcomes individually, including timeouts.")
+	} else {
+		fmt.Println("PASS for selected checks only")
+	}
 }
 
-func experiment(dist string, lpac, office, direct bool) (err error) {
+func experiment(dist string, lpac, office, direct, network bool) (err error) {
 	fmt.Printf("LPAC=%t office=%t direct=%t\n", lpac, office, direct)
-	if !lpac {
+	if !lpac && !network {
 		fmt.Println("Classic control expects read access to ALL APPLICATION PACKAGES data, beyond the session allowlist.")
 	}
 	dist, err = filepath.EvalSymlinks(dist)
@@ -95,6 +104,9 @@ func experiment(dist string, lpac, office, direct bool) (err error) {
 		"USERPROFILE=" + temp,
 		"WINDIR=" + win,
 	}
+	if network {
+		return compareNetwork(root, filepath.Join(system, "cmd.exe"), env, sid)
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return err
@@ -115,7 +127,7 @@ func experiment(dist string, lpac, office, direct bool) (err error) {
 		app = filepath.Join(system, "cmd.exe")
 		args = `/d /c (echo Runtime read: & type ..\runtime\marker.txt & echo. & echo Public read: & type ..\shared\public.txt & echo. & echo Nested cmd: & cmd.exe /d /c echo OK & echo Interpreter: & ..\runtime\python.exe -V & ..\runtime\python.exe ` + args + `) >probe.log 2>&1`
 	}
-	err = launch(work, app, args, env, sid, lpac)
+	err = launch(work, app, args, env, sid, lpac, false)
 	if log, readErr := os.ReadFile(filepath.Join(work, "probe.log")); readErr == nil && len(log) > 0 {
 		fmt.Fprintf(os.Stderr, "Python diagnostics: %s\n", log)
 	}

@@ -65,14 +65,14 @@ func restrict(path, owner, grants string, writable bool) error {
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, flags, nil, nil, dacl, label)
 }
 
-// Windows SDK SECURITY_CAPABILITIES. No network or other capabilities.
+// Windows SDK SECURITY_CAPABILITIES. Only the network comparison grants internetClient.
 type securityCapabilities struct {
 	sid             *windows.SID
 	capabilities    *windows.SIDAndAttributes
 	count, reserved uint32
 }
 
-func launch(dir, executable, args string, env []string, sid *windows.SID, lpac bool) error {
+func launch(dir, executable, args string, env []string, sid *windows.SID, lpac, internet bool) error {
 	const (
 		securityCaps   = 0x20009 // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
 		packagesPolicy = 0x2000f // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY
@@ -83,6 +83,14 @@ func launch(dir, executable, args string, env []string, sid *windows.SID, lpac b
 	}
 	defer attrs.Delete()
 	caps := securityCapabilities{sid: sid}
+	if internet {
+		client, err := windows.CreateWellKnownSid(windows.WinCapabilityInternetClientSid)
+		if err != nil {
+			return err
+		}
+		caps.capabilities = &windows.SIDAndAttributes{Sid: client, Attributes: windows.SE_GROUP_ENABLED}
+		caps.count = 1
+	}
 	if err := attrs.Update(securityCaps, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
 		return fmt.Errorf("security capabilities: %w", err)
 	}
