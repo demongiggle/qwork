@@ -67,7 +67,7 @@ cp -r dist/qwork-linux-amd64 /tmp/demo-work
 # 3. On the new machine (no Go, no python needed), set up the config
 cd /tmp/demo-work
 cp qwork.toml.example qwork.toml
-vim qwork.toml        # fill in [provider] api_key (or api_key_path to a key file), or switch to ollama
+vim qwork.toml        # set [provider] api_key_path to a one-line key file, or switch to ollama
 
 # 4. Run (always via the launcher so ./bin lands on PATH)
 ./run.sh "hello qwork"
@@ -114,6 +114,6 @@ Notes:
 
 - Committed to git: `Makefile`, `run.sh`, `run.bat`, `docs/`, `qwork.toml.example`.
 - Not committed: `/bin/` (build outputs + portable runtime), `/dist/` (release packages),
-  `/qwork.toml` (real config with keys), `/.qwork/` (runtime output).
+  `/qwork.toml` (local configuration), `.qwork-key-*` (migrated keys), `/.qwork/` (runtime output).
 - Follow [the release procedure](release.md) for publication and
   [the migration instructions](self-update.md) for existing packages.

@@ -108,6 +108,9 @@ func writeSection(out *strings.Builder, p *Provider, legacy bool) error {
 	if p == nil {
 		return nil
 	}
+	if p.APIKey != "" {
+		return errors.New("cannot save a resolved API key. Use api_key_path")
+	}
 	label := "name"
 	if legacy {
 		fmt.Fprintf(out, "[provider]\nname = %q\n", p.Name)
@@ -118,7 +121,10 @@ func writeSection(out *strings.Builder, p *Provider, legacy bool) error {
 	fields := [][2]string{
 		{"type", p.Backend()}, {label, p.DisplayName},
 		{"base_url", p.BaseURL}, {"model", p.Model}, {"thinking_level", p.ThinkingLevel},
-		{"api_key", p.APIKey}, {"api_key_path", p.APIKeyPath}, {"api_key_env", p.APIKeyEnv},
+		{"api_key_path", p.APIKeyPath},
+	}
+	if p.NoAuth {
+		out.WriteString("auth = \"none\"\n")
 	}
 	for _, field := range fields {
 		value := field[1]

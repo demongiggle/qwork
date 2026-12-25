@@ -90,7 +90,7 @@ max_steps = 10
 [provider]
 name = "ollama"
 model = "llama3.1"
-api_key = ""
+api_key_path = ""
 base_url = "http://127.0.0.1:11434"
 `)
 	cfg, used, err := Load(p)
@@ -144,21 +144,14 @@ listen = 127.0.0.1:7788   # bare word accepted
 [provider]
 name = openai # bare word
 model = "gpt-5-mini" # quoted
-api_key = "[REDACTED]" # hash inside quotes must survive
+display_name = "a#b" # hash inside quotes must survive
 `)
-	// api_key "#" test: value with # inside quotes.
-	p2 := writeTemp(t, "[provider]\nname = \"openai\"\napi_key = \"a#b\"\n")
-	cfg, _, err := Load(p2)
+	cfg, _, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Provider.APIKey != "a#b" {
-		t.Fatalf("hash inside quotes stripped: %q", cfg.Provider.APIKey)
-	}
-
-	cfg, _, err = Load(p)
-	if err != nil {
-		t.Fatal(err)
+	if cfg.Provider.DisplayName != "a#b" {
+		t.Fatal("hash inside quotes stripped")
 	}
 	if cfg.Provider.Name != "openai" {
 		t.Fatalf("bare word name = %q", cfg.Provider.Name)
@@ -242,7 +235,7 @@ func TestEnvFallback(t *testing.T) {
 
 	// File key wins over env.
 	t.Setenv("OPENAI_API_KEY", "sk-env")
-	cfg, _, err = Load(writeTemp(t, "[provider]\nname = \"openai\"\napi_key = \"sk-file\"\n"))
+	cfg, _, err = Load(writePair(t, t.TempDir(), "[provider]\nname = \"openai\"\napi_key_path = \"k.txt\"\n", "k.txt", "sk-file"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +278,11 @@ func TestLoadDiscoversDotQworkTomlOnly(t *testing.T) {
 }
 
 func TestCatalogConnections(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "default-key")
 	t.Setenv("OPENCODE_API_KEY", "gateway-key")
 	cfg, _, err := Load(writeTemp(t, `
 [provider]
 name = "openai"
-api_key = "default-key"
 model = "first"
 [providers.opencode-go]
 model = "gateway-model"
@@ -486,13 +479,13 @@ func TestAPIKeyPathErrors(t *testing.T) {
 			cfg:        "[provider]\nname = \"openai\"\napi_key = \"sk-inline\"\napi_key_path = \"k.txt\"\n",
 			keyName:    "k.txt",
 			keyContent: "sk-file\n",
-			wantSub:    "both api_key and api_key_path",
+			wantSub:    "migrate-keys",
 		},
 		"both in catalog entry": {
 			cfg:        "[provider]\nname = \"echo\"\n[providers.openai]\napi_key = \"sk-inline\"\napi_key_path = \"k.txt\"\n",
 			keyName:    "k.txt",
 			keyContent: "sk-file\n",
-			wantSub:    "both api_key and api_key_path",
+			wantSub:    "migrate-keys",
 		},
 		"missing file": {
 			cfg:     "[provider]\nname = \"openai\"\napi_key_path = \"nope.key\"\n",
@@ -556,26 +549,6 @@ func TestAPIKeyPathErrors(t *testing.T) {
 			}
 		})
 	}
-
-	// Explicit empty api_key counts as unset, so api_key_path alone is fine.
-	p := writePair(t, t.TempDir(), "[provider]\nname = \"openai\"\napi_key = \"\"\napi_key_path = \"k.txt\"\n", "k.txt", "sk-file\n")
-	cfg, _, err := Load(p)
-	if err != nil {
-		t.Fatalf("empty api_key + api_key_path should load: %v", err)
-	}
-	if cfg.Provider.APIKey != "sk-file" {
-		t.Fatalf("key = %q, want sk-file", cfg.Provider.APIKey)
-	}
-
-	// Whitespace-only api_key also counts as unset.
-	p = writePair(t, t.TempDir(), "[provider]\nname = \"openai\"\napi_key = \"   \"\napi_key_path = \"k.txt\"\n", "k.txt", "sk-file\n")
-	cfg, _, err = Load(p)
-	if err != nil {
-		t.Fatalf("whitespace api_key + api_key_path should load: %v", err)
-	}
-	if cfg.Provider.APIKey != "sk-file" {
-		t.Fatalf("key = %q, want sk-file", cfg.Provider.APIKey)
-	}
 }
 
 func TestAPIKeyPathCatalogAndSelect(t *testing.T) {
@@ -602,18 +575,17 @@ api_key_path = "k.txt"
 	}
 }
 
-func TestImageAPIKeyPathBeatsEnv(t *testing.T) {
-	t.Setenv("QWORK_TEST_IMAGE_KEY", "sk-env-must-not-win")
+func TestImageAPIKeyFileOnly(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env-must-not-win")
+	t.Setenv("GEMINI_API_KEY", "sk-env-must-not-win")
 	p := writePair(t, t.TempDir(), `
 [image_gen]
 provider = "openai"
 [image_gen.openai]
 model = "gpt-image-1.5"
-api_key_env = "QWORK_TEST_IMAGE_KEY"
 api_key_path = "image.key"
 [image_gen.gemini]
 model = "gemini-3.1-flash-image"
-api_key_env = "QWORK_TEST_IMAGE_KEY"
 `, "image.key", "sk-image-from-file\r\n")
 
 	cfg, _, err := Load(p)
@@ -624,15 +596,11 @@ api_key_env = "QWORK_TEST_IMAGE_KEY"
 	if ip.Key != "sk-image-from-file" {
 		t.Fatalf("image key = %q, want the api_key_path file beside qwork.toml (env must not win)", ip.Key)
 	}
-	if ip.APIKeyPath != "image.key" || ip.KeyEnv != "QWORK_TEST_IMAGE_KEY" {
-		t.Fatalf("image provider path=%q env=%q, want both preserved", ip.APIKeyPath, ip.KeyEnv)
+	if ip.APIKeyPath != "image.key" {
+		t.Fatal("missing file reference")
 	}
-	if ip.Key == "sk-env-must-not-win" {
-		t.Fatal("env key won over api_key_path")
-	}
-	// Without a path, the gemini block still resolves from the env var.
-	if got := cfg.ImageGen.Providers["gemini"].Key; got != "sk-env-must-not-win" {
-		t.Fatalf("env fallback key = %q, want env value", got)
+	if cfg.ImageGen.Providers["gemini"].Key != "" {
+		t.Fatal("unexpected image credential")
 	}
 	if !strings.Contains(strings.Join(cfg.ProviderSecrets(), ","), "sk-image-from-file") {
 		t.Fatal("ProviderSecrets should mask the image api_key_path key")
@@ -640,13 +608,12 @@ api_key_env = "QWORK_TEST_IMAGE_KEY"
 }
 
 func TestImageAPIKeyPathMissingFileFails(t *testing.T) {
-	t.Setenv("QWORK_TEST_IMAGE_KEY", "sk-env-must-not-fall-back")
+	t.Setenv("GEMINI_API_KEY", "sk-env-must-not-fall-back")
 	p := writePair(t, t.TempDir(), `
 [image_gen]
 provider = "gemini"
 [image_gen.gemini]
 model = "gemini-3.1-flash-image"
-api_key_env = "QWORK_TEST_IMAGE_KEY"
 api_key_path = "nope-image.key"
 `, "", "")
 

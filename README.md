@@ -72,9 +72,15 @@ For **ChatGPT**, choose **Add provider → ChatGPT → Sign in with ChatGPT** in
 
 For terminal setup, run `qwork login chatgpt` (or `./run.sh login chatgpt` in the Linux package) and set `name = "chatgpt"` under `[provider]`. If the browser is on another machine, paste the full callback URL into the waiting terminal. All ChatGPT connections share the local account in `.qwork/auth/chatgpt-oauth.json`. The client refreshes credentials automatically and sends requests to the official OpenAI Responses endpoint. It reuses matching conversation prefixes over WebSocket and falls back to full-history HTTP streaming when needed. Cache hits depend on the service.
 
-Open **Settings → Chat → Manage providers** or **Manage providers** in the model picker. Choose **Add provider**, select the provider type and optionally enter a display name. QWork generates the connection ID automatically. For Ollama, you can choose **No API key**. For key-based authentication, select **API key file** or **Environment variable**. QWork fills in the suggested variable name, which you can change. Click **Add provider** to check the connection and save. QWork uses the provider’s default model if available or the first model returned, with the default thinking level. Select the new connection in the model picker. You can change the model and thinking level in **Settings → Chat**. Multiple Ollama servers, OpenCode Go accounts and OpenAI connections can coexist. Changes apply without a restart.
+Open **Settings → Chat → Manage providers** or **Manage providers** in the model picker. Choose **Add provider**, select the provider type and optionally enter a display name. QWork generates the connection ID automatically. For Ollama, you can choose **No API key**. For key-based authentication, select **API key file** and enter the path to a one-line key file. Click **Add provider** to check the connection and save. QWork uses the provider’s default model if available or the first model returned, with the default thinking level. Select the new connection in the model picker. You can change the model and thinking level in **Settings → Chat**. Multiple Ollama servers, OpenCode Go accounts and OpenAI connections can coexist. Changes apply without a restart.
 
-The manager writes to `qwork.toml` or the file passed with `-config`. Prefer a key file or environment variable to avoid storing a plain-text key in that file. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
+The manager writes to `qwork.toml` or the file passed with `-config`. Only `api_key_path` can be saved for API keys. Relative paths start in the configuration file’s directory. See the [provider reference](docs/reference.md#providers) for endpoints and defaults.
+
+### Migrating old keys
+
+QWork stops at startup if it finds `api_key` or `api_key_env`, including empty entries. Stop QWork and run `./run.sh migrate-keys` on Linux or `run.bat migrate-keys` on Windows. With a custom config, run `qwork migrate-keys path/to/qwork.toml`. Each inline key moves to a separate private, plain-text `.qwork-key-*` file beside the config. The command replaces the original settings with relative paths and removes empty entries. Keep these files out of shared folders, archives and source control. Rotate any key that was previously shared.
+
+For custom environment variables, create a private one-line key file yourself and replace `api_key_env` with `api_key_path` before migrating. The command never copies environment values to disk. Chat providers can also use their standard environment variables when no path is set. For unauthenticated Ollama, migration converts `api_key_env = "-"` to `auth = "none"`.
 
 ## Follow-up tabs
 
@@ -117,8 +123,8 @@ Settings shows **Off** and explains why. Keys stay on the server.
 ## Image generation
 
 Enable the optional `[image_gen]` section and the matching provider block in
-[qwork.toml.example](qwork.toml.example). Use a dedicated environment variable
-for each key (or an `api_key_path` key file, as with chat providers) and
+[qwork.toml.example](qwork.toml.example). Set `api_key_path` to a dedicated
+one-line key file for each image provider and
 restart qwork. The **Image generation enabled** label below
 the composer means a provider, model name and key are configured. Hover
 to see the image provider and model. You can use any compatible model ID.

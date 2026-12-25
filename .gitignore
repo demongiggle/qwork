@@ -3,6 +3,7 @@
 /qwork
 /bin/
 /qwork.toml
+.qwork-key-*
 /.qwork/
 /tmp/
 /dist/

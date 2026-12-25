@@ -110,12 +110,12 @@ dist-readme:
 	"  working directory = wherever you run it; config is read only from ./qwork.toml." \
 	"" \
 	"1) Configure (do this first, it only takes a minute)" \
-	"   - cp qwork.toml.example qwork.toml, then edit it: [provider] name / model / api_key / api_key_path" \
-	"   - openai without api_key reads OPENAI_API_KEY" \
-	"   - opencode-go without api_key reads OPENCODE_API_KEY / QWORK_API_KEY" \
+	"   - cp qwork.toml.example qwork.toml, then edit it: [provider] name / model / api_key_path" \
+	"   - openai without api_key_path reads OPENAI_API_KEY" \
+	"   - opencode-go without api_key_path reads OPENCODE_API_KEY / QWORK_API_KEY" \
 	"   - or set api_key_path to a one-line key file (linux/windows, read at startup, beats env)" \
 	"   - ollama needs no key, base_url defaults to http://127.0.0.1:11434" \
-	"   - qwork.toml holds your key (unless api_key_path points elsewhere) and travels with the directory; scrub it before sharing" \
+	"   - use migrate-keys for older settings and keep key files out of shared directories" \
 	"" \
 	"2) Run it (the web UI is the main act)" \
 	"   Linux:   ./run.sh serve   # opens http://127.0.0.1:7788, chat in your browser" \

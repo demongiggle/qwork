@@ -71,3 +71,36 @@ func TestWorkspaceSchemaAtStartup(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateKeysCLI(t *testing.T) {
+	dir := t.TempDir()
+	const config = "[provider]\nname = 'openai'\napi_key = 'synthetic-cli-secret'\n"
+	if err := os.WriteFile(filepath.Join(dir, "custom.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(exe, append([]string{"-test.run=^TestMainHelper$", "--"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "QWORK_TEST_MAIN=1", "QWORK_NO_BROWSER=1")
+		out, err := cmd.CombinedOutput()
+		if strings.Contains(string(out), "synthetic-cli-secret") {
+			t.Fatal("CLI output exposed a key")
+		}
+		return string(out), err
+	}
+	args := []string{"-config", "custom.toml", "-provider", "echo", "hello"}
+	if out, err := run(args...); err == nil || !strings.Contains(out, "migrate-keys") {
+		t.Fatal("legacy config should require migration")
+	}
+	if out, err := run("migrate-keys", "custom.toml"); err != nil || !strings.Contains(out, "Created 1") {
+		t.Fatalf("migration failed: %v, %s", err, out)
+	}
+	if out, err := run(args...); err != nil || !strings.Contains(out, "echo: hello") {
+		t.Fatalf("startup after migration: %v, %s", err, out)
+	}
+}

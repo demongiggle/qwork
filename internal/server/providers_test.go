@@ -25,7 +25,9 @@ func TestManageProviders(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "work.key"), []byte("work-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PERSONAL_GO", "personal-secret")
+	if err := os.WriteFile(filepath.Join(root, "home.key"), []byte("personal-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("OLLAMA_API_KEY", "ambient-secret")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -74,7 +76,7 @@ func TestManageProviders(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("%s %s: got %d %s", method, route, w.Code, w.Body)
 		}
-		if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "work.key") || strings.Contains(w.Body.String(), "PERSONAL_GO") {
+		if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "work.key") || strings.Contains(w.Body.String(), "home.key") {
 			t.Fatal("credential leaked")
 		}
 		return w.Body.String()
@@ -93,11 +95,27 @@ func TestManageProviders(t *testing.T) {
 	}
 	call("DELETE", "providers/chatgpt", nil, 200)
 	work := providerForm{ID: "work", Type: "opencode-go", Auth: "file", Credential: "work.key", URL: upstream.URL + "/v1"}
-	home := providerForm{ID: "home", Type: "opencode-go", Auth: "env", Credential: "PERSONAL_GO", URL: work.URL}
+	home := providerForm{ID: "home", Type: "opencode-go", Auth: "file", Credential: "home.key", URL: work.URL}
 	for _, f := range []providerForm{work, home, {ID: "gpu1", Type: "ollama", URL: upstream.URL + "/gpu1", Auth: "none"}, {ID: "gpu2", Type: "ollama", URL: upstream.URL + "/gpu2", Auth: "none"}} {
 		call("POST", "providers", f, 200)
 	}
 	call("POST", "providers", work, 409)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"key", "env", "file", "keep", "default", "none"} {
+		bad := providerForm{ID: "work", Type: "opencode-go", Auth: method, Credential: "synthetic-secret", URL: work.URL}
+		call("POST", "providers/test", bad, 400)
+		call("PUT", "providers/work", bad, 400)
+		bad.ID = "rejected"
+		call("POST", "providers", bad, 400)
+	}
+	call("POST", "providers", map[string]string{"id": "extra", "type": "ollama", "auth": "none", "api_key": "synthetic-secret"}, 400)
+	if after, err := os.ReadFile(path); err != nil || string(before) != string(after) {
+		t.Fatal("rejected credentials changed TOML")
+	}
+
 	// "default" auth stores no credential source and resolves the ambient env key.
 	t.Setenv("OPENCODE_API_KEY", "personal-secret")
 	ambient := providerForm{ID: "ambient", Type: "opencode-go", Auth: "default", URL: work.URL}
@@ -127,7 +145,7 @@ func TestManageProviders(t *testing.T) {
 		t.Fatal(got)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.HasPrefix(string(data), initial) || strings.Contains(string(data), "secret") {
+	if !strings.HasPrefix(string(data), initial) || strings.Contains(string(data), "secret") || strings.Contains(string(data), "api_key =") || strings.Contains(string(data), "api_key_env") || !strings.Contains(string(data), `api_key_path = "work.key"`) {
 		t.Fatal("configuration damaged or credential materialized")
 	}
 	call("DELETE", "providers/work", nil, 200)

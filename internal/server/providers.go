@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -84,12 +85,8 @@ func publicForm(p config.Provider) providerForm {
 		auth = "chatgpt"
 	case p.APIKeyPath != "":
 		auth = "file"
-	case p.APIKeyEnv == "-" || p.Backend() == "echo":
+	case p.NoAuth || p.Backend() == "echo":
 		auth = "none"
-	case p.APIKeyEnv != "":
-		auth = "env"
-	case p.APIKey != "":
-		auth = "key"
 	}
 	// Older manually configured URLs may contain inline credentials.
 	if u, err := url.Parse(p.BaseURL); err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -113,6 +110,9 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 			return p, errors.New("enter an HTTP or HTTPS base URL without credentials, query or fragment")
 		}
 	}
+	if f.Auth == "key" || f.Auth == "env" || f.Auth != "file" && f.Credential != "" {
+		return p, errors.New("use an API key file path")
+	}
 	if f.Type == "chatgpt" {
 		if p.BaseURL != "" || f.Credential != "" || (f.Auth != "default" && f.Auth != "chatgpt" && f.Auth != "keep") {
 			return p, errors.New("use Sign in with ChatGPT without a custom endpoint or key")
@@ -132,24 +132,17 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		if old == nil || old.Backend() != f.Type || old.BaseURL != p.BaseURL {
 			return p, errors.New("choose authentication again for the new endpoint")
 		}
-		p.APIKey, p.APIKeyPath, p.APIKeyEnv = old.APIKey, old.APIKeyPath, old.APIKeyEnv
+		p.APIKeyPath, p.NoAuth = old.APIKeyPath, old.NoAuth
 	case "none":
 		if kind.Required {
 			return p, errors.New("this provider requires an API key")
 		}
-		p.APIKeyEnv = "-"
-	case "key", "file", "env":
-		if value == "" || strings.ContainsAny(value, "\r\n\x00") || value == "-" {
-			return p, errors.New("enter a credential or source")
+		p.NoAuth = true
+	case "file":
+		if value == "" || strings.ContainsAny(f.Credential, "\r\n\x00") || value == "-" {
+			return p, errors.New("enter an API key file path")
 		}
-		switch f.Auth {
-		case "key":
-			p.APIKey = value
-		case "file":
-			p.APIKeyPath = value
-		case "env":
-			p.APIKeyEnv = value
-		}
+		p.APIKeyPath = value
 	default:
 		return p, errors.New("choose an authentication method")
 	}
@@ -182,7 +175,9 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	var f providerForm
 	if r.Method == "PUT" || r.Method == "POST" {
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&f) != nil {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&f) != nil || dec.Decode(new(any)) != io.EOF {
 			writeErr(w, 400, errors.New("expected provider settings"))
 			return
 		}

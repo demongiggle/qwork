@@ -41,33 +41,32 @@ max_steps = 32
 [provider]
 name = "openai"   # echo / openai / ollama / opencode-go
 model = "gpt-5-mini"
-api_key = ""      # empty = env fallback
-api_key_path = "" # one-line key file (beats env; conflicts with api_key)
+# api_key_path = "./keys/openai.key" # one-line key file
 base_url = ""     # empty = provider default
 thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
 # [image_gen]
 # provider = "openai" # or "gemini"
 # [image_gen.openai]
 # model = "gpt-image-1.5"
-# api_key_env = "QWORK_IMAGE_OPENAI_KEY"
-# api_key_path = "" # one-line key file (wins over api_key_env)
+# api_key_path = "./keys/image-openai.key"
 # [image_gen.gemini]
 # model = "gemini-3.1-flash-image"
-# api_key_env = "QWORK_IMAGE_GEMINI_KEY"
-# api_key_path = ""
+# api_key_path = "./keys/image-gemini.key"
 ```
 
 Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
 
-`api_key_path` (in `[provider]`, `[providers.<name>]` and `[image_gen.<name>]`) points at a plain-text/UTF-8 file holding a single line with the API key. The file is read at startup and chat keys are read again when saving provider changes, so `qwork.toml` itself then holds no secret: relative paths resolve against the `qwork.toml` directory (for the default `./qwork.toml` that is the launch directory), `~`, `$VAR`/`${VAR}` and `%VAR%` are expanded, and absolute paths are allowed on Linux and Windows (constitution Article 5 exception; qwork only reads the file, it never writes state there). Precedence per provider: `api_key_path` file > env vars (chat providers: `OPENAI_API_KEY`, `OPENCODE_API_KEY`/`QWORK_API_KEY`, `OLLAMA_API_KEY`; image providers: the variable named by `api_key_env`); setting both `api_key` and `api_key_path` on a chat provider is a config error, and a missing, unreadable or empty key file fails startup with the path named (never the contents) instead of falling back. All configured providers' key files are read at startup, even ones not selected this run. Unset/empty expansion variables, `~user` forms, and Windows drive-relative or drive-less rooted paths are errors rather than guesses. On Windows always use a single-quoted literal path such as `'%USERPROFILE%\.qwork\openai.key'` (double-quoted values process `\n`/`\t` escapes and can mangle backslashes); on Linux `'~/keys/openai.key'` works. Add the key file to `.gitignore` — only `./qwork.toml` is ignored by default — and keep it out of shared directories.
+Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line. QWork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, empty or invalid file stops startup. See [Migrating old keys](../README.md#migrating-old-keys) for older configurations.
 
-Optional `[image_gen]` selects an independent image provider (`openai` or `gemini`), and `[image_gen.<name>]` blocks set that provider's `model`, `api_key_env` and `api_key_path`. Use any nonempty model ID compatible with the selected provider’s image API. The provider validates model access when you approve a request. An image `api_key_path` follows the same one-line key-file rules as chat providers (read once at startup, relative to the `qwork.toml` directory, missing/empty file fails startup) and wins over `api_key_env` when both are set; with no file, the key is read once at startup from the named environment variable (trimmed; unset or empty means no key is configured). There is no inline `api_key` for image providers. Unknown `[image_gen]` sections or keys fail like other unknown keys. Image keys stay on the server and never appear in `/api/config`.
+Paths are relative to the configuration directory. Absolute paths and `~`, `$VAR`, `${VAR}` and `%VAR%` expansion are supported. Empty or unset variables, `~user`, drive-relative paths and Windows rooted paths without a drive are rejected. Use single quotes on Windows, e.g. `'%USERPROFILE%\.qwork\openai.key'`, to preserve backslashes. On Linux, `'~/keys/openai.key'` works. Keep key files private and outside source control.
+
+Optional `[image_gen]` selects an independent image provider (`openai` or `gemini`). Set `model` and `api_key_path` in `[image_gen.<name>]`. Use any nonempty model ID compatible with the provider’s image API. The provider validates model access when you approve a request. Image keys stay on the server and never appear in `/api/config`.
 
 The web composer starts with `[provider]` or the first `[providers.<id>]` when no default is specified. In a named section, `type` selects the backend and `name` is an optional display label. Omitting `type` uses the ID as the backend, so existing `[providers.ollama]` sections still work. In the legacy `[provider]` section, `name` remains the ID and `display_name` sets the label.
 
 Use 1–64 lowercase letters, digits, underscores or hyphens for an ID, starting with a letter or digit. For example, `-provider work-go` selects `[providers.work-go]` from [qwork.toml.example](../qwork.toml.example). The ID stays fixed when you edit a label. Connections have separate credentials, model lists, default models and thinking levels.
 
-For chat credentials, choose one of `api_key`, `api_key_path` or `api_key_env`. The latter takes a variable name, or `"-"` to explicitly disable environment fallback for an unauthenticated Ollama server. Without a source the usual backend environment defaults apply. Only use trusted endpoints. Testing requests the model list with the selected credentials and sends no chat prompt.
+Without a key file, chat providers can read their standard environment variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY`, and `OLLAMA_API_KEY`). Set `auth = "none"` to disable this fallback for unauthenticated Ollama. Only use trusted endpoints. Testing requests the model list with the selected credentials and sends no chat prompt.
 
 Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
 
@@ -76,9 +75,9 @@ Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch.
 | name | wire | default base/model | key |
 |---|---|---|---|
 | `echo` | stub, offline | — / `echo` | none |
-| `openai` | `POST {base}/chat/completions` | `https://api.openai.com/v1` / `gpt-5-mini` | `OPENAI_API_KEY` |
-| `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | none |
-| `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | `OPENCODE_API_KEY` / `QWORK_API_KEY` |
+| `openai` | `POST {base}/chat/completions` | `https://api.openai.com/v1` / `gpt-5-mini` | `api_key_path` or `OPENAI_API_KEY` |
+| `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | optional `api_key_path` or `OLLAMA_API_KEY` |
+| `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | `api_key_path`, `OPENCODE_API_KEY` or `QWORK_API_KEY` |
 
 Notes: OpenAI-compatible connections use `chat/completions`; Ollama uses its native `/api/chat` endpoint; qcode's `/responses` and `/messages` routes are not ported (`OpenCodeGoRoute()` only reports them). Transient 429/502/503/504 retried with backoff.
 

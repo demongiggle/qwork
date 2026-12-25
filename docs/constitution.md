@@ -80,8 +80,10 @@ Keys currently allowed (per `qwork.toml.example`):
 ```text
 [server] listen
 [agent]  max_steps
-[provider] name / type / display_name / model / api_key / api_key_path / api_key_env / base_url / thinking_level
-[providers.<id>] type / name / model / api_key / api_key_path / api_key_env / base_url / thinking_level
+[provider] name / type / display_name / model / api_key_path / auth / base_url / thinking_level
+[providers.<id>] type / name / model / api_key_path / auth / base_url / thinking_level
+[image_gen] provider
+[image_gen.<id>] model / api_key_path
 ```
 
 The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
@@ -99,8 +101,9 @@ Only three kinds of exceptions may step outside the working directory:
    the named one-line key file may live outside the working directory
    (absolute path, `~`, `$VAR`/`${VAR}` and `%VAR%` are expanded; a relative path
    resolves against the `qwork.toml` directory). It is never a default
-   search path, and `qwork` still writes no state there — it only reads
-   the key once at startup.
+   search path. QWork reads these files on startup and reloads chat keys
+   when saving provider changes. Explicit migration may create private key
+   files beside the selected config.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
    discardable after the process exits.
 3. Portable startup and automatic or manual updates may write inside the installation’s
@@ -122,21 +125,21 @@ An exception must never become a default search path. When writing code, excepti
 
 ## Article 6: Secrets travel with the directory, at your own risk
 
-- The `api_key` in `qwork.toml` travels with the directory.
-- With `api_key_path`, the key itself lives in the referenced file instead:
-  `qwork.toml` then holds no secret, and the key travels only if that file
-  is copied along (an in-directory key file travels like `api_key` did).
-  An in-directory key file is not gitignored by default — only
-  `./qwork.toml` is — so add the key file to `.gitignore` yourself.
-  Setting both `api_key` and `api_key_path` for one provider is an error.
-- So `qwork.toml` is excluded from git by default (blocked by `.gitignore`); only the example file is committed.
-- Before sharing the directory with someone else, scrub the key yourself or switch to env vars / `api_key_path`.
+- Provider configuration accepts only `api_key_path` for API keys. The web API
+  cannot save key values or custom environment variable names. Chat backend
+  environment defaults remain available when no path is configured.
+  Ollama's `auth = "none"` explicitly disables authentication.
+- Only the explicit `migrate-keys` command may read obsolete inline keys to
+  move them into private files beside the selected configuration. Never print
+  key values or send them to the provider management UI.
+- Protect key files separately. Any file inside a copied installation will
+  travel with it. Keep secrets out of version control and shared directories.
 
 ## Future work zone
 
 - A fresh work root needs no setup: CLI or server startup creates its schema marker before opening data.
 - Old versions once read `~/.config/qwork/qwork.toml`; from the day this constitution took effect, that is no longer read.
-  Migration: copy the old file to `./qwork.toml` and you're done; no automatic migration.
+  Copy the old file to `./qwork.toml` and follow the [key migration instructions](../README.md#migrating-old-keys).
 
 
 ## Model-bound credential filtering

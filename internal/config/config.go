@@ -37,12 +37,11 @@ type Agent struct {
 // Provider selects the LLM backend.
 // Name is the stable ID. Type defaults to the ID for legacy entries.
 // Model: e.g. "gpt-5-mini" / "llama3.1".
-// APIKey: empty = use env (OPENAI_API_KEY for openai; ollama needs none).
+// APIKey is resolved in memory only. NoAuth disables ambient Ollama credentials.
 // APIKeyPath: file holding a single-line API key, read once at Load into
 // APIKey. Relative paths resolve against the qwork.toml directory; ~,
 // $VAR/${VAR} and %VAR% are expanded, and absolute paths are allowed
-// (explicit user exception, constitution Article 5). Setting both APIKey
-// and APIKeyPath for one provider is a config error.
+// (explicit user exception, constitution Article 5).
 // BaseURL: empty = provider default.
 // ThinkingLevel: "" = provider default, or off/minimal/low/medium/high/xhigh
 // (none = off). Echo ignores it; openai/opencode-go send reasoning_effort,
@@ -51,10 +50,10 @@ type Provider struct {
 	Name          string
 	Type          string
 	DisplayName   string
-	APIKeyEnv     string
+	NoAuth        bool
 	Model         string
-	APIKey        string
-	APIKeyPath    string
+	APIKey        string `json:"-"`
+	APIKeyPath    string `json:"-"`
 	BaseURL       string
 	ThinkingLevel string
 }
@@ -144,14 +143,8 @@ func Load(path string) (Config, string, error) {
 	return cfg, "", nil
 }
 
-// applyKeySources resolves each provider's API key: api_key_path (read
-// from its file, relative to configDir) beats the environment, an inline
-// api_key is used as-is, and setting api_key together with api_key_path
-// is an error. Image generation providers resolve the same way: an
-// api_key_path file beats their api_key_env variable, which is read
-// (trimmed) when no file is configured. configDir is the directory
-// holding qwork.toml ("." for the default ./qwork.toml, "." also when
-// no config file was found).
+// Chat providers can use their ambient defaults if no file is specified.
+// Image keys come exclusively from files. Never fall back on a file error.
 func applyKeySources(cfg *Config, configDir string) error {
 	if configDir == "" {
 		configDir = "."
@@ -163,8 +156,6 @@ func applyKeySources(cfg *Config, configDir string) error {
 				return err
 			}
 			p.Key = key
-		} else {
-			p.Key = strings.TrimSpace(os.Getenv(p.KeyEnv))
 		}
 		cfg.ImageGen.Providers[name] = p
 	}
@@ -184,22 +175,12 @@ func resolveChatKeys(cfg *Config, configDir string) error {
 }
 
 func resolveProviderKey(p *Provider, configDir string) error {
-	if p.Backend() == "chatgpt" && (p.APIKey != "" || p.APIKeyPath != "" || p.APIKeyEnv != "" || p.BaseURL != "") {
+	if p.Backend() == "chatgpt" && (p.APIKey != "" || p.APIKeyPath != "" || p.NoAuth || p.BaseURL != "") {
 		return fmt.Errorf("chatgpt uses Sign in with ChatGPT and a fixed endpoint; omit API keys and base_url")
 	}
-	if p.APIKeyEnv != "" {
-		if p.APIKey != "" || p.APIKeyPath != "" {
-			return fmt.Errorf("provider %q: choose only one credential source", p.Name)
-		}
-		if p.APIKeyEnv == "-" {
-			return nil
-		}
-		if !envName.MatchString(p.APIKeyEnv) {
-			return fmt.Errorf("invalid api_key_env")
-		}
-		p.APIKey = strings.TrimSpace(os.Getenv(p.APIKeyEnv))
-		if p.APIKey == "" {
-			return fmt.Errorf("provider %q: missing API key environment variable", p.Name)
+	if p.NoAuth {
+		if p.Backend() != "ollama" || p.APIKeyPath != "" || p.APIKey != "" {
+			return fmt.Errorf("auth = none requires Ollama without a key file")
 		}
 		return nil
 	}
@@ -207,9 +188,6 @@ func resolveProviderKey(p *Provider, configDir string) error {
 	if path == "" {
 		fillProviderKey(p)
 		return nil
-	}
-	if strings.TrimSpace(p.APIKey) != "" {
-		return fmt.Errorf("provider %q sets both api_key and api_key_path in qwork.toml: set only one", p.Name)
 	}
 	key, err := readAPIKeyFile(p.Name, path, configDir)
 	if err != nil {
@@ -224,7 +202,7 @@ func resolveProviderKey(p *Provider, configDir string) error {
 const maxAPIKeyFileBytes = 64 << 10
 
 // readAPIKeyFile loads the single-line key from path. Errors name the
-// provider and the resolved path, never the file contents.
+// provider and the unexpanded path, never file contents or environment values.
 func readAPIKeyFile(providerName, rawPath, configDir string) (string, error) {
 	resolved, err := expandAPIKeyPath(rawPath, configDir)
 	if err != nil {
@@ -234,25 +212,25 @@ func readAPIKeyFile(providerName, rawPath, configDir string) (string, error) {
 	// device must never be read as a key.
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("provider %q: api_key_path %s is not a regular file", providerName, resolved)
+		return "", fmt.Errorf("provider %q: api_key_path %s is not a regular file", providerName, rawPath)
 	}
 	f, err := os.Open(resolved)
 	if err != nil {
-		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxAPIKeyFileBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("provider %q: read api_key_path %s: %w", providerName, resolved, err)
+		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
 	}
 	if len(data) > maxAPIKeyFileBytes {
-		return "", fmt.Errorf("provider %q: api_key_path %s is larger than %d bytes", providerName, resolved, maxAPIKeyFileBytes)
+		return "", fmt.Errorf("provider %q: api_key_path %s is larger than %d bytes", providerName, rawPath, maxAPIKeyFileBytes)
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return "", fmt.Errorf("provider %q: api_key_path %s is not a plain-text UTF-8 file (UTF-16 is not supported)", providerName, resolved)
+		return "", fmt.Errorf("provider %q: api_key_path %s is not a plain-text UTF-8 file (UTF-16 is not supported)", providerName, rawPath)
 	}
 	content := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data))
 	var lines []string
@@ -263,10 +241,10 @@ func readAPIKeyFile(providerName, rawPath, configDir string) (string, error) {
 		}
 	}
 	if len(lines) == 0 {
-		return "", fmt.Errorf("provider %q: api_key_path %s is empty: want a file holding one API key line", providerName, resolved)
+		return "", fmt.Errorf("provider %q: api_key_path %s is empty: want a file holding one API key line", providerName, rawPath)
 	}
 	if len(lines) > 1 {
-		return "", fmt.Errorf("provider %q: api_key_path %s holds more than one line: want a file holding one API key line", providerName, resolved)
+		return "", fmt.Errorf("provider %q: api_key_path %s holds more than one line: want a file holding one API key line", providerName, rawPath)
 	}
 	return lines[0], nil
 }
@@ -313,10 +291,10 @@ func expandAPIKeyPath(rawPath, configDir string) (string, error) {
 	// joined under configDir as a bogus relative path, and a rooted
 	// "\keys\k.txt" (no volume) resolves against an unknown drive.
 	if vol := filepath.VolumeName(p); vol != "" {
-		return "", fmt.Errorf("expand api_key_path %q: drive-relative path %q is not supported: use an absolute path or one relative to qwork.toml", rawPath, p)
+		return "", fmt.Errorf("expand api_key_path %q: drive-relative path is not supported: use an absolute path or one relative to qwork.toml", rawPath)
 	}
 	if runtime.GOOS == "windows" && (strings.HasPrefix(p, `\`) || strings.HasPrefix(p, "/")) {
-		return "", fmt.Errorf("expand api_key_path %q: rooted path %q has no drive: use a fully qualified path or one relative to qwork.toml", rawPath, p)
+		return "", fmt.Errorf("expand api_key_path %q: rooted path has no drive: use a fully qualified path or one relative to qwork.toml", rawPath)
 	}
 	return filepath.Join(configDir, p), nil
 }
@@ -436,7 +414,6 @@ func fillProviderKey(p *Provider) {
 	}
 }
 
-var envName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 var providerID = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
 
 func ValidID(id string) bool  { return providerID.MatchString(id) && providerName(id) == id }
@@ -514,7 +491,12 @@ func parseInto(cfg *Config, data string) error {
 		}
 		key, val, ok := splitKeyVal(line)
 		if !ok {
-			return fmt.Errorf("line %d: want key = value, got %q", lineno+1, raw)
+			return fmt.Errorf("line %d: want key = value", lineno+1)
+		}
+		// Reject retired settings before parsing their values. Even malformed
+		// credentials must never be included in diagnostics.
+		if key == "api_key" || key == "api_key_env" {
+			return fmt.Errorf("line %d: %s is no longer supported. Use api_key_path or run qwork migrate-keys [config-path] for legacy settings", lineno+1, key)
 		}
 		var err error
 		if section == "image_gen" || strings.HasPrefix(section, "image_gen.") {
@@ -632,14 +614,15 @@ func applyProviderKey(p *Provider, section, key, val string, line int) error {
 		p.DisplayName = value
 	case "type":
 		p.Type = value
-	case "api_key_env":
-		p.APIKeyEnv = value
+	case "auth":
+		if value != "none" {
+			return fmt.Errorf("line %d: auth only accepts none", line)
+		}
+		p.NoAuth = true
 	case "model":
 		p.Model = value
 	case "base_url":
 		p.BaseURL = value
-	case "api_key":
-		p.APIKey = value
 	case "api_key_path":
 		p.APIKeyPath = value
 	case "thinking_level":
@@ -725,7 +708,7 @@ func parseString(val string, lineno int) (string, error) {
 	}
 	// Bare word (e.g. name = openai without quotes): accept as-is.
 	if strings.ContainsAny(val, " \t") {
-		return "", fmt.Errorf("line %d: string value with spaces must be quoted: %s", lineno, val)
+		return "", fmt.Errorf("line %d: string value with spaces must be quoted", lineno)
 	}
 	return val, nil
 }
@@ -773,14 +756,11 @@ type ImageGen struct {
 	Providers map[string]ImageProvider
 }
 
-// ImageProvider is one [image_gen.<name>] block. KeyEnv names the
-// environment variable holding the key; APIKeyPath instead points at a
-// one-line key file read once at Load (same rules as chat providers,
-// and it wins over KeyEnv when both are set). Key holds the resolved
-// key and never serializes.
+// ImageProvider holds a file reference and a runtime-only key.
 type ImageProvider struct {
-	Model, KeyEnv, APIKeyPath string
-	Key                       string `json:"-"`
+	Model      string
+	APIKeyPath string `json:"-"`
+	Key        string `json:"-"`
 }
 
 func (g *ImageGen) set(section, key, val string, line int) error {
@@ -803,12 +783,10 @@ func (g *ImageGen) set(section, key, val string, line int) error {
 	switch key {
 	case "model":
 		p.Model = value
-	case "api_key_env":
-		p.KeyEnv = value
 	case "api_key_path":
 		p.APIKeyPath = value
 	default:
-		return fmt.Errorf("line %d: use model, api_key_env or api_key_path", line)
+		return fmt.Errorf("line %d: use model or api_key_path", line)
 	}
 	g.Providers[name] = p
 	return nil

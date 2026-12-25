@@ -1445,7 +1445,7 @@ function setupSettings(api, picker, refreshUpdates) {
       }
       if (config.image_warning) notes.push(config.image_warning + " Restart qwork after editing the config.");
       if (!config.image_options.length && !config.image_warning) {
-        notes.push("To add a provider, configure [image_gen] with api_key_path or api_key_env and restart qwork.");
+        notes.push("To add a provider, configure [image_gen] with api_key_path and restart qwork.");
       }
       field("image-note").textContent = notes.join(" ");
       field("steps").textContent = config.max_steps;

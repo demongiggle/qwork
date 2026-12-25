@@ -35,10 +35,9 @@ async function manageProviders(api, changed) {
     (await api("/api/" + path, {method, headers, body: JSON.stringify(data), signal})).json();
 
   const authLabels = {
-    chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file", env: "Environment variable",
-    key: "API key", none: "No API key", keep: "Current authentication",
+    chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file",
+    none: "No API key", keep: "Current authentication",
   };
-  const defaultEnv = {openai: "OPENAI_API_KEY", "opencode-go": "OPENCODE_API_KEY", ollama: "OLLAMA_API_KEY"};
 
   let types = [], entries = [], activeID = "";
   let editing = null, busy = false, snapshot = "", origURL = "";
@@ -255,13 +254,12 @@ async function manageProviders(api, changed) {
   }
 
   function validateCredential() {
-    const source = {file: "Enter the path of the one-line key file.", env: "Name the environment variable QWork should read."}[auth.value];
+    const source = auth.value === "file" && "Enter the path of the one-line key file.";
     if (!source) return setFieldError(credential, "credential-error", "");
     const v = credential.value.trim();
     let message = "";
     if (!v) message = source;
-    else if (auth.value === "env" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) message = "Use a valid variable name, e.g. WORK_API_KEY.";
-    else if (v === "-" || /[\r\n\x00]/.test(v)) message = "Enter a credential value or source.";
+    else if (v === "-" || /[\r\n\x00]/.test(v)) message = "Enter an API key file path.";
     return setFieldError(credential, "credential-error", message);
   }
 
@@ -291,15 +289,14 @@ async function manageProviders(api, changed) {
   }
 
   function showCredential() {
-    credential.value = auth.value === "env" ? defaultEnv[type.value] : "";
-    const label = {file: "Key file path", env: "Environment variable"}[auth.value];
+    credential.value = "";
+    const label = auth.value === "file" ? "Key file path" : "";
     el("credential-row").hidden = !label;
     el("source").textContent = label || "";
     credential.required = Boolean(label);
-    credential.placeholder = auth.value === "file" ? "~/keys/provider.key or work.key" : "WORK_API_KEY";
+    credential.placeholder = "~/keys/provider.key or work.key";
     el("auth-hint").textContent = {
       file: "One line of text. Relative paths start beside qwork.toml.",
-      env: "QWork must be launched with this variable set.",
       keep: "Reused only while the type and base URL stay the same.",
       none: "Sent without a key. The endpoint must accept unauthenticated requests, and ambient env keys will not be used.",
     }[auth.value] || "";
@@ -399,7 +396,6 @@ async function manageProviders(api, changed) {
     if (!isEcho && !chatGPT) {
       if (!t.key_required) auth.add(new Option("No API key", "none"));
       auth.add(new Option("API key file", "file"));
-      auth.add(new Option("Environment variable", "env"));
       if (p) {
         auth.add(new Option("Keep current authentication", "keep"));
         auth.value = "keep";

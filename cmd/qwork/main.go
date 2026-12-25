@@ -56,6 +56,23 @@ func main() {
 		os.Exit(code)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "migrate-keys" {
+		if len(os.Args) > 3 {
+			fmt.Fprintln(os.Stderr, "usage: qwork migrate-keys [config-path]")
+			os.Exit(2)
+		}
+		path := "qwork.toml"
+		if len(os.Args) == 3 {
+			path = os.Args[2]
+		}
+		count, err := config.MigrateKeys(path)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "migrate-keys:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Configuration checked. Created %d private key file(s) beside it. Keep them out of source control and shared folders.\n", count)
+		return
+	}
 	if err := portableStartup(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -88,7 +105,7 @@ func main() {
 		maxSteps     = flag.Int("maxsteps", 0, "max model turns per prompt (0 = from config)")
 		root         = flag.String("root", ".", "parent of workspace/, tmp/, tools/, and .qwork/sessions/ (default: launch directory)")
 		showVer      = flag.Bool("version", false, "print version")
-		cfgPath      = flag.String("config", "", "config file path (default ./qwork.toml)")
+		cfgPath      = flag.String("config", "", "config file path (default ./qwork.toml). Convert legacy keys with qwork migrate-keys [config-path]")
 		provFlag     = flag.String("provider", "", "provider ID or backend: echo/chatgpt/openai/ollama/opencode-go")
 		modelFlag    = flag.String("model", "", "model override")
 		serveFlag    = flag.Bool("serve", false, "start localhost web server (same as `qwork serve`)")
@@ -113,12 +130,6 @@ func main() {
 	// Flags override config.
 	if strings.TrimSpace(*provFlag) != "" {
 		cfg.SelectProvider(*provFlag)
-	}
-	// Child tools must not inherit image credentials.
-	for _, p := range cfg.ImageGen.Providers {
-		if p.Key != "" && p.KeyEnv != "" {
-			os.Unsetenv(p.KeyEnv)
-		}
 	}
 	provName := cfg.Provider.Name
 	model := cfg.Provider.Model

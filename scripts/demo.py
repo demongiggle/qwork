@@ -232,8 +232,9 @@ def main():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             address = "127.0.0.1:" + str(sock.getsockname()[1])
+        Path(folder, "demo.key").write_text("local-demo\n")
         Path(folder, "qwork.toml").write_text(
-            f'[provider]\nname="openai"\nmodel="demo"\napi_key="local-demo"\n'
+            f'[provider]\nname="openai"\nmodel="demo"\napi_key_path="demo.key"\n'
             f'base_url="http://127.0.0.1:{provider.server_port}/v1"\n'
         )
         server = subprocess.Popen([binary, "-listen", address, "serve"], cwd=folder,

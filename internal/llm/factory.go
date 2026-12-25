@@ -51,7 +51,7 @@ func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string)
 			model = DefaultOpenAIModel
 		}
 		if strings.TrimSpace(apiKey) == "" {
-			return nil, "", fmt.Errorf("provider openai needs an api key: [REDACTED] [provider] api_key or api_key_path in qwork.toml or OPENAI_API_KEY env")
+			return nil, "", fmt.Errorf("provider openai requires api_key_path in qwork.toml or OPENAI_API_KEY env")
 		}
 		p := NewOpenAI(baseURL, apiKey)
 		_ = p.SetThinkingLevel(thinkingLevel)
@@ -69,7 +69,7 @@ func NewProviderWithThinking(name, model, apiKey, baseURL, thinkingLevel string)
 			model = DefaultOpenCodeGoModel
 		}
 		if strings.TrimSpace(apiKey) == "" {
-			return nil, "", fmt.Errorf("provider opencode-go needs an api key: [REDACTED] [provider] api_key or api_key_path in qwork.toml or OPENCODE_API_KEY / QWORK_API_KEY env")
+			return nil, "", fmt.Errorf("provider opencode-go requires api_key_path in qwork.toml or OPENCODE_API_KEY / QWORK_API_KEY env")
 		}
 		p, err := NewOpenCodeGo(baseURL, apiKey)
 		if err != nil {

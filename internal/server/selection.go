@@ -398,7 +398,7 @@ func (s *Server) imageWarning() string {
 	case strings.TrimSpace(p.Model) == "":
 		return "The default image provider needs a model."
 	case strings.TrimSpace(p.Key) == "":
-		return "The default image provider needs a key. Check api_key_path or api_key_env."
+		return "The default image provider needs a key. Check api_key_path."
 	default:
 		return "Choose openai or gemini as the default image provider."
 	}

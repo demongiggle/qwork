@@ -7,16 +7,15 @@ import (
 )
 
 func TestEditLegacyAndNamedProviders(t *testing.T) {
-	path := writeTemp(t, `[providers.second]
+	path := writePair(t, t.TempDir(), `[providers.second]
 type = "opencode-go"
-api_key_env = "SECOND_KEY"
+api_key_path = "second.key"
 [provider]
 name = "ollama" # legacy default
 model = "before"
 [server]
 listen = "127.0.0.1:7788"
-`)
-	t.Setenv("SECOND_KEY", "second-secret")
+`, "second.key", "second-secret")
 	c, _, err := Load(path)
 	if err != nil {
 		t.Fatal(err)

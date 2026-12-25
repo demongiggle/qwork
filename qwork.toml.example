@@ -13,10 +13,8 @@ max_steps = 128
 name = "openai"
 # The picker fetches available models on first use. This is the default.
 model = "gpt-5-mini"
-# Empty api_key falls back to env (openai: OPENAI_API_KEY, opencode-go: OPENCODE_API_KEY/QWORK_API_KEY, ollama needs none).
-api_key = ""
-# Or set api_key_path to a plain-text file holding one line with the key
-# (read once at startup; do not set both api_key and api_key_path).
+# Set api_key_path to a file containing one line with the API key.
+# Without a path, chat providers can use their standard environment variables.
 # Relative paths resolve beside qwork.toml; ~, $VAR/${VAR} and %VAR% are
 # expanded, absolute paths allowed. The file wins over env vars, and a
 # missing/empty key file is a startup error. Examples:
@@ -24,9 +22,9 @@ api_key = ""
 #   Windows: api_key_path = '%USERPROFILE%\.qwork\openai.key'
 # On Windows always single-quote the path (double quotes process escapes).
 # Every provider configured here must have its key file present at startup,
-# even ones not selected this run. Add the key file to .gitignore (only
-# ./qwork.toml is ignored by default) and keep it out of shared directories.
-# api_key_path = ""
+# even ones not selected this run. Keep key files out of source control
+# and shared directories.
+# api_key_path = "./keys/openai.key"
 # Empty base_url uses the backend default:
 #   openai https://api.openai.com/v1
 #   ollama http://127.0.0.1:11434
@@ -42,7 +40,6 @@ thinking_level = ""
 # Uncomment to offer a local daemon alongside the default provider.
 # [providers.ollama]
 # model = "llama3.1"
-# api_key = ""
 # api_key_path = ""
 # base_url = ""
 # thinking_level = ""
@@ -54,7 +51,6 @@ thinking_level = ""
 # Uncomment to offer the OpenCode Go gateway.
 # [providers.opencode-go]
 # model = "kimi-k3"
-# api_key = ""
 # api_key_path = ""
 # base_url = ""
 # thinking_level = ""
@@ -65,12 +61,12 @@ thinking_level = ""
 # type = "ollama"
 # name = "Lab GPU"
 # base_url = "http://192.168.1.101:11434"
-# api_key_env = "-" # no authentication, even when OLLAMA_API_KEY is set
+# auth = "none" # no authentication, even when OLLAMA_API_KEY is set
 #
 # [providers.work-go]
 # type = "opencode-go"
 # name = "Work Go"
-# api_key_env = "WORK_GO_KEY"
+# api_key_path = "./keys/work.key"
 #
 # [providers.personal-go]
 # type = "opencode-go"
@@ -79,18 +75,15 @@ thinking_level = ""
 
 # Optional image generation. Uncomment the selector and one provider block.
 # Model names below are examples. Use any compatible image model ID.
-# Set the corresponding environment variable before starting qwork, or set
-# api_key_path instead (one-line key file beside qwork.toml; same rules as
-# [provider] above, and the file wins over api_key_env when both are set).
+# Provide a one-line key file for each image provider using the same path
+# rules as [provider] above.
 # [image_gen]
 # provider = "openai" # or "gemini"
 #
 # [image_gen.openai]
 # model = "gpt-image-2.6-flare"
-# api_key_env = "QWORK_IMAGE_OPENAI_KEY"
-# api_key_path = ""
+# api_key_path = "./keys/image-openai.key"
 #
 # [image_gen.gemini]
 # model = "gemini-3.1-flash-image"
-# api_key_env = "QWORK_IMAGE_GEMINI_KEY"
-# api_key_path = ""
+# api_key_path = "./keys/image-gemini.key"
