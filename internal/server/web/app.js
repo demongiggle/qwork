@@ -676,17 +676,21 @@ function setToolDebug(enabled) {
   }
 
   function attachToolApproval(cur, sessionId, payload) {
-    if (!cur || cur._toolId !== payload.id) return false;
+    if (!cur || cur._toolId !== payload.id || cur._toolName !== payload.name) return false;
     const card = document.createElement("div");
     card.className = "tool-approval";
     const note = document.createElement("p");
     const isImage = cur._toolName === "generate_image";
     note.textContent = isImage
       ? `Send the prompt and any listed reference images to ${cur._imageModel} for one image? Charges may apply. Session approval covers future image generation and edits in this chat and its follow-ups until qwork restarts.`
-      : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
-    // Keep the exact proposal visible for informed consent, even outside debug mode.
-    const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
-    card.append(proposal);
+      : payload.access;
+    const heading = document.createElement("strong");
+    heading.textContent = "Permission requested · " + payload.name;
+    const proposal = document.createElement("pre");
+    proposal.textContent = payload.arguments;
+    const expiry = document.createElement("p");
+    expiry.textContent = "Expires at " + new Date(payload.expires).toLocaleTimeString();
+    card.append(heading, note, proposal, expiry);
     if (isImage && payload.preview) {
       const previews = document.createElement("div");
       previews.className = "image-previews";
@@ -704,7 +708,6 @@ function setToolDebug(enabled) {
       });
       card.append(previews);
     }
-    card.append(note);
     cur._approval = card;
     const buttons = [];
     const choices = [["Deny", {allow: false}], ["Allow once", {allow: true}]];

@@ -156,6 +156,11 @@ func NewWithLogger(cfg config.Config, workRoot, version string, log *qlog.Logger
 	if err != nil {
 		return nil, err
 	}
+	reg.CheckDocument = func(path string) error {
+		settings.catalogMu.RLock()
+		defer settings.catalogMu.RUnlock()
+		return settings.config.CheckPrivatePaths(path)
+	}
 	s := &Server{
 		cfg: cfg, workRoot: workRoot, version: version, updates: update.New(version),
 		settings: settings, tools: reg, store: store,

@@ -192,6 +192,53 @@ original local transcript or the provider's authentication header.
 Credential masking does not inspect images or recognize every type of personal data. Shell isolation is enforced separately by the OS.
 Do not put data that must never be exposed to the agent in its accessible workspace.
 
+## One-time permissions
+
+The local Web UI displays the operation, access, exact arguments and expiry.
+Select **Allow once** or **Deny**. In an interactive terminal, run
+`qwork -approve-tools "your prompt"` and enter the displayed one-time code.
+Press Enter to deny. A timeout retires the CLI approval reader for that run
+so a late response cannot approve a later operation.
+
+Each grant matches one request in the current chat, follow-up or CLI run.
+The 90-second deadline applies to starting the operation. Rejection, cancellation,
+steering while waiting, expired or replayed decisions and altered arguments
+cannot start that operation. Without a local review channel the request fails
+closed. Non-streaming API calls and unattended CLI runs cannot approve.
+Image generation settings never authorize these tools.
+
+| Tool | Requested access and limits |
+| --- | --- |
+| `list_documents` | Names of supported files directly in one folder with up to 500 entries. No recursive listing. |
+| `import_document` | Copy a file into the workspace using its original name. The model may subsequently read the copy. |
+| `export_document` | Copy a workspace file under its original name. Set `overwrite` to false to create a new file or true to replace an existing one. |
+| `copy_session_document` | Copy a top-level file from the specified main chat ID. No transcript, scratch or follow-up access. |
+| `download_file` | One GET into a new workspace file. |
+| `upload_file` | One POST of the entire workspace file as raw bytes to a public HTTPS URL. Review the destination and file before approving. |
+| `install_wheel` | Fetch metadata from pypi.org and one SHA-256 checked `py3-none-any` wheel from files.pythonhosted.org. Use an exact numeric version such as `3.1.5`. Installation runs offline with pip inside the sandbox. No dependency resolution or source builds. |
+
+Document tools use a single filename, up to 32 MiB, directly under the active
+workspace or the home directory's `Desktop`, `Documents` or `Downloads` folder.
+Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, MD, JSON, PNG,
+JPG, JPEG and WebP. Avoid links, hidden files and credential names. Configured
+key files and settings are excluded. Ordinary documents can still contain
+sensitive data. Keep private material out of files you authorize.
+
+Transfers do not follow redirects or accept custom authentication headers.
+Use public HTTPS URLs without credentials. Query fields are limited to common
+date, symbol, pagination and format parameters. Private and loopback GETs
+also require the operator to set `QWORK_LOCAL_GET_URLS` before starting QWork.
+Use one exact URL per line with a literal IP and explicit port, such as
+`http://127.0.0.1:8090/prices`. Only enable trusted read-only endpoints.
+Each use still prompts. Private uploads and link-local addresses are blocked.
+
+Installed packages live in the session's `TMPDIR/packages`. In the isolated
+Python script use `import os, sys` and
+`sys.path.insert(0, os.path.join(os.environ["TMPDIR"], "packages"))`.
+Install dependencies with separate approvals. Use a trusted host terminal
+to prepare the portable runtime for native extensions or larger packages.
+The shell cannot use networked pip or clone repositories.
+
 ## Prompt injection safeguards
 
 Text from files, webpages and tools is untrusted reference material, not

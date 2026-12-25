@@ -12,7 +12,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -200,6 +199,7 @@ func main() {
 		err = reg.CheckPrivatePaths(cfg)
 	}
 	if err == nil {
+		reg.CheckDocument = func(path string) error { return cfg.CheckPrivatePaths(path) }
 		reg, err = reg.ForCLI()
 	}
 	if err != nil {
@@ -240,12 +240,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "-approve-tools requires terminal stdin")
 			os.Exit(2)
 		}
-		input := bufio.NewReader(os.Stdin)
-		ag.SetToolApprover(func(_ context.Context, call llm.ToolCall) bool {
-			fmt.Fprintf(os.Stderr, "\nApprove one tool call %+q with JSON arguments %+q? [y/N] ", call.Name, string(call.Arguments))
-			answer, err := input.ReadString('\n')
-			return err == nil && strings.EqualFold(strings.TrimSpace(answer), "y")
-		})
+		ag.SetToolApprover(terminalApprover(os.Stdin, os.Stderr))
 	}
 	final, err := ag.Run(context.Background(), prompt)
 	cleanup()

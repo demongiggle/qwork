@@ -236,6 +236,13 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			fmt.Fprintln(a.out)
 		}
 		for i := range msg.ToolCalls {
+			tc := &msg.ToolCalls[i]
+			if p, ok := a.tools.(ApprovalPolicy); ok && p.RequiresToolApproval(tc.Name) && !a.reviewable(*tc) {
+				tc.Arguments = []byte("null")
+				tc.ID = a.redactText(tc.ID)
+				tc.Name = a.redactText(tc.Name)
+				msg.ResponseItems = nil
+			}
 			if msg.ToolCalls[i].ID == "" {
 				msg.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step+1, i+1)
 			}

@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/approval"
 	"github.com/DemonGiggle/qwork/internal/docx"
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
@@ -43,6 +44,9 @@ const (
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	// CheckDocument checks a host file against the current credential configuration.
+	CheckDocument func(string) error
+	chats         toolDirectory
 	shellTurn     *shellTurn
 	artifacts     *artifactPublisher
 	OnMutation    func(string) (string, error)
@@ -131,6 +135,7 @@ func New(root string) (*Registry, error) {
 	}
 	return &Registry{
 		runtimeDir: portableRuntime(),
+		chats:      workspace,
 		workspace:  workspace,
 		tmp:        tmp,
 		tools:      toolsDir,
@@ -182,15 +187,17 @@ func (r *Registry) scoped(sessionID string) (*Registry, error) {
 	r.mu.RUnlock()
 
 	return &Registry{
-		sessionID:  sessionID,
-		runtimeDir: r.runtimeDir,
-		generator:  r.generator.forTurn(),
-		workspace:  ws,
-		tmp:        tmp,
-		tools:      r.tools,
-		web:        r.web,
-		fileMu:     r.fileMu,
-		disabled:   disabled,
+		sessionID:     sessionID,
+		runtimeDir:    r.runtimeDir,
+		chats:         r.chats,
+		CheckDocument: r.CheckDocument,
+		generator:     r.generator.forTurn(),
+		workspace:     ws,
+		tmp:           tmp,
+		tools:         r.tools,
+		web:           r.web,
+		fileMu:        r.fileMu,
+		disabled:      disabled,
 	}, nil
 }
 
@@ -292,6 +299,9 @@ func (r *Registry) saveGeneratedFile(tool, name string, data []byte) (string, er
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
 	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
+	for _, spec := range accessSpecs {
+		names = append(names, spec.name)
+	}
 	if r.artifacts != nil {
 		names = append(names, "create_artifact", "save_artifact_version")
 	}
@@ -412,6 +422,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
+	schemas = append(schemas, accessSchemas()...)
 	// Local generators need no provider configuration. Each has its own toggle.
 	schemas = append(schemas, svgToolSchema(), docxToolSchema(), editDOCXSchema())
 	if r.artifacts != nil {
@@ -437,6 +448,14 @@ func (r *Registry) EnabledSchemas() []llm.Tool {
 func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.ToolResult, error) {
 	if !r.ToolEnabled(call.Name) {
 		return llm.ToolResult{}, fmt.Errorf("tool %q is disabled", call.Name)
+	}
+	if isAccessTool(call.Name) {
+		if !approval.Consume(ctx, r, call) {
+			return llm.ToolResult{}, fmt.Errorf("missing or expired one-use approval")
+		}
+		if err := r.CheckAccessRequest(call); err != nil {
+			return llm.ToolResult{}, err
+		}
 	}
 	var args map[string]json.RawMessage
 	if len(call.Arguments) > 0 {
@@ -520,12 +539,16 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 			content, err = mutate(r)
 		}
 	default:
-		err = fmt.Errorf("unknown tool %q", call.Name)
+		if isAccessTool(call.Name) {
+			content, err = r.runAccess(ctx, call)
+		} else {
+			err = fmt.Errorf("unknown tool %q", call.Name)
+		}
 	}
 	var snapshot string
 	if r.OnMutation != nil {
 		switch call.Name {
-		case "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
+		case "import_document", "copy_session_document", "download_file", "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
 			var captureErr error
 			snapshot, captureErr = r.OnMutation(call.Name)
 			if captureErr != nil {
@@ -759,6 +782,7 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 		return nil, err
 	}
 	dirs.tools = r.tools
+	dirs.chats, dirs.CheckDocument = r.chats, r.CheckDocument
 	dirs.runtimeDir = r.runtimeDir
 	dirs.fileMu = r.fileMu
 	dirs.generator = r.generator

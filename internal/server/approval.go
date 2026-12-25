@@ -14,10 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/approval"
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
-const approvalTimeout = 90 * time.Second
+const approvalTimeout = approval.Timeout
 
 type toolApproval struct {
 	previewID string
@@ -33,6 +34,9 @@ type toolApproval struct {
 // waitToolApproval registers only one proposal per active run. Neither the
 // nonce nor the decision is added to the model context or persisted.
 func (s *Server) waitToolApproval(ctx context.Context, sessionID, scope string, tc llm.ToolCall, localUI bool, previews []llm.Image, send func(string, any) bool) bool {
+	if !localUI || ctx.Err() != nil {
+		return false
+	}
 	var random [24]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return false
@@ -45,8 +49,11 @@ func (s *Server) waitToolApproval(ctx context.Context, sessionID, scope string, 
 		ctx:       ctx,
 		expires:   time.Now().Add(approvalTimeout),
 	}
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(pending.expires) {
+		pending.expires = deadline
+	}
 	s.mu.Lock()
-	if pending.image && localUI && (s.imageGrants[sessionID] || !s.settings.snapshot().ConfirmImages) {
+	if pending.image && (s.imageGrants[sessionID] || !s.settings.snapshot().ConfirmImages) {
 		s.mu.Unlock()
 		return ctx.Err() == nil
 	}
@@ -57,7 +64,7 @@ func (s *Server) waitToolApproval(ctx context.Context, sessionID, scope string, 
 		s.mu.Unlock()
 		return false
 	}
-	payload := map[string]string{"nonce": pending.nonce, "id": tc.ID}
+	payload := map[string]string{"nonce": pending.nonce, "id": tc.ID, "name": tc.Name, "access": approval.Access(tc.Name), "arguments": string(tc.Arguments), "expires": pending.expires.UTC().Format(time.RFC3339Nano)}
 	if pending.image && len(previews) > 0 {
 		pending.previewID = rand.Text()
 		pending.previews = previews

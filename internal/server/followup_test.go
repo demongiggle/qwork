@@ -293,6 +293,15 @@ func TestFollowUpExecutesToolsAndPersistsHistory(t *testing.T) {
 }
 
 func TestFollowUpToolApprovalFlow(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.Mkdir(filepath.Join(home, "Desktop"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "Desktop", "sales.csv"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	s, err := New(testConfig(), root, "test")
 	if err != nil {
@@ -335,6 +344,8 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 						ID:        "del_1",
 						Name:      "delete_tool",
 						Arguments: json.RawMessage(`{"name":"temp_tool.sh"}`),
+					}, {
+						ID: "import_1", Name: "import_document", Arguments: json.RawMessage(`{"folder":"Desktop","file":"sales.csv"}`),
 					}},
 				}}, nil
 			}
@@ -367,6 +378,7 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Origin", ts.URL)
 	res, err := ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +389,7 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 	}
 
 	scanner := bufio.NewScanner(res.Body)
-	var sawApproval, sawToolOK, sawAnswer bool
+	var sawApproval, sawToolOK, sawAnswer, reviewed, imported bool
 	for scanner.Scan() {
 		var ev map[string]any
 		if err := json.Unmarshal(scanner.Bytes(), &ev); err != nil {
@@ -385,6 +397,9 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 		}
 		if ap, ok := ev["tool_approval"].(map[string]any); ok {
 			sawApproval = true
+			if ap["name"] == "import_document" {
+				reviewed = ap["access"] != "" && strings.Contains(fmt.Sprint(ap["arguments"]), "sales.csv")
+			}
 			nonce := fmt.Sprint(ap["nonce"])
 			apReq, err := http.NewRequest("POST", ts.URL+"/api/sessions/"+sess.ID+"/tool-approval",
 				strings.NewReader(fmt.Sprintf(`{"nonce":%q,"allow":true}`, nonce)))
@@ -406,12 +421,18 @@ func TestFollowUpToolApprovalFlow(t *testing.T) {
 		if te, ok := ev["tool_end"].(map[string]any); ok && te["name"] == "delete_tool" && te["ok"] == true {
 			sawToolOK = true
 		}
+		if te, ok := ev["tool_end"].(map[string]any); ok && te["name"] == "import_document" {
+			imported = te["ok"] == true && reviewed
+		}
 		if ans, ok := ev["answer"].(string); ok && ans == "deleted" {
 			sawAnswer = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
+	}
+	if !imported {
+		t.Fatal("expected approved document import in follow-up")
 	}
 	if !sawApproval || !sawToolOK || !sawAnswer {
 		t.Fatalf("approval=%v toolOK=%v answer=%v", sawApproval, sawToolOK, sawAnswer)

@@ -67,3 +67,46 @@ func TestGuardFailsClosedWithoutApprover(t *testing.T) {
 		t.Fatalf("unknown tool was not blocked, err=%v", err)
 	}
 }
+
+func TestReviewRejectsMutatedArguments(t *testing.T) {
+	for _, source := range []bool{true, false} {
+		tools := &guardedTestTools{}
+		a := New(&scriptProvider{}, "", tools, nil, 1, "")
+		tc := llm.ToolCall{Name: "write", Arguments: []byte(`{"path":"a"}`)}
+		a.SetToolApprover(func(ctx context.Context, shown llm.ToolCall) bool {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Fatal("no approval deadline")
+			}
+			b := shown.Arguments
+			if source {
+				b = tc.Arguments
+			}
+			b[9] = 'b'
+			return true
+		})
+		if _, err := a.executeTool(t.Context(), tc); err != errToolDenied || len(tools.executed) > 0 {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReviewWithholdsSensitiveProposals(t *testing.T) {
+	tools := &guardedTestTools{}
+	tc := llm.ToolCall{Name: "upload_file", Arguments: []byte(`{"url":"https://example.org/known-secret","file":"sales.pdf"}`)}
+	p := &scriptProvider{resps: []llm.Response{{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{tc}}}}}
+	a := New(p, "", tools, nil, 3, "")
+	a.SetSensitiveValues([]string{"known-secret"})
+	a.SetToolObserver(func(tc llm.ToolCall) {
+		if strings.Contains(string(tc.Arguments), "known-secret") {
+			t.Fatal("leaked before review")
+		}
+	}, nil)
+	a.SetToolApprover(func(context.Context, llm.ToolCall) bool { t.Fatal("offered secret for approval"); return true })
+	if _, err := a.Run(t.Context(), "send"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(a.Messages())
+	if len(tools.executed) > 0 || strings.Contains(string(b), "known-secret") {
+		t.Fatal("sensitive proposal persisted or executed")
+	}
+}

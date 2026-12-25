@@ -4,7 +4,9 @@ QWork starts each agent shell inside an OS sandbox. Commands, saved scripts
 launched from the shell, and their descendants share the same restrictions.
 This applies to the Web UI, follow-ups, API chats and one-shot CLI. Offline
 work does not need confirmation. There is no switch or approval that gives
-a shell host execution or direct network access.
+a shell host execution or direct network access. QWork can perform
+[specific transfers and wheel installs](reference.md#one-time-permissions)
+with a separate one-use permission.
 
 If setup fails, QWork returns a shell error and leaves other tools available.
 Check the platform requirements below. QWork never retries a failed launch

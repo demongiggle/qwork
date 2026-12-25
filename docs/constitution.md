@@ -164,6 +164,15 @@ non-interactive clients fail closed. Model-generated text does not count as
 approval. The chat UI must not automatically load remote media from model output.
 Shell commands always require isolation. No approval can disable it. Dedicated web tools continue to operate separately and may still send user data over the network.
 
+Privileged file transfers, directory listings, package downloads and HTTP
+transfers run through QWork, with one explicit decision per operation in the
+current chat, follow-up or CLI run. Show the exact arguments and access
+before execution. Deny changed, secret-bearing, cancelled, expired or replayed
+requests and deny when no trusted review channel exists. Do not grant access
+to credential storage. File transfers are limited to named documents in
+approved locations. Never grant a shell extra network or filesystem rights.
+Image billing preferences apply only to image generation.
+
 ## Browser appearance
 
 The web interface offers offline themes and a system appearance option. Like debug mode, the saved theme is a browser-local display preference. It does not change workspace configuration or session data.
