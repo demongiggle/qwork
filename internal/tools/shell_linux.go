@@ -109,6 +109,11 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 		"--remount-ro", "/", "--chdir", "/workspace", "--", "/bin/sh", "-c", command)
 	cmd := exec.CommandContext(ctx, bwrap, args...)
 	cmd.Env = []string{"PATH=" + path, "HOME=/tmp", "TMPDIR=/tmp", "TMP=/tmp", "TEMP=/tmp", "QWORK_TOOLS_DIR=/tools", "LANG=C.UTF-8", "PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1", "PIP_DISABLE_PIP_VERSION_CHECK=1"}
+	if output.pip != nil {
+		output.pip.dir = r.workspace.path
+	} else if dist != "" {
+		cmd.Env = append(cmd.Env, "PYTHONPATH=/runtime/qwork-packages")
+	}
 	cmd.ExtraFiles = []*os.File{filter}
 	cmd.Stdout, cmd.Stderr = output, output
 	cmd.WaitDelay = time.Second

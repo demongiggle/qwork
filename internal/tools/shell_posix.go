@@ -16,3 +16,5 @@ func (r *Registry) runShell(context.Context, string, *shellOutput) error {
 
 func safeStageEntry(os.FileInfo) bool { return false }
 func checkStageFile(*os.File) error   { return errNoIsolation }
+
+func publishPackages(context.Context, string, string) error { return errNoIsolation }

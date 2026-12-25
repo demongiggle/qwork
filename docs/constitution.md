@@ -164,7 +164,12 @@ non-interactive clients fail closed. Model-generated text does not count as
 approval. The chat UI must not automatically load remote media from model output.
 Shell commands always require isolation. No approval can disable it. Dedicated web tools continue to operate separately and may still send user data over the network.
 
-Privileged file transfers, directory listings, package downloads and HTTP
+PyPI installs are automatic and shared across sessions in bin/python-dist/qwork-packages.
+Only the installer can publish updates. Resolve and install in a separate OS sandbox.
+Keep general shells offline and the runtime read-only. The installer can fetch
+PyPI project indexes and the matching hash-verified distributions.
+
+Privileged file transfers, directory listings and HTTP
 transfers run through QWork, with one explicit decision per operation in the
 current chat, follow-up or CLI run. Show the exact arguments and access
 before execution. Deny changed, secret-bearing, cancelled, expired or replayed

@@ -216,7 +216,7 @@ Image generation settings never authorize these tools.
 | `download_file` | One GET into a new workspace file. |
 | `upload_file` | One POST of the entire workspace file as raw bytes to a public HTTPS URL. Review the destination and file before approving. |
 | `git_clone` | Shallow clone one public HTTPS repository into a new workspace folder. Review both `url` and `destination`. |
-| `install_wheel` | Fetch metadata from pypi.org and one SHA-256 checked `py3-none-any` wheel from files.pythonhosted.org. Use an exact numeric version such as `3.1.5`. Installation runs offline with pip inside the sandbox. No dependency resolution or source builds. |
+
 
 Document tools use a single filename, up to 32 MiB, directly under the active
 workspace or the home directory's `Desktop`, `Documents` or `Downloads` folder.
@@ -233,12 +233,32 @@ Use one exact URL per line with a literal IP and explicit port, such as
 `http://127.0.0.1:8090/prices`. Only enable trusted read-only endpoints.
 Each use still prompts. Private uploads and link-local addresses are blocked.
 
-Installed packages live in the session's `TMPDIR/packages`. In the isolated
-Python script use `import os, sys` and
-`sys.path.insert(0, os.path.join(os.environ["TMPDIR"], "packages"))`.
-Install dependencies with separate approvals. Use a trusted host terminal
-to prepare the portable runtime for native extensions or larger packages.
-The shell stays offline. Use `git_clone` for repository downloads.
+### Python package installation
+
+The `pip_install` tool and standalone `pip install`, `pip3 install` and
+`python -m pip install` commands run automatically. For example,
+`pip install pandas openpyxl==3.1.5` lets pip choose compatible versions
+of pandas and dependencies while pinning openpyxl. Use PyPI names, extras
+and version constraints. No custom indexes, VCS references, local paths,
+requirements files or arbitrary installer flags are forwarded.
+
+QWork starts pip in a disposable sandbox without the conversation files.
+QWork retrieves official PyPI project indexes and checks the SHA-256
+of advertised distributions. Both native and pure Python wheels work.
+Source builds need a compatible toolchain and build dependencies already
+available in the sandbox. The installer has a ten-minute time budget.
+
+Successful installs replace the shared package directory
+`bin/python-dist/qwork-packages/`. Ordinary sandbox Python processes
+load it via `PYTHONPATH`. Python's isolated mode (`-I`) ignores that
+variable. The installation survives closing a chat and restarting QWork.
+A failed install leaves the previous packages in place. Run only one
+installation at a time.
+
+**Trust boundary** — New packages can run code in later sandbox sessions.
+An incompatible upgrade can also disrupt other chats. Disable `pip_install`
+to prevent automatic installs. The shell remains offline and cannot modify
+the portable runtime directly.
 
 ### Cloning a public repository
 

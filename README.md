@@ -181,15 +181,21 @@ one exact operation. 🔴 **Blocked** has no approval override.
 | Download a file or save a public HTTPS API response for Python | 🔴 | 🟡 |
 | Upload one workspace document to a public HTTPS address | 🔴 | 🟡 |
 | Fetch an operator-enabled intranet or loopback URL | 🔴 | 🟡 |
-| Install one supported Python wheel at a specific version | 🔴 | 🟡 |
+| Install PyPI packages and dependencies for all sessions with `pip_install` | 🔴 | 🟢 |
 | Clone a public HTTPS repository into a new workspace folder with `git_clone` | 🔴 | 🟡 |
-| Connect directly from the shell with `curl`, `pip install` or Git | 🔴 | 🔴 |
+| Connect directly from the shell with `curl` or Git | 🔴 | 🔴 |
 | Read private key stores, OAuth tokens, browser cookies or host environment secrets | 🔴 | 🔴 |
 | Modify QWork itself, gain administrator privileges or disable isolation | 🔴 | 🔴 |
 
 For example, you can approve a single GET to save stock prices as `prices.json`.
 Python then analyzes that file offline without another prompt. QWork performs
 the approved transfer. The shell stays offline, even after approval.
+
+**Shared Python packages** — A standalone `pip install pandas openpyxl`
+request runs without confirmation. QWork installs the packages under
+`bin/python-dist/qwork-packages/` for every session using this installation.
+Upgrades and untrusted packages can affect other chats.
+See [Python package installation](docs/reference.md#python-package-installation).
 
 To clone a project, ask “Clone https://github.com/example/project.git into
 `project`.” Check the repository URL and destination before approving.

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,7 +42,7 @@ func granted(t *testing.T, r *Registry, tc llm.ToolCall) llm.ToolResult {
 func TestPrivilegeBoundToExactSessionAndArguments(t *testing.T) {
 	r := shellRegistry(t)
 	tc := call("list_documents", map[string]any{"folder": "Desktop"})
-	for _, name := range []string{"delete_tool", "generate_image", "future_tool", "import_document", "export_document", "list_documents", "copy_session_document", "download_file", "upload_file", "git_clone", "install_wheel"} {
+	for _, name := range []string{"delete_tool", "generate_image", "future_tool", "import_document", "export_document", "list_documents", "copy_session_document", "download_file", "upload_file", "git_clone"} {
 		if _, err := r.ExecuteDetailed(t.Context(), call(name, map[string]any{})); err == nil || !strings.Contains(err.Error(), "approval") {
 			t.Fatal("missing approval gate for", name)
 		}
@@ -217,51 +218,109 @@ func TestApprovedTransfers(t *testing.T) {
 	}
 }
 
-func TestApprovedWheel(t *testing.T) {
-	const file = "sample-1.0-py3-none-any.whl"
+func syntheticWheel(t *testing.T, name, source, requires string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
-	for path, body := range map[string]string{"sample.py": "answer=42", "sample-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: sample\nVersion: 1.0\n", "sample-1.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n", "sample-1.0.dist-info/RECORD": "sample.py,,\nsample-1.0.dist-info/METADATA,,\nsample-1.0.dist-info/WHEEL,,\nsample-1.0.dist-info/RECORD,,\n"} {
-		w, e := z.Create(path)
-		if e != nil {
-			t.Fatal(e)
+	prefix := name + "-1.0.dist-info/"
+	files := map[string]string{
+		name + ".py":        source,
+		prefix + "METADATA": "Metadata-Version: 2.1\nName: " + name + "\nVersion: 1.0\n" + requires,
+		prefix + "WHEEL":    "Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+	}
+	var records strings.Builder
+	for path := range files {
+		fmt.Fprintln(&records, path+",,")
+	}
+	files[prefix+"RECORD"] = records.String() + prefix + "RECORD,,\n"
+	for path, body := range files {
+		w, err := z.Create(path)
+		if err != nil {
+			t.Fatal(err)
 		}
 		io.WriteString(w, body)
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var valid atomic.Bool
-	base := fixtureWeb(t, func(w http.ResponseWriter, req *http.Request) {
-		switch req.Host + req.URL.Path {
-		case "pypi.org/pypi/sample/1.0/json":
-			sum := sha256.Sum256(buf.Bytes())
-			if !valid.Load() {
-				sum[0]++
-			}
-			fmt.Fprintf(w, `{"urls":[{"filename":"%s","url":"https://files.pythonhosted.org/dist/%s","digests":{"sha256":"%x"}}]}`, file, file, sum)
-		case "files.pythonhosted.org/dist/" + file:
-			w.Write(buf.Bytes())
-		default:
-			t.Errorf("unexpected endpoint %v", req.URL)
+	return buf.Bytes()
+}
+
+func TestPipInput(t *testing.T) {
+	r := shellRegistry(t)
+	for _, s := range []string{"-r", "--index-url", "file:///tmp/a", "../repo", "abc;pwd", "git+https://example.org/repo"} {
+		if _, err := r.installPackages(t.Context(), []string{s}); err == nil || !strings.Contains(err.Error(), "without paths") {
+			t.Fatal(s, err)
 		}
+	}
+	for _, cmd := range []string{"pip install pandas requests>=2", "python -m pip install -U pandas requests>=2", "pip3 install pandas requests>=2"} {
+		if args, ok := pipCommand(cmd); !ok || strings.Join(args, " ") != "pandas requests>=2" {
+			t.Fatal(cmd)
+		}
+	}
+}
+
+func TestSharedPip(t *testing.T) {
+	original := os.Getenv("QWORK_TEST_PYTHON_DIST")
+	if original == "" {
+		t.Skip("requires standalone Python")
+	}
+	dist := filepath.Join(t.TempDir(), "bin", "python-dist")
+	if err := os.CopyFS(dist, os.DirFS(original)); err != nil {
+		t.Fatal(err)
+	}
+	fixtures := map[string][]byte{
+		"sample": syntheticWheel(t, "sample", "from helper import answer", "Requires-Dist: helper>=1\n"),
+		"helper": syntheticWheel(t, "helper", "answer=42", ""),
+	}
+	var corrupt atomic.Bool
+	base := fixtureWeb(t, func(w http.ResponseWriter, req *http.Request) {
+		for name, data := range fixtures {
+			file := name + "-1.0-py3-none-any.whl"
+			switch req.Host + req.URL.Path {
+			case "pypi.org/simple/" + name + "/":
+				sum := sha256.Sum256(data)
+				if corrupt.Load() {
+					sum[0]++
+				}
+				fmt.Fprintf(w, `{"meta":{"api-version":"1.0"},"name":"%s","files":[{"filename":"%s","url":"https://files.pythonhosted.org/packages/%s","hashes":{"sha256":"%x"}}]}`, name, file, file, sum)
+				return
+			case "files.pythonhosted.org/packages/" + file:
+				w.Write(data)
+				return
+			}
+		}
+		t.Errorf("unexpected endpoint %v", req.URL)
 	})
-	r, err := base.ForCLI()
+	base.runtimeDir = dist
+	r, err := base.ForSession("one")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tc := call("install_wheel", map[string]any{"package": "sample", "version": "1.0"})
-	if res := granted(t, r, tc); !res.IsError || !strings.Contains(res.Content, "transfer failed") {
-		t.Fatal(res)
+	if r.RequiresToolApproval("pip_install") {
+		t.Fatal("unexpected permission prompt")
 	}
-	if dist := os.Getenv("QWORK_TEST_PYTHON_DIST"); dist != "" {
-		r.runtimeDir = dist
-		valid.Store(true)
-		if res := granted(t, r, tc); res.IsError {
-			t.Fatal(res)
-		}
-		if data, _ := os.ReadFile(filepath.Join(r.TmpDir(), "packages", "sample.py")); string(data) != "answer=42" {
-			t.Fatal("wheel missing")
-		}
+	tc := call("pip_install", map[string]any{"packages": []string{"sample"}})
+	res, err := r.ExecuteDetailed(t.Context(), tc)
+	if err != nil || res.IsError {
+		t.Fatalf("%v %v", res, err)
+	}
+	corrupt.Store(true)
+	if _, err := r.shell(t.Context(), "pip install sample==1.0"); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatal(err)
+	}
+	other, err := base.ForSession("another")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := `python3 -c "import sample;print(sample.answer)"`
+	if runtime.GOOS == "windows" {
+		cmd = strings.Replace(cmd, "python3", "python", 1)
+	}
+	if out, err := other.shell(t.Context(), cmd); err != nil || strings.TrimSpace(out) != "42" {
+		t.Fatal(out, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dist, "qwork-packages", "helper.py")); string(data) != "answer=42" {
+		t.Fatal("not in shared runtime")
 	}
 }

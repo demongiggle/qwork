@@ -5,7 +5,7 @@ launched from the shell, and their descendants share the same restrictions.
 This applies to the Web UI, follow-ups, API chats and one-shot CLI. Offline
 work does not need confirmation. There is no switch or approval that gives
 a shell host execution or direct network access. QWork can perform
-[specific transfers and wheel installs](reference.md#one-time-permissions)
+[specific transfers](reference.md#one-time-permissions)
 with a separate one-use permission.
 
 If setup fails, QWork returns a shell error and leaves other tools available.
@@ -37,9 +37,9 @@ combined output and retains its first 64 KiB.
 
 The shell gets a small environment with no inherited provider credentials,
 custom PATH entries, proxy settings or agent sockets. For portable Python,
-use a trusted installation under `bin/python-dist/` beside QWork. Install
-needed packages there **from a trusted terminal before launch**. The agent
-cannot download them or modify that installation.
+use a trusted installation under `bin/python-dist/` beside QWork. [PyPI installation](reference.md#python-package-installation) uses a separate
+sandbox and publishes packages to a shared subdirectory without confirmation.
+Normal shells see a read-only runtime.
 
 ## Linux
 

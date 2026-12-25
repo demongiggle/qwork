@@ -12,11 +12,15 @@ import (
 
 // Drain stdout and stderr even after the model's output budget is exhausted.
 type shellOutput struct {
+	pip       *pipBroker
 	buf       bytes.Buffer
 	truncated bool
 }
 
 func (o *shellOutput) Write(p []byte) (int, error) {
+	if o.pip != nil {
+		o.pip.receive(p)
+	}
 	n := min(len(p), maxOutput-o.buf.Len())
 	o.buf.Write(p[:n])
 	o.truncated = o.truncated || n < len(p)

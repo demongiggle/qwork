@@ -144,3 +144,50 @@ func publishShellFile(host, stage *os.Root, name, digest string) error {
 	}
 	return host.Rename(temp, name)
 }
+
+// A separate, validated copy keeps the shared installation unchanged on
+// failure. Both renames stay on the runtime's filesystem.
+func publishPackages(ctx context.Context, dist, source string) error {
+	root, err := os.OpenRoot(dist)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	stage := ".install-" + rand.Text()
+	if err = root.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	defer root.RemoveAll(stage)
+	from, err := os.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := root.OpenRoot(stage)
+	if err != nil {
+		return err
+	}
+	_, err = scanShellTree(ctx, from, to)
+	to.Close()
+	if err != nil {
+		return err
+	}
+	const name = "qwork-packages"
+	backup := ".previous-" + rand.Text()
+	exists := true
+	if err = root.Rename(name, backup); os.IsNotExist(err) {
+		exists = false
+	} else if err != nil {
+		return err
+	}
+	if err = root.Rename(stage, name); err != nil {
+		if exists {
+			return errors.Join(err, root.Rename(backup, name))
+		}
+		return err
+	}
+	if exists {
+		root.RemoveAll(backup)
+	}
+	return nil
+}

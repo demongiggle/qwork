@@ -93,7 +93,7 @@ cp -r dist/qwork-linux-amd64 /usb/my-work
 cd /usb/my-work && ./run.sh serve
 ```
 
-The isolated shell gets a read-only view of `bin/python-dist/`. Install packages in that interpreter from a trusted host terminal before launching QWork. Legacy `bin/python` still suppresses the bootstrap but the shell does not get access to the whole `bin/` directory. Linux requires Bubblewrap. Windows uses AppContainer. See [Shell isolation](shell-isolation.md) for setup and the Windows ACL known issue.
+The isolated shell gets a read-only view of `bin/python-dist/`. QWork installs packages for all chats in `bin/python-dist/qwork-packages/`. Legacy `bin/python` still suppresses the bootstrap but the shell does not get access to the whole `bin/` directory. Linux requires Bubblewrap. Windows uses AppContainer. See [Shell isolation](shell-isolation.md) for setup and the Windows ACL known issue.
 
 Notes:
 

@@ -50,8 +50,6 @@ func Access(name string) string {
 		return "Send the entire workspace file to this HTTPS address in one POST. No redirects."
 	case "git_clone":
 		return "Download the default branch of this public HTTPS repository into a new workspace folder. Includes Git metadata and the latest commit. No sign-in or submodules."
-	case "install_wheel":
-		return "Download this version from PyPI and install one pure Python wheel in session scratch. The package can run code in the sandbox."
 	case "delete_tool":
 		return "Delete a shared script for future turns across all chats."
 	case "generate_image":

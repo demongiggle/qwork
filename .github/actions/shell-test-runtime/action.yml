@@ -12,6 +12,12 @@ runs:
           sudo apt-get install -y bubblewrap
         fi
         /usr/bin/bwrap --version
+        export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/portable"
+        python3 -m pip install --only-binary=:all: uv==0.9.5
+        python3 -m uv python install 3.12.12 --no-bin
+        dist="$UV_PYTHON_INSTALL_DIR/cpython-3.12.12-linux-x86_64-gnu"
+        test -x "$dist/bin/python3"
+        echo "QWORK_TEST_PYTHON_DIST=$dist" >> "$GITHUB_ENV"
     - name: Prepare standalone Python for the Windows AppContainer test
       if: runner.os == 'Windows'
       shell: pwsh

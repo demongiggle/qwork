@@ -146,7 +146,7 @@ dist-readme:
 	"" \
 	"4) Offline shell" \
 	"   - Linux needs /usr/bin/bwrap and user namespaces. Windows uses AppContainer." \
-	"   - Shell is disabled if isolation fails. Install Python packages from the host." \
+	"   - Shell is disabled if isolation fails. PyPI installs are shared across chats." \
 	"   - Keep keys outside workspace, tmp, tools and bin/python-dist." \
 	"   - Known Windows issue: ALL APPLICATION PACKAGES can allow extra file reads." \
 	"   - CLI uses workspace/.cli and tmp/.cli. Move older CLI inputs there manually." \

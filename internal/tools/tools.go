@@ -302,6 +302,7 @@ func (r *Registry) ToolNames() []string {
 	for _, spec := range accessSpecs {
 		names = append(names, spec.name)
 	}
+	names = append(names, "pip_install")
 	if r.artifacts != nil {
 		names = append(names, "create_artifact", "save_artifact_version")
 	}
@@ -423,6 +424,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		}},
 	}
 	schemas = append(schemas, accessSchemas()...)
+	schemas = append(schemas, llm.Tool{Name: "pip_install", Description: "Install PyPI packages and dependencies in the shared portable Python runtime across all sessions. Use for user-requested tasks only. No approval prompt.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"packages": strArrayParam("One or more PyPI package names, optionally with extras and version constraints, e.g. pandas, requests>=2, openpyxl==3.1.5.")}, "required": []string{"packages"}, "additionalProperties": false}})
 	// Local generators need no provider configuration. Each has its own toggle.
 	schemas = append(schemas, svgToolSchema(), docxToolSchema(), editDOCXSchema())
 	if r.artifacts != nil {
@@ -506,6 +508,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.write(str("path"), str("content"))
 	case "edit":
 		content, err = r.edit(ctx, call.Arguments)
+	case "pip_install":
+		content, err = r.installPackages(ctx, strSlice("packages"))
 	case "shell":
 		content, err = r.shell(ctx, str("command"))
 	case "web_fetch":
@@ -749,6 +753,9 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	if r.sessionID == "" {
 		return "", fmt.Errorf("%w: select a CLI or Web session", errNoIsolation)
 	}
+	if packages, ok := pipCommand(command); ok {
+		return r.installPackages(ctx, packages)
+	}
 	ctx, cancel := context.WithTimeout(ctx, shellTimeout)
 	defer cancel()
 	var output shellOutput
@@ -767,7 +774,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "pip_install", "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true

@@ -24,6 +24,7 @@ type shellTurn struct {
 	dir, owner, profile string
 	sid                 *windows.SID
 	remove              func() error
+	packages            os.FileInfo
 }
 
 func (t *shellTurn) close() {
@@ -63,9 +64,19 @@ func (t *shellTurn) mkdir(name string, writable bool) (string, error) {
 }
 
 func (t *shellTurn) setup(ctx context.Context, r *Registry) (err error) {
-	if t.remove != nil {
-		return nil
+	var current os.FileInfo
+	if r.runtimeDir != "" {
+		current, _ = os.Stat(filepath.Join(r.runtimeDir, "qwork-packages"))
 	}
+	if t.remove != nil {
+		if current == nil && t.packages == nil || current != nil && t.packages != nil && os.SameFile(current, t.packages) {
+			return nil
+		}
+		t.remove()
+		t.remove = nil
+		os.RemoveAll(t.dir)
+	}
+	t.packages = current
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
@@ -199,6 +210,11 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 		"PATH=" + path, "PATHEXT=.COM;.EXE;.BAT;.CMD", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONIOENCODING=utf-8",
 		"PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "QWORK_TOOLS_DIR=" + filepath.Join(t.dir, "tools"),
 		"SystemRoot=" + win, "TEMP=" + temp, "TMP=" + temp, "TMPDIR=" + temp, "USERPROFILE=" + temp, "WINDIR=" + win,
+	}
+	if output.pip != nil {
+		output.pip.dir = filepath.Join(t.dir, "workspace")
+	} else {
+		env = append(env, "PYTHONPATH="+filepath.Join(dist, "qwork-packages"))
 	}
 	code, err := runAppContainer(ctx, filepath.Join(t.dir, "workspace"), shell, command, env, t.sid, output)
 	if err != nil {

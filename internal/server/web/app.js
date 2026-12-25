@@ -691,7 +691,7 @@ function setToolDebug(enabled) {
     // is collapsed. Render model-controlled values only as text.
     proposal.textContent = payload.arguments;
     if (["import_document", "export_document", "list_documents", "copy_session_document",
-         "upload_file", "download_file", "git_clone", "install_wheel"].includes(payload.name)) {
+         "upload_file", "download_file", "git_clone"].includes(payload.name)) {
       const fields = JSON.parse(payload.arguments);
       proposal.textContent = Object.entries(fields)
         .map(([key, value]) => key + " = " + JSON.stringify(value)).join("\n");
