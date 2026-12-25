@@ -32,17 +32,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/approval"
 	"github.com/DemonGiggle/qwork/internal/docx"
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
 const (
-	maxOutput   = 64 * 1024
-	shellTimout = 30 * time.Second
+	maxOutput    = 64 * 1024
+	shellTimeout = 30 * time.Second
 )
 
 // Registry implements agent.Toolset.
 type Registry struct {
+	// CheckDocument checks a host file against the current credential configuration.
+	CheckDocument func(string) error
+	chats         toolDirectory
+	shellTurn     *shellTurn
 	artifacts     *artifactPublisher
 	OnMutation    func(string) (string, error)
 	publish       func(func(*Registry) (string, error)) (string, error)
@@ -51,6 +56,7 @@ type Registry struct {
 	historyImages map[string]os.FileInfo
 	preparedImage imageInput
 	sessionID     string
+	runtimeDir    string
 	workspace     toolDirectory
 	tmp           toolDirectory
 	tools         toolDirectory
@@ -128,12 +134,14 @@ func New(root string) (*Registry, error) {
 		return nil, err
 	}
 	return &Registry{
-		workspace: workspace,
-		tmp:       tmp,
-		tools:     toolsDir,
-		web:       newWebTools(),
-		fileMu:    &sync.Mutex{},
-		disabled:  map[string]bool{},
+		runtimeDir: portableRuntime(),
+		chats:      workspace,
+		workspace:  workspace,
+		tmp:        tmp,
+		tools:      toolsDir,
+		web:        newWebTools(),
+		fileMu:     &sync.Mutex{},
+		disabled:   map[string]bool{},
 	}, nil
 }
 
@@ -143,6 +151,14 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 	if err := validateSessionDir(sessionID); err != nil {
 		return nil, err
 	}
+	return r.scoped(sessionID)
+}
+
+// ForCLI reserves a directory that cannot be a Web session ID. The workspace
+// parent itself contains all conversations and must never be a CLI shell root.
+func (r *Registry) ForCLI() (*Registry, error) { return r.scoped(".cli") }
+
+func (r *Registry) scoped(sessionID string) (*Registry, error) {
 	wsParent, err := openCheckedRoot(r.workspace)
 	if err != nil {
 		return nil, err
@@ -171,14 +187,17 @@ func (r *Registry) ForSession(sessionID string) (*Registry, error) {
 	r.mu.RUnlock()
 
 	return &Registry{
-		sessionID: sessionID,
-		generator: r.generator.forTurn(),
-		workspace: ws,
-		tmp:       tmp,
-		tools:     r.tools,
-		web:       r.web,
-		fileMu:    r.fileMu,
-		disabled:  disabled,
+		sessionID:     sessionID,
+		runtimeDir:    r.runtimeDir,
+		chats:         r.chats,
+		CheckDocument: r.CheckDocument,
+		generator:     r.generator.forTurn(),
+		workspace:     ws,
+		tmp:           tmp,
+		tools:         r.tools,
+		web:           r.web,
+		fileMu:        r.fileMu,
+		disabled:      disabled,
 	}, nil
 }
 
@@ -280,6 +299,10 @@ func (r *Registry) saveGeneratedFile(tool, name string, data []byte) (string, er
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
 	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
+	for _, spec := range accessSpecs {
+		names = append(names, spec.name)
+	}
+	names = append(names, "pip_install")
 	if r.artifacts != nil {
 		names = append(names, "create_artifact", "save_artifact_version")
 	}
@@ -345,7 +368,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run in the workspace with TMPDIR and QWORK_TOOLS_DIR set. Returns truncated combined output.", Parameters: map[string]any{
+		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -400,6 +423,8 @@ func (r *Registry) Schemas() []llm.Tool {
 			"required": []string{"name"},
 		}},
 	}
+	schemas = append(schemas, accessSchemas()...)
+	schemas = append(schemas, llm.Tool{Name: "pip_install", Description: "Install PyPI packages and dependencies in the shared portable Python runtime across all sessions. Use for user-requested tasks only. No approval prompt.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"packages": strArrayParam("One or more PyPI package names, optionally with extras and version constraints, e.g. pandas, requests>=2, openpyxl==3.1.5.")}, "required": []string{"packages"}, "additionalProperties": false}})
 	// Local generators need no provider configuration. Each has its own toggle.
 	schemas = append(schemas, svgToolSchema(), docxToolSchema(), editDOCXSchema())
 	if r.artifacts != nil {
@@ -425,6 +450,14 @@ func (r *Registry) EnabledSchemas() []llm.Tool {
 func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.ToolResult, error) {
 	if !r.ToolEnabled(call.Name) {
 		return llm.ToolResult{}, fmt.Errorf("tool %q is disabled", call.Name)
+	}
+	if r.RequiresToolApproval(call.Name) {
+		if !approval.Consume(ctx, r, call) {
+			return llm.ToolResult{}, fmt.Errorf("missing or expired one-use approval")
+		}
+		if err := r.CheckAccessRequest(call); err != nil {
+			return llm.ToolResult{}, err
+		}
 	}
 	var args map[string]json.RawMessage
 	if len(call.Arguments) > 0 {
@@ -475,6 +508,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		content, err = r.write(str("path"), str("content"))
 	case "edit":
 		content, err = r.edit(ctx, call.Arguments)
+	case "pip_install":
+		content, err = r.installPackages(ctx, strSlice("packages"))
 	case "shell":
 		content, err = r.shell(ctx, str("command"))
 	case "web_fetch":
@@ -508,12 +543,16 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 			content, err = mutate(r)
 		}
 	default:
-		err = fmt.Errorf("unknown tool %q", call.Name)
+		if isAccessTool(call.Name) {
+			content, err = r.runAccess(ctx, call)
+		} else {
+			err = fmt.Errorf("unknown tool %q", call.Name)
+		}
 	}
 	var snapshot string
 	if r.OnMutation != nil {
 		switch call.Name {
-		case "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
+		case "git_clone", "import_document", "copy_session_document", "download_file", "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
 			var captureErr error
 			snapshot, captureErr = r.OnMutation(call.Name)
 			if captureErr != nil {
@@ -711,21 +750,22 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	if strings.TrimSpace(command) == "" {
 		return "", fmt.Errorf("command is required")
 	}
-	ctx, cancel := context.WithTimeout(ctx, shellTimout)
+	if r.sessionID == "" {
+		return "", fmt.Errorf("%w: select a CLI or Web session", errNoIsolation)
+	}
+	if packages, ok := pipCommand(command); ok {
+		return r.installPackages(ctx, packages)
+	}
+	ctx, cancel := context.WithTimeout(ctx, shellTimeout)
 	defer cancel()
-	cmd, err := r.shellCommand(ctx, command)
-	if err != nil {
-		return "", err
+	var output shellOutput
+	err := r.runShell(ctx, command, &output)
+	if ctx.Err() != nil {
+		err = ctx.Err()
 	}
-	cmd.Dir = r.workspace.path
-	cmd.Env = append(cmd.Environ(), "TMPDIR="+r.tmp.path, "TMP="+r.tmp.path, "TEMP="+r.tmp.path, "QWORK_TOOLS_DIR="+r.tools.path)
-	out, err := cmd.CombinedOutput()
-	s := string(out)
-	if len(s) > maxOutput {
-		s = s[:maxOutput] + "\n…(truncated)"
-	}
+	s := output.String()
 	if err != nil {
-		return s, fmt.Errorf("exit: %v\n%s", err, s)
+		return s, fmt.Errorf("shell: %w\n%s", err, s)
 	}
 	return s, nil
 }
@@ -734,7 +774,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "pip_install", "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true
@@ -749,6 +789,8 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 		return nil, err
 	}
 	dirs.tools = r.tools
+	dirs.chats, dirs.CheckDocument = r.chats, r.CheckDocument
+	dirs.runtimeDir = r.runtimeDir
 	dirs.fileMu = r.fileMu
 	dirs.generator = r.generator
 	dirs.web = r.web

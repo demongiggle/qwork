@@ -124,7 +124,7 @@ func TestImageApprovalScopes(t *testing.T) {
 	check("one", "delete_tool", true, session, false)
 	check("one", image, true, session, true)
 	check("one", image, true, "", true)
-	check("one", image, false, deny, false)
+	check("one", image, false, "", false)
 	check("two", image, true, deny, false)
 	check("one", "delete_tool", true, deny, false)
 	if !s.waitToolApproval(context.Background(), "one", "one", llm.ToolCall{Name: image}, true, nil, func(string, any) bool { return false }) {
@@ -142,7 +142,7 @@ func TestImageApprovalScopes(t *testing.T) {
 	s = start()
 	check("two", image, true, "", true)
 	check("two", "delete_tool", true, deny, false)
-	check("two", image, false, deny, false)
+	check("two", image, false, "", false)
 	if local("PUT", "/api/config", prefix+"true}") != 200 {
 		t.Fatal("could not restore confirmation")
 	}
@@ -152,4 +152,26 @@ func TestImageApprovalScopes(t *testing.T) {
 		t.Fatal("could not reset session approvals")
 	}
 	check("two", image, true, deny, false)
+}
+
+func TestPrivilegedReviewExpiresAndRequiresUI(t *testing.T) {
+	s := &Server{}
+	call := llm.ToolCall{ID: "exact", Name: "upload_file", Arguments: []byte(`{"url":"https://example.org/report","file":"report.pdf"}`)}
+	sent := false
+	send := func(event string, raw any) bool {
+		payload := raw.(map[string]string)
+		if event != "tool_approval" || payload["name"] != call.Name || payload["arguments"] != string(call.Arguments) || !strings.Contains(payload["access"], "POST") || payload["expires"] == "" {
+			t.Fatal("missing review details")
+		}
+		sent = true
+		return true
+	}
+	if s.waitToolApproval(t.Context(), "main", "main", call, false, nil, send) || sent {
+		t.Fatal("offered a grant without a local UI")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if s.waitToolApproval(ctx, "main", "main/branch", call, true, nil, send) || !sent || len(s.approvals) != 0 {
+		t.Fatal("expired review survived")
+	}
 }

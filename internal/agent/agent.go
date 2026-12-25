@@ -236,6 +236,13 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			fmt.Fprintln(a.out)
 		}
 		for i := range msg.ToolCalls {
+			tc := &msg.ToolCalls[i]
+			if p, ok := a.tools.(ApprovalPolicy); ok && p.RequiresToolApproval(tc.Name) && !a.reviewable(*tc) {
+				tc.Arguments = []byte("null")
+				tc.ID = a.redactText(tc.ID)
+				tc.Name = a.redactText(tc.Name)
+				msg.ResponseItems = nil
+			}
 			if msg.ToolCalls[i].ID == "" {
 				msg.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step+1, i+1)
 			}
@@ -305,11 +312,11 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 			sb.WriteString(msgs[0].Content)
 			sb.WriteString("\n\nRuntime directories:")
 			if wsDir != "" {
-				sb.WriteString("\n- Workspace (current working directory for read, write, edit, and shell): ")
+				sb.WriteString("\n- Workspace (read/write/edit paths, use relative paths inside the isolated shell): ")
 				sb.WriteString(wsDir)
 			}
 			if tmpDir != "" {
-				sb.WriteString("\n- Scratch (TMPDIR): ")
+				sb.WriteString("\n- Scratch (file tools only, use TMPDIR inside the shell): ")
 				sb.WriteString(tmpDir)
 			}
 			if toolsDir != "" {

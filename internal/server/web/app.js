@@ -676,17 +676,30 @@ function setToolDebug(enabled) {
   }
 
   function attachToolApproval(cur, sessionId, payload) {
-    if (!cur || cur._toolId !== payload.id) return false;
+    if (!cur || cur._toolId !== payload.id || cur._toolName !== payload.name) return false;
     const card = document.createElement("div");
     card.className = "tool-approval";
     const note = document.createElement("p");
     const isImage = cur._toolName === "generate_image";
     note.textContent = isImage
       ? `Send the prompt and any listed reference images to ${cur._imageModel} for one image? Charges may apply. Session approval covers future image generation and edits in this chat and its follow-ups until qwork restarts.`
-      : "Review the exact arguments above. This tool can change files, run code, or send data. Allow only if it matches what you asked.";
-    // Keep the exact proposal visible for informed consent, even outside debug mode.
-    const proposal = cur._argsDet.querySelector("pre").cloneNode(true);
-    card.append(proposal);
+      : payload.access;
+    const heading = document.createElement("strong");
+    heading.textContent = "Permission requested · " + payload.name;
+    const proposal = document.createElement("pre");
+    // Show the exact server proposal, even when the preceding tool card
+    // is collapsed. Render model-controlled values only as text.
+    proposal.textContent = payload.arguments;
+    if (["import_document", "export_document", "list_documents", "copy_session_document",
+         "upload_file", "download_file", "git_clone"].includes(payload.name)) {
+      const fields = JSON.parse(payload.arguments);
+      proposal.textContent = Object.entries(fields)
+        .map(([key, value]) => key + " = " + JSON.stringify(value)).join("\n");
+    }
+    const expiry = document.createElement("p");
+    expiry.className = "approval-expiry";
+    expiry.textContent = "Expires at " + new Date(payload.expires).toLocaleTimeString();
+    card.append(heading, note, proposal, expiry);
     if (isImage && payload.preview) {
       const previews = document.createElement("div");
       previews.className = "image-previews";
@@ -704,7 +717,6 @@ function setToolDebug(enabled) {
       });
       card.append(previews);
     }
-    card.append(note);
     cur._approval = card;
     const buttons = [];
     const choices = [["Deny", {allow: false}], ["Allow once", {allow: true}]];
@@ -714,7 +726,7 @@ function setToolDebug(enabled) {
       button.type = "button";
       button.textContent = label;
       button.onclick = async (event) => {
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || button.disabled) return;
         buttons.forEach(b => { b.disabled = true; });
         try {
           const reply = await fetch("/api/sessions/" + encodeURIComponent(sessionId) + "/tool-approval", {

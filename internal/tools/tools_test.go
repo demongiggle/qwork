@@ -62,7 +62,7 @@ func TestNewReportsConflictingFile(t *testing.T) {
 func TestSchemasStable(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	names := r.ToolNames()
-	want := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
+	want := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool", "import_document", "export_document", "list_documents", "copy_session_document", "download_file", "upload_file", "git_clone", "pip_install"}
 	if len(names) != len(want) {
 		t.Fatalf("ToolNames = %v", names)
 	}
@@ -166,8 +166,18 @@ func TestAbsoluteUnderRootAllowed(t *testing.T) {
 	}
 }
 
+func shellRegistry(t *testing.T) *Registry {
+	t.Helper()
+	parent, _ := newTestRegistry(t)
+	r, err := parent.ForCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestShell(t *testing.T) {
-	r, _ := newTestRegistry(t)
+	r := shellRegistry(t)
 	ctx := context.Background()
 
 	res, err := r.ExecuteDetailed(ctx, call("shell", map[string]any{"command": "echo hello"}))
@@ -194,7 +204,7 @@ func TestShell(t *testing.T) {
 }
 
 func TestShellRunsInWorkspace(t *testing.T) {
-	r, _ := newTestRegistry(t)
+	r := shellRegistry(t)
 	ctx := context.Background()
 	if err := os.WriteFile(filepath.Join(r.workspace.path, "file & name.txt"), []byte("workspace"), 0o600); err != nil {
 		t.Fatal(err)
@@ -312,26 +322,45 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
+	r, err = r.ForCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runtimeDir = t.TempDir()
+	bin := r.runtimeDir
+	if runtime.GOOS != "windows" {
+		bin = filepath.Join(bin, "bin")
+		if err := os.Mkdir(bin, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	script, contents := "portable-tool", "#!/bin/sh\nprintf scratch > \"$TMPDIR/test.txt\"\nprintf '%s\\n' \"$TMP\" \"$TEMP\" \"$QWORK_TOOLS_DIR\" > dirs.txt\n"
 	if runtime.GOOS == "windows" {
-		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n(echo %QWORK_TOOLS_DIR%) >> dirs.txt\r\n"
+		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo profile) > \"%TEMP%\\check.txt\" || exit /b 1\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n(echo %QWORK_TOOLS_DIR%) >> dirs.txt\r\n"
 	}
 	if err := os.WriteFile(filepath.Join(bin, script), []byte(contents), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	if _, err := r.shell(context.Background(), "portable-tool"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(root, "tmp", "test.txt"))
+	got, err := os.ReadFile(filepath.Join(r.TmpDir(), "test.txt"))
 	if err != nil || strings.TrimSpace(string(got)) != "scratch" {
 		t.Fatalf("scratch = %q, error %v", got, err)
 	}
-	got, err = os.ReadFile(filepath.Join(root, "workspace", "dirs.txt"))
+	got, err = os.ReadFile(filepath.Join(r.WorkspaceDir(), "dirs.txt"))
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(got), "\r\n", "\n")), "\n")
-	if err != nil || len(lines) != 3 || lines[0] != r.tmp.path || lines[1] != r.tmp.path || lines[2] != r.tools.path {
+	if err != nil || len(lines) != 3 || lines[0] != lines[1] || filepath.Base(lines[2]) != "tools" {
 		t.Fatalf("env variables = %q, error %v", got, err)
+	}
+	parent := filepath.Dir(lines[2])
+	base := filepath.Join(parent, "tmp")
+	if runtime.GOOS == "windows" {
+		base = filepath.Join(parent, "profile")
+	}
+	if rel, err := filepath.Rel(base, lines[0]); err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("temporary files outside isolation: %q", lines[0])
 	}
 }
 
@@ -453,7 +482,7 @@ func TestForSessionIsolationAndCleanup(t *testing.T) {
 		shellRes, err := s2.ExecuteDetailed(ctx, call("shell", map[string]any{
 			"command": `sh "$QWORK_TOOLS_DIR/greet.sh" && printf "%s" "$TMPDIR"`,
 		}))
-		if err != nil || shellRes.IsError || !strings.Contains(shellRes.Content, "hello-from-shared-tool") || !strings.Contains(shellRes.Content, s2.TmpDir()) {
+		if err != nil || shellRes.IsError || !strings.Contains(shellRes.Content, "hello-from-shared-tool") || !strings.Contains(shellRes.Content, "/tmp") {
 			t.Fatalf("s2 shell = %+v err=%v", shellRes, err)
 		}
 	}

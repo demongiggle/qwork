@@ -1,0 +1,32 @@
+name: Shell isolation test runtime
+description: Prepare the OS sandbox and Python integration fixtures
+runs:
+  using: composite
+  steps:
+    - name: Install the Linux shell sandbox
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! test -x /usr/bin/bwrap; then
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+        fi
+        /usr/bin/bwrap --version
+        export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/portable"
+        python3 -m pip install --only-binary=:all: uv==0.9.5
+        python3 -m uv python install 3.12.12 --no-bin
+        dist="$UV_PYTHON_INSTALL_DIR/cpython-3.12.12-linux-x86_64-gnu"
+        test -x "$dist/bin/python3"
+        echo "QWORK_TEST_PYTHON_DIST=$dist" >> "$GITHUB_ENV"
+    - name: Prepare standalone Python for the Windows AppContainer test
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'portable'
+        python -m pip install --only-binary=:all: uv==0.9.5
+        python -m uv python install 3.12.12 --no-bin
+        $dist = Join-Path $env:UV_PYTHON_INSTALL_DIR 'cpython-3.12.12-windows-x86_64-none'
+        if (!(Test-Path -LiteralPath "$dist\python.exe")) { throw 'Standalone Python missing' }
+        "QWORK_TEST_PYTHON_DIST=$dist" >> $env:GITHUB_ENV

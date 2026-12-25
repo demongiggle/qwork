@@ -159,7 +159,55 @@ Non-streaming chat cannot approve calls. CLI generation requires
 
 ## Security
 
-Keep the Web UI bound to localhost: it has no built-in authentication. Built-in file tools are scoped to the session workspace, scratch directory, and a pinned copy of shared tools. Use save_tool to publish changes for future turns. **Shell commands are not sandboxed** and run with your OS permissions. Shell and the built-in web tools run without an approval prompt.
+Keep the Web UI bound to localhost. It has no built-in authentication. Shell commands and their child processes run offline in Bubblewrap on Linux or a standard Windows AppContainer. Install Bubblewrap at `/usr/bin/bwrap` on Linux. If isolation is unavailable, only the shell is disabled. Providers, web search and web fetch have separate network access.
+
+### What can the agent do?
+
+🟢 **Automatic** runs without a prompt. 🟡 **Ask once** waits for your decision on
+one exact operation. 🔴 **Blocked** has no approval override.
+
+| Operation | Sandbox only (#16, #18) | With approvals (#19) |
+| --- | :---: | :---: |
+| Read uploads and create, edit or delete files in this chat | 🟢 | 🟢 |
+| Run offline shell commands, Python, saved scripts and child processes | 🟢 | 🟢 |
+| Analyze a spreadsheet, draw charts or produce PDF, Word and Excel reports | 🟢 | 🟢 |
+| Search the web or read public pages with Web Search and Web Fetch | 🟢 | 🟢 |
+| Save or update a reusable script with `save_tool` | 🟢 | 🟢 |
+| Delete a shared script | 🟡 | 🟡 |
+| Import a named document from Desktop, Documents or Downloads | 🔴 | 🟡 |
+| List document names in one of those folders | 🔴 | 🟡 |
+| Export a report to one of those folders, including an explicit overwrite | 🔴 | 🟡 |
+| Copy one named document from another chat | 🔴 | 🟡 |
+| Download a file or save a public HTTPS API response for Python | 🔴 | 🟡 |
+| Upload one workspace document to a public HTTPS address | 🔴 | 🟡 |
+| Fetch an operator-enabled intranet or loopback URL | 🔴 | 🟡 |
+| Install PyPI packages and dependencies for all sessions with `pip_install` | 🔴 | 🟢 |
+| Clone a public HTTPS repository into a new workspace folder with `git_clone` | 🔴 | 🟡 |
+| Connect directly from the shell with `curl` or Git | 🔴 | 🔴 |
+| Read private key stores, OAuth tokens, browser cookies or host environment secrets | 🔴 | 🔴 |
+| Modify QWork itself, gain administrator privileges or disable isolation | 🔴 | 🔴 |
+
+For example, you can approve a single GET to save stock prices as `prices.json`.
+Python then analyzes that file offline without another prompt. QWork performs
+the approved transfer. The shell stays offline, even after approval.
+
+**Shared Python packages** — A standalone `pip install pandas openpyxl`
+request runs without confirmation. QWork installs the packages under
+`bin/python-dist/qwork-packages/` for every session using this installation.
+Upgrades and untrusted packages can affect other chats.
+See [Python package installation](docs/reference.md#python-package-installation).
+
+To clone a project, ask “Clone https://github.com/example/project.git into
+`project`.” Check the repository URL and destination before approving.
+QWork uses installed Git to fetch the latest commit of the default branch.
+Private repositories, SSH and recursive submodules are unsupported.
+
+Use **Allow once** in the local Web UI or enter the displayed code in the
+interactive CLI with `-approve-tools`. Requests expire after 90 seconds.
+[Supported folders, file types, network destinations and package limits](docs/reference.md#one-time-permissions)
+apply on both Linux and Windows. Image billing settings are separate.
+
+**Windows known issue** — Files readable by `ALL APPLICATION PACKAGES` may be visible outside the session. Keep secrets out of those directories. See [Shell isolation](docs/shell-isolation.md) for requirements, limitations and the CLI move to `workspace/.cli/`.
 
 qwork masks recognized text credentials before model calls and treats external content as reference data. These safeguards cannot prevent every leak or every prompt injection. See [credential filtering](docs/reference.md#model-bound-credential-filtering) and [approval rules](docs/reference.md#prompt-injection-safeguards).
 

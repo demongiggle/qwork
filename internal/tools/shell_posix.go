@@ -1,14 +1,20 @@
-//go:build !windows
+//go:build !linux && !windows
 
 package tools
 
 import (
 	"context"
-	"os/exec"
+	"fmt"
+	"os"
 )
 
-const shellCommandDescription = "Command string in sh syntax."
+const shellCommandDescription = "Shell unavailable on this operating system."
 
-func (r *Registry) shellCommand(ctx context.Context, command string) (*exec.Cmd, error) {
-	return exec.CommandContext(ctx, "sh", "-c", command), nil
+func (r *Registry) runShell(context.Context, string, *shellOutput) error {
+	return fmt.Errorf("%w: requires Linux with Bubblewrap or Windows with AppContainer", errNoIsolation)
 }
+
+func safeStageEntry(os.FileInfo) bool { return false }
+func checkStageFile(*os.File) error   { return errNoIsolation }
+
+func publishPackages(context.Context, string, string) error { return errNoIsolation }

@@ -133,24 +133,24 @@ func TestDeleteTool(t *testing.T) {
 	save("dup.sh")
 
 	// Ambiguous stem fails cleanly.
-	res, _ := r.ExecuteDetailed(ctx, call("delete_tool", map[string]any{"name": "dup"}))
+	res := granted(t, r, call("delete_tool", map[string]any{"name": "dup"}))
 	if !res.IsError || !strings.Contains(res.Content, "ambiguous") {
 		t.Fatalf("expected ambiguous error, got %+v", res)
 	}
 
 	// Unique stem succeeds.
-	res, err := r.ExecuteDetailed(ctx, call("delete_tool", map[string]any{"name": "alpha"}))
-	if err != nil || res.IsError {
-		t.Fatalf("delete alpha by stem: %+v err=%v", res, err)
+	res = granted(t, r, call("delete_tool", map[string]any{"name": "alpha"}))
+	if res.IsError {
+		t.Fatalf("delete alpha by stem: %+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(root, "tools", "alpha.py")); !os.IsNotExist(err) {
 		t.Fatalf("alpha.py still exists: %v", err)
 	}
 
 	// Exact filename removes one of the dups.
-	res, err = r.ExecuteDetailed(ctx, call("delete_tool", map[string]any{"name": "dup.sh"}))
-	if err != nil || res.IsError {
-		t.Fatalf("delete dup.sh: %+v err=%v", res, err)
+	res = granted(t, r, call("delete_tool", map[string]any{"name": "dup.sh"}))
+	if res.IsError {
+		t.Fatalf("delete dup.sh: %+v", res)
 	}
 	list, err := r.ListSavedTools()
 	if err != nil {
@@ -161,7 +161,7 @@ func TestDeleteTool(t *testing.T) {
 	}
 
 	// Missing tool errors.
-	res, _ = r.ExecuteDetailed(ctx, call("delete_tool", map[string]any{"name": "nonexistent.py"}))
+	res = granted(t, r, call("delete_tool", map[string]any{"name": "nonexistent.py"}))
 	if !res.IsError {
 		t.Fatalf("expected error deleting missing tool, got %+v", res)
 	}

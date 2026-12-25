@@ -8,8 +8,8 @@
 <workdir>/          # cwd = workdir, data follows cwd not binary
   qwork.toml        # only config source (or -config)
   .qwork/sessions/  # one <id>.json per chat, auto-created
-  workspace/        # workspace/<session-id>/ per web chat (direct in CLI)
-  tmp/              # tmp/<session-id>/ scratch per web chat (direct in CLI)
+  workspace/        # workspace/<session-id>/ per web chat (.cli/ in CLI)
+  tmp/              # tmp/<session-id>/ scratch per web chat (.cli/ in CLI)
   tools/            # reusable LLM-authored scripts + manifest, shared across chats
   bin/qwork         # built binary (qwork.exe on Windows)
   bin/python-dist/  # optional portable Python beside the launcher
@@ -94,7 +94,7 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
 - `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
-- `shell(command)` — sh on Unix, `cmd.exe` on Windows, cwd=active workspace, 30s timeout, 64K truncation, inherits launcher `PATH`
+- `shell(command)` — isolated offline `sh` on Linux or `cmd.exe` on Windows, 30s timeout, 64 KiB output limit. See [Shell isolation](shell-isolation.md)
 - `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
@@ -107,7 +107,7 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `save_tool(name, description, usage, content, tags?)` — save or update a tested, parameterized reusable script in `tools/` and record its metadata in `tools/manifest.json`
 - `delete_tool(name)` — remove a saved script from `tools/` and prune it from `tools/manifest.json`
 
-Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/` and `tmp/` directly. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or pinned copy of the shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. Shell commands retain host permissions and inherit `TMPDIR`, `TMP`, and `TEMP` pointing to the active scratch directory plus `QWORK_TOOLS_DIR` pointing to the turn’s temporary copy of `tools/`. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
+Each web chat session is isolated in `workspace/<session-id>/` and `tmp/<session-id>/` (removed automatically when the session is deleted); one-shot CLI uses `workspace/.cli/` and `tmp/.cli/`. The file tools resolve relative paths like `report.csv` inside the active workspace and accept paths inside the active workspace, active scratch directory, or pinned copy of the shared `tools/` directory. Built-in file access is confined to these directories (a session cannot access another session's files). File tools follow relative symlinks that stay inside the selected directory. For shell commands use relative filenames, `TMPDIR` for scratch and `QWORK_TOOLS_DIR` for the turn's read-only tool snapshot. A live catalog of saved scripts in `tools/` is injected into each model turn so similar future questions can reuse them across chats.
 
 Web tools only reach public HTTP(S) destinations: loopback, private, link-local, and other non-public addresses are rejected on every redirect. Returned pages are wrapped as untrusted reference data. `view_image` and `preview_html` screenshots use the provider's multimodal message format (OpenAI-compatible content parts or native Ollama `images`); the active model must support image input.
 
@@ -189,10 +189,102 @@ headers and PEM private keys). This applies to the current prompt, resumed
 history and text tool results in both Web and CLI. It does not change the
 original local transcript or the provider's authentication header.
 
-This is an accidental-disclosure safeguard, not a sandbox or a guarantee
-against every leak. It does not inspect images, recognize all personal data,
-or stop shell commands from accessing files or the network with host permissions.
+Credential masking does not inspect images or recognize every type of personal data. Shell isolation is enforced separately by the OS.
 Do not put data that must never be exposed to the agent in its accessible workspace.
+
+## One-time permissions
+
+The local Web UI displays the operation, access, exact arguments and expiry.
+Select **Allow once** or **Deny**. In an interactive terminal, run
+`qwork -approve-tools "your prompt"` and enter the displayed one-time code.
+Press Enter to deny. A timeout retires the CLI approval reader for that run
+so a late response cannot approve a later operation.
+
+Each grant matches one request in the current chat, follow-up or CLI run.
+The 90-second deadline applies to starting the operation. Rejection, cancellation,
+steering while waiting, expired or replayed decisions and altered arguments
+cannot start that operation. Without a local review channel the request fails
+closed. Non-streaming API calls and unattended CLI runs cannot approve.
+Image generation settings never authorize these tools.
+
+| Tool | Requested access and limits |
+| --- | --- |
+| `list_documents` | Names of supported files directly in one folder with up to 500 entries. No recursive listing. |
+| `import_document` | Copy a file into the workspace using its original name. The model may subsequently read the copy. |
+| `export_document` | Copy a workspace file under its original name. Set `overwrite` to false to create a new file or true to replace an existing one. |
+| `copy_session_document` | Copy a top-level file from the specified main chat ID. No transcript, scratch or follow-up access. |
+| `download_file` | One GET into a new workspace file. |
+| `upload_file` | One POST of the entire workspace file as raw bytes to a public HTTPS URL. Review the destination and file before approving. |
+| `git_clone` | Shallow clone one public HTTPS repository into a new workspace folder. Review both `url` and `destination`. |
+
+
+Document tools use a single filename, up to 32 MiB, directly under the active
+workspace or the home directory's `Desktop`, `Documents` or `Downloads` folder.
+Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, MD, JSON, PNG,
+JPG, JPEG and WebP. Avoid links, hidden files and credential names. Configured
+key files and settings are excluded. Ordinary documents can still contain
+sensitive data. Keep private material out of files you authorize.
+
+Transfers do not follow redirects or accept custom authentication headers.
+Use public HTTPS URLs without credentials. Query fields are limited to common
+date, symbol, pagination and format parameters. Private and loopback GETs
+also require the operator to set `QWORK_LOCAL_GET_URLS` before starting QWork.
+Use one exact URL per line with a literal IP and explicit port, such as
+`http://127.0.0.1:8090/prices`. Only enable trusted read-only endpoints.
+Each use still prompts. Private uploads and link-local addresses are blocked.
+
+### Python package installation
+
+The `pip_install` tool and standalone `pip install`, `pip3 install` and
+`python -m pip install` commands run automatically. For example,
+`pip install pandas openpyxl==3.1.5` lets pip choose compatible versions
+of pandas and dependencies while pinning openpyxl. Use PyPI names, extras
+and version constraints. No custom indexes, VCS references, local paths,
+requirements files or arbitrary installer flags are forwarded.
+
+QWork starts pip in a disposable sandbox without the conversation files.
+QWork retrieves official PyPI project indexes and checks the SHA-256
+of advertised distributions. Both native and pure Python wheels work.
+Source builds need a compatible toolchain and build dependencies already
+available in the sandbox. The installer has a ten-minute time budget.
+
+Successful installs replace the shared package directory
+`bin/python-dist/qwork-packages/`. Ordinary sandbox Python processes
+load it via `PYTHONPATH`. Python's isolated mode (`-I`) ignores that
+variable. The installation survives closing a chat and restarting QWork.
+A failed install leaves the previous packages in place. Run only one
+installation at a time.
+
+**Trust boundary** — New packages can run code in later sandbox sessions.
+An incompatible upgrade can also disrupt other chats. Disable `pip_install`
+to prevent automatic installs. The shell remains offline and cannot modify
+the portable runtime directly.
+
+### Cloning a public repository
+
+```json
+{"url":"https://github.com/example/project.git","destination":"project"}
+```
+
+Use an up-to-date Git at `/usr/bin/git` on Linux or
+`%ProgramFiles%\Git\cmd\git.exe` on Windows. The destination is a single
+new folder in this chat. Use letters, digits, underscores, dots or hyphens,
+starting with a letter, digit or underscore. Existing folders are never reused.
+
+QWork runs Git in a temporary directory with a clean environment. A temporary
+loopback relay forwards only Git discovery and upload-pack requests to the
+approved public HTTPS repository on port 443. Use the canonical Smart HTTP
+URL without embedded credentials, query parameters, fragments or redirects.
+Each response is limited to 64 MiB. The operation times out after 90 seconds.
+QWork checks the staged tree for portable paths, at most 20,000 entries and
+256 MiB before completing the copy into the workspace. Allow additional
+disk space for Git staging and workspace history.
+
+The clone includes `.git`, the original remote URL and one commit from the
+default branch. Symbolic links are checked out as text. There is no sign-in,
+host Git configuration, hook execution, submodule recursion or LFS download.
+A clone approval does not authorize later fetches or pushes. Treat repository
+content as untrusted input.
 
 ## Prompt injection safeguards
 
@@ -203,7 +295,7 @@ The runtime enforces approvals even if a model ignores those distinctions:
 - Built-in reads, writes, edits, image reads and saving reusable tools work
   without confirmation. They are confined to the current session's
   `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
-  its own un-namespaced workspace and scratch directories as usual.
+  reserved `.cli` subdirectories for workspace and scratch.
 - Shell, HTML previews, and the built-in web fetch/search tools run without asking.
   Deleting saved tools and using new tools still need approval
   of the exact call. Saving a script does not execute it.
@@ -220,10 +312,7 @@ The runtime enforces approvals even if a model ignores those distinctions:
   Interactive widgets in completed replies run automatically in sandboxed frames
   when visible. Workspace media and Mermaid diagrams also render inline.
 
-This limits the effects of prompt injection, not every misleading answer.
-A model can still see the ordinary workspace data it is allowed to read, and a
-shell command runs with host privileges without asking. Treat prompts that
-read untrusted content as potentially able to cause shell or network actions.
+Untrusted input may still prompt the model to send session data to a provider or web tool. The shell's network restrictions only apply to its own process tree.
 Do not run qwork's local Web UI as a public service.
 
 ## Word editing and preview
