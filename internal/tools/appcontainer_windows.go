@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
-
 	"runtime"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"

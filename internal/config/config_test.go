@@ -747,6 +747,13 @@ func TestCheckPrivatePaths(t *testing.T) {
 	if err := cfg.CheckPrivatePaths(input); err != nil {
 		t.Fatal(err)
 	}
+	alias := filepath.Join(dir, "alias")
+	if os.Symlink(input, alias) == nil {
+		cfg.Provider.APIKeyPath = filepath.Join(alias, "new", "missing.key")
+		if cfg.CheckPrivatePaths(input) == nil {
+			t.Fatal("accepted future credential path through directory alias")
+		}
+	}
 	link := filepath.Join(dir, "outside.key")
 	if os.Symlink(secret, link) == nil {
 		cfg.Provider.APIKeyPath = link

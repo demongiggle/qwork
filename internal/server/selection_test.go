@@ -33,7 +33,7 @@ func TestPublicConfigExcludesKeyAndPath(t *testing.T) {
 		Name:       "openai",
 		Model:      "one",
 		APIKey:     "test-secret-do-not-leak",
-		APIKeyPath: "/home/someone/secret-dir/openai.key",
+		APIKeyPath: filepath.Join(t.TempDir(), "secret-dir", "openai.key"),
 	}
 	s, err := NewWithLogger(cfg, t.TempDir(), "test", nil)
 	if err != nil {

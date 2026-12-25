@@ -21,9 +21,9 @@ const shellCommandDescription = "Windows Command Prompt (cmd.exe) syntax. Use re
 // Use a random profile so existing network exemptions cannot apply.
 type shellTurn struct {
 	sync.Mutex
-	dir, owner string
-	sid        *windows.SID
-	remove     func() error
+	dir, owner, profile string
+	sid                 *windows.SID
+	remove              func() error
 }
 
 func (t *shellTurn) close() {
@@ -57,8 +57,8 @@ func (t *shellTurn) mkdir(name string, writable bool) (string, error) {
 	}
 	rights := "0x1200a9" // read and execute
 	if writable {
-		rights = "0x1301bf"
-	} // modify
+		rights = "0x1301bf" // modify
+	}
 	return path, restrictStage(path, t.owner, "(A;OICI;"+rights+";;;"+t.sid.String()+")", writable)
 }
 
@@ -92,7 +92,8 @@ func (t *shellTurn) setup(ctx context.Context, r *Registry) (err error) {
 	if windows.GetDriveType(volume) != windows.DRIVE_FIXED || windows.GetVolumeInformation(volume, nil, 0, nil, nil, &flags, nil, 0) != nil || flags&windows.FILE_PERSISTENT_ACLS == 0 {
 		return errors.New("AppContainer requires a local temporary drive with persistent ACLs")
 	}
-	t.sid, t.remove, err = createShellProfile("QWork.Shell." + rand.Text())
+	t.profile = "QWork.Shell." + rand.Text()
+	t.sid, t.remove, err = createShellProfile(t.profile)
 	if err != nil {
 		return err
 	}
@@ -102,6 +103,9 @@ func (t *shellTurn) setup(ctx context.Context, r *Registry) (err error) {
 	dist, err := r.runtimePath()
 	if err != nil || dist == "" {
 		return err
+	}
+	if rel, e := filepath.Rel(dist, t.dir); e == nil && filepath.IsLocal(rel) {
+		return errors.New("temporary directory nested in Python runtime")
 	}
 	target, err := t.mkdir("runtime", false)
 	if err != nil {
@@ -168,6 +172,16 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 			publish = append(publish, func() error { return before.publish(ctx, host, stage) })
 		}
 	}
+	// Windows redirects TMP and TEMP below LOCALAPPDATA for AppContainers.
+	// Keep this per-command profile separate from persistent TMPDIR scratch.
+	profile, err := t.mkdir("profile", true)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errNoIsolation, err)
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(profile)) }()
+	if err := os.MkdirAll(filepath.Join(profile, "Packages", t.profile, "AC", "Temp"), 0700); err != nil {
+		return fmt.Errorf("%w: %v", errNoIsolation, err)
+	}
 	win, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return err
@@ -181,8 +195,8 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 	dist := filepath.Join(t.dir, "runtime")
 	path := strings.Join([]string{dist, filepath.Join(dist, "Scripts"), system, win}, ";")
 	env := []string{
-		"APPDATA=" + temp, "COMSPEC=" + shell, "HOME=" + temp, "LOCALAPPDATA=" + temp, "MPLCONFIGDIR=" + temp,
-		"PATH=" + path, "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONIOENCODING=utf-8",
+		"APPDATA=" + temp, "COMSPEC=" + shell, "HOME=" + temp, "LOCALAPPDATA=" + profile, "MPLCONFIGDIR=" + temp,
+		"PATH=" + path, "PATHEXT=.COM;.EXE;.BAT;.CMD", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONIOENCODING=utf-8",
 		"PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "QWORK_TOOLS_DIR=" + filepath.Join(t.dir, "tools"),
 		"SystemRoot=" + win, "TEMP=" + temp, "TMP=" + temp, "TMPDIR=" + temp, "USERPROFILE=" + temp, "WINDIR=" + win,
 	}

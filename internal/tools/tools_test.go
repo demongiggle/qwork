@@ -336,7 +336,7 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 	}
 	script, contents := "portable-tool", "#!/bin/sh\nprintf scratch > \"$TMPDIR/test.txt\"\nprintf '%s\\n' \"$TMP\" \"$TEMP\" \"$QWORK_TOOLS_DIR\" > dirs.txt\n"
 	if runtime.GOOS == "windows" {
-		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n(echo %QWORK_TOOLS_DIR%) >> dirs.txt\r\n"
+		script, contents = "portable-tool.cmd", "@echo off\r\n(echo scratch) > \"%TMPDIR%\\test.txt\"\r\n(echo profile) > \"%TEMP%\\check.txt\" || exit /b 1\r\n(echo %TMP%) > dirs.txt\r\n(echo %TEMP%) >> dirs.txt\r\n(echo %QWORK_TOOLS_DIR%) >> dirs.txt\r\n"
 	}
 	if err := os.WriteFile(filepath.Join(bin, script), []byte(contents), 0o755); err != nil {
 		t.Fatal(err)
@@ -351,8 +351,16 @@ func TestShellUsesPortablePathAndScratch(t *testing.T) {
 	}
 	got, err = os.ReadFile(filepath.Join(r.WorkspaceDir(), "dirs.txt"))
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(got), "\r\n", "\n")), "\n")
-	if err != nil || len(lines) != 3 || filepath.Base(lines[0]) != "tmp" || lines[0] != lines[1] || filepath.Base(lines[2]) != "tools" {
+	if err != nil || len(lines) != 3 || lines[0] != lines[1] || filepath.Base(lines[2]) != "tools" {
 		t.Fatalf("env variables = %q, error %v", got, err)
+	}
+	parent := filepath.Dir(lines[2])
+	base := filepath.Join(parent, "tmp")
+	if runtime.GOOS == "windows" {
+		base = filepath.Join(parent, "profile")
+	}
+	if rel, err := filepath.Rel(base, lines[0]); err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("temporary files outside isolation: %q", lines[0])
 	}
 }
 

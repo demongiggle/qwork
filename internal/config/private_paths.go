@@ -34,26 +34,49 @@ func (c Config) CheckPrivatePaths(dirs ...string) error {
 		if err != nil {
 			return errors.New(message)
 		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil && !os.IsNotExist(err) {
+		resolved, err := resolvePrivatePath(path)
+		if err != nil {
 			return errors.New(message)
 		}
 		for _, dir := range dirs {
 			if dir == "" {
 				continue
 			}
-			base, err := filepath.EvalSymlinks(dir)
-			if os.IsNotExist(err) {
-				base = dir
-			} else if err != nil {
+			base, err := resolvePrivatePath(dir)
+			if err != nil {
 				return errors.New(message)
 			}
-			for _, target := range []string{path, resolved} {
-				if rel, err := filepath.Rel(base, target); err == nil && filepath.IsLocal(rel) {
-					return errors.New(message)
-				}
+			if withinDirectory(dir, path) || withinDirectory(base, resolved) {
+				return errors.New(message)
 			}
 		}
 	}
 	return nil
+}
+
+func withinDirectory(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// Resolve the existing prefix even for a file that has yet to be written.
+// On Windows this also normalizes short directory names (e.g. RUNNER~1).
+func resolvePrivatePath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var suffix string
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(resolved, suffix), nil
+		}
+		parent := filepath.Dir(path)
+		if !os.IsNotExist(err) || parent == path {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(path), suffix)
+		path = parent
+	}
 }

@@ -67,7 +67,9 @@ the output pipe and null input handles are inherited.
 
 QWork stages regular files in fresh directories with restricted ACLs instead
 of editing permissions on the originals. The runtime copy can be reused for
-the duration of a turn. Allow enough temporary disk space for Python, the
+the duration of a turn. Windows redirects `TMP` and `TEMP` to a private
+per-command profile. Use `TMPDIR` for scratch shared across commands.
+Allow enough temporary disk space for Python, the
 workspace, scratch and the command's results. After the process tree stops,
 QWork checks for conflicting host changes and copies changes back, including
 deletions and output from commands that returned a nonzero exit code. An

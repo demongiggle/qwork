@@ -205,6 +205,13 @@ except OSError:
     pass
 else:
     raise AssertionError("writable saved tool")
+if sys.platform == "linux":
+    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+        try:
+            socket.socket(family).close()
+        except PermissionError:
+            continue
+        raise AssertionError("socket creation permitted")
 for proto, kind in (("tcp",socket.SOCK_STREAM), ("udp",socket.SOCK_DGRAM)):
     try:
         with socket.socket(socket.AF_INET,kind) as sock:
