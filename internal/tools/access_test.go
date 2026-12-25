@@ -41,8 +41,10 @@ func granted(t *testing.T, r *Registry, tc llm.ToolCall) llm.ToolResult {
 func TestPrivilegeBoundToExactSessionAndArguments(t *testing.T) {
 	r := shellRegistry(t)
 	tc := call("list_documents", map[string]any{"folder": "Desktop"})
-	if _, err := r.ExecuteDetailed(t.Context(), tc); err == nil {
-		t.Fatal("missing approval")
+	for _, name := range []string{"delete_tool", "generate_image", "future_tool", "import_document", "export_document", "list_documents", "copy_session_document", "download_file", "upload_file", "install_wheel"} {
+		if _, err := r.ExecuteDetailed(t.Context(), call(name, map[string]any{})); err == nil || !strings.Contains(err.Error(), "approval") {
+			t.Fatal("missing approval gate for", name)
+		}
 	}
 	for _, change := range []string{"arguments", "id", "name", "scope", "expired", "cancelled"} {
 		t.Run(change, func(t *testing.T) {

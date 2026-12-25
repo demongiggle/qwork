@@ -16,6 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/DemonGiggle/qwork/internal/approval"
 
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
@@ -76,7 +79,9 @@ func TestImageGenerationSession(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	run := func(args string) llm.ToolResult {
-		result, err := reg.ExecuteDetailed(context.Background(), llm.ToolCall{Name: "generate_image", Arguments: json.RawMessage(args)})
+		tc := llm.ToolCall{Name: "generate_image", Arguments: json.RawMessage(args)}
+		ctx := approval.WithGrant(t.Context(), reg, tc, time.Now().Add(time.Minute))
+		result, err := reg.ExecuteDetailed(ctx, tc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +189,9 @@ func TestGeminiGeneration(t *testing.T) {
 		body := fmt.Sprintf(`{"candidates":[{"content":{"parts":[{"inlineData":{"data":"%s"}}]}}]}`, base64.StdEncoding.EncodeToString(data.Bytes()))
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	res, err := reg.ExecuteDetailed(context.Background(), llm.ToolCall{Name: "generate_image", Arguments: json.RawMessage(`{"prompt":"Draw a tortoiseshell cat","aspect_ratio":"16:9"}`)})
+	tc := llm.ToolCall{Name: "generate_image", Arguments: json.RawMessage(`{"prompt":"Draw a tortoiseshell cat","aspect_ratio":"16:9"}`)}
+	ctx := approval.WithGrant(t.Context(), reg, tc, time.Now().Add(time.Minute))
+	res, err := reg.ExecuteDetailed(ctx, tc)
 	if err != nil || res.IsError || !strings.HasSuffix(res.Content, ".png") {
 		t.Fatal(res, err)
 	}

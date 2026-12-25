@@ -187,10 +187,15 @@ func (r *Registry) installOffline(ctx context.Context, file string, data []byte)
 	// File matched a trusted, strictly restricted name. Pass only the random
 	// subdirectory basename and wheel filename, never host paths or URLs.
 	sub := filepath.Base(stage)
-	const flags = " -I -m pip --isolated install --no-index --no-deps --only-binary=:all: --disable-pip-version-check "
-	cmd := "python3" + flags + "--target \"$TMPDIR/packages\" \"$TMPDIR/" + sub + "/" + file + "\""
+	const flags = " --isolated install --no-index --no-deps --only-binary=:all: --disable-pip-version-check "
+	cmd := "python3 -I -m pip" + flags + "--target \"$TMPDIR/packages\" \"$TMPDIR/" + sub + "/" + file + "\""
 	if runtime.GOOS == "windows" {
-		cmd = "python" + flags + "--target \"%TMPDIR%\\packages\" \"%TMPDIR%\\" + sub + "\\" + file + "\""
+		// Python 3.12.4+ on Windows gives mkdir(0700) a user-only ACL.
+		// pip's temporary directories then exclude its own AppContainer SID.
+		// In this isolated pip process only, inherit the private staging ACL
+		// (owner + this package) for those directories. No host ACLs change.
+		const pip = `python -I -c "import os,runpy; mkdir=os.mkdir; os.mkdir=lambda path,mode=0o777,**kw: mkdir(path,0o777 if mode==0o700 else mode,**kw); runpy.run_module('pip',run_name='__main__',alter_sys=True)"`
+		cmd = pip + flags + "--target \"%TMPDIR%\\packages\" \"%TMPDIR%\\" + sub + "\\" + file + "\""
 	}
 	if _, e = r.shell(ctx, cmd); e != nil {
 		return "", fmt.Errorf("offline wheel installation failed: %w", e)

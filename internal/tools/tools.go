@@ -449,7 +449,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	if !r.ToolEnabled(call.Name) {
 		return llm.ToolResult{}, fmt.Errorf("tool %q is disabled", call.Name)
 	}
-	if isAccessTool(call.Name) {
+	if r.RequiresToolApproval(call.Name) {
 		if !approval.Consume(ctx, r, call) {
 			return llm.ToolResult{}, fmt.Errorf("missing or expired one-use approval")
 		}

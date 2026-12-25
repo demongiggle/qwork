@@ -687,8 +687,17 @@ function setToolDebug(enabled) {
     const heading = document.createElement("strong");
     heading.textContent = "Permission requested · " + payload.name;
     const proposal = document.createElement("pre");
+    // Show the exact server proposal, even when the preceding tool card
+    // is collapsed. Render model-controlled values only as text.
     proposal.textContent = payload.arguments;
+    if (["import_document", "export_document", "list_documents", "copy_session_document",
+         "upload_file", "download_file", "install_wheel"].includes(payload.name)) {
+      const fields = JSON.parse(payload.arguments);
+      proposal.textContent = Object.entries(fields)
+        .map(([key, value]) => key + " = " + JSON.stringify(value)).join("\n");
+    }
     const expiry = document.createElement("p");
+    expiry.className = "approval-expiry";
     expiry.textContent = "Expires at " + new Date(payload.expires).toLocaleTimeString();
     card.append(heading, note, proposal, expiry);
     if (isImage && payload.preview) {
@@ -717,7 +726,7 @@ function setToolDebug(enabled) {
       button.type = "button";
       button.textContent = label;
       button.onclick = async (event) => {
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || button.disabled) return;
         buttons.forEach(b => { b.disabled = true; });
         try {
           const reply = await fetch("/api/sessions/" + encodeURIComponent(sessionId) + "/tool-approval", {
