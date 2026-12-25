@@ -12,10 +12,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Build and check the standalone launcher
@@ -30,9 +30,12 @@ jobs:
           $env:UV_PYTHON_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'portable'
           python -m pip install --only-binary=:all: uv==0.9.5
           python -m uv python install 3.12 --no-bin
-          $exe = python -m uv python find 3.12 --managed-python --no-project
-          $dist = Split-Path -Parent $exe
-          if (!$dist.StartsWith($env:UV_PYTHON_INSTALL_DIR)) { throw 'Expected temporary standalone Python' }
+          $interpreters = @(Get-ChildItem -LiteralPath $env:UV_PYTHON_INSTALL_DIR -Recurse -File -Filter python.exe |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'Lib\os.py') })
+          if ($interpreters.Count -ne 1) { throw "Expected one standalone Python, found $($interpreters.Count)" }
+          $exe = $interpreters[0].FullName
+          $dist = $interpreters[0].DirectoryName
+          Write-Host "Standalone Python: $exe"
           python -m uv pip install --python $exe --target "$dist\Lib\site-packages" --link-mode copy --only-binary :all: numpy==2.2.6 pandas==2.3.2 openpyxl==3.1.5 matplotlib==3.10.6
           & $exe -I -B -c "import sys,platform; print(platform.platform(), sys.version)"
           "PY_DIST=$dist" >> $env:GITHUB_ENV
