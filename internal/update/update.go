@@ -3,6 +3,7 @@
 package update
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -19,7 +20,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DemonGiggle/qwork/internal/filelock"
 	"github.com/DemonGiggle/qwork/internal/version"
 )
 
@@ -125,6 +125,11 @@ func Dispatch(tag string, args []string) (bool, int, error) {
 		return false, 0, errors.New("installed executable does not match its release tag")
 	}
 	next, err := newerSlot(bin, v)
+	if err == nil && next == "" && filepath.Base(filepath.Dir(exe)) == slots {
+		if err := finishLaunchers(bin, tag, v); err != nil && !errors.Is(err, ErrBusy) {
+			fmt.Fprintf(os.Stderr, "qwork: launcher update failed, will retry on next start: %v\n", err)
+		}
+	}
 	if err != nil || next == "" {
 		return false, 0, err
 	}
@@ -284,7 +289,7 @@ func (m *Manager) RunAutomatic(ctx context.Context, ticks <-chan time.Time, logf
 	if _, ok := version.Parse(m.tag); !ok || m.bin == "" {
 		return
 	}
-	logf("automatic updater started for %s", m.bin)
+	logf("automatic updater started for %s (portable executable, run.sh and run.bat)", m.bin)
 	for ctx.Err() == nil {
 		on, err := m.automatic()
 		if on {
@@ -345,17 +350,11 @@ func (m *Manager) perform(ctx context.Context, apply bool) error {
 		if err != nil {
 			return err
 		}
-		lock, err := os.OpenFile(filepath.Join(dir, ".install-lock"), os.O_CREATE|os.O_RDWR, 0600)
+		lock, err := installLock(dir)
 		if err != nil {
 			return err
 		}
 		defer lock.Close()
-		if err := filelock.Try(lock, true); err != nil {
-			if errors.Is(err, filelock.ErrBusy) {
-				return ErrBusy
-			}
-			return err
-		}
 	}
 	s, err := m.Status()
 	if err != nil {
@@ -385,7 +384,7 @@ func Run(ctx context.Context, tag string, out io.Writer) error {
 		return err
 	}
 	if s.Pending != "" {
-		fmt.Fprintf(out, "Installed qwork %s. Restart qwork to use the new release.\n", s.Pending)
+		fmt.Fprintf(out, "Installed qwork %s. Restart with run.sh or run.bat to use the new release.\n", s.Pending)
 	} else {
 		fmt.Fprintf(out, "qwork %s: no newer release available.\n", tag)
 	}
@@ -452,34 +451,144 @@ func discover(ctx context.Context, client *http.Client, current version.Version)
 	}
 }
 
-func activate(ctx context.Context, client *http.Client, dir, name string, rel release) error {
+func releaseAsset(rel release, name string, limit int64) (asset, []byte, error) {
 	var found *asset
 	for i := range rel.Assets {
 		if rel.Assets[i].Name == name {
 			if found != nil {
-				return fmt.Errorf("duplicate release asset %s", name)
+				return asset{}, nil, fmt.Errorf("duplicate release asset %s", name)
 			}
 			found = &rel.Assets[i]
 		}
 	}
-	if found == nil || found.State != "uploaded" || found.Size < 1 || found.Size > maxBinary {
-		return fmt.Errorf("missing or invalid release asset %s", name)
+	if found == nil || found.State != "uploaded" || found.Size < 1 || found.Size > limit {
+		return asset{}, nil, fmt.Errorf("missing or invalid release asset %s", name)
 	}
-	rawDigest, ok := strings.CutPrefix(found.Digest, "sha256:")
-	hash, err := hex.DecodeString(rawDigest)
+	raw, ok := strings.CutPrefix(found.Digest, "sha256:")
+	hash, err := hex.DecodeString(raw)
 	if !ok || err != nil || len(hash) != sha256.Size {
-		return fmt.Errorf("no valid SHA-256 for %s", name)
+		return asset{}, nil, fmt.Errorf("no valid SHA-256 for %s", name)
 	}
-
-	dst := filepath.Join(dir, "qwork-"+rel.Tag+binarySuffix())
-	if err := download(ctx, client, downloadBase+rel.Tag+"/"+name, dst, found.Size, hash); err != nil {
-		return err
-	}
-	return nil
+	return *found, hash, nil
 }
 
-func download(ctx context.Context, client *http.Client, url, dst string, size int64, hash []byte) error {
-	resp, err := get(ctx, client, url, "application/octet-stream")
+func activate(ctx context.Context, client *http.Client, dir, name string, rel release) error {
+	binary, digest, err := releaseAsset(rel, name, maxBinary)
+	if err != nil {
+		return err
+	}
+	prefix := strings.TrimSuffix(name, ".exe")
+	archiveName := "qwork-" + rel.Tag + "-" + strings.TrimPrefix(prefix, "qwork-") + ".zip"
+	stage, err := os.MkdirTemp(dir, ".download-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	executable := filepath.Join(stage, "binary")
+	dst := filepath.Join(dir, "qwork-"+rel.Tag+binarySuffix())
+	commit := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return os.Rename(executable, dst)
+	}
+	// Releases predating portable archives can still provide a verified binary.
+	// Never silently downgrade to this path if a package fails verification.
+	hasPackages := false
+	for _, a := range rel.Assets {
+		if strings.HasSuffix(a.Name, ".zip") {
+			hasPackages = true
+			break
+		}
+	}
+	if !hasPackages {
+		if err := download(ctx, client, rel.Tag, binary, digest, executable); err != nil {
+			return err
+		}
+		if err := commit(); err != nil {
+			return err
+		}
+	} else {
+		archive, hash, err := releaseAsset(rel, archiveName, maxBinary+(4<<20))
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(stage, "package.zip")
+		if err := download(ctx, client, rel.Tag, archive, hash, path); err != nil {
+			return err
+		}
+		files, err := unpack(path, prefix, executable, binary, digest)
+		if err != nil {
+			return err
+		}
+		if err := installScripts(dir, rel.Tag, files, commit); err != nil {
+			return err
+		}
+	}
+	return syncInstallDir(dir)
+}
+
+// Read only the three exact entries. Never extract archive-supplied paths.
+func unpack(path, prefix, executable string, binary asset, digest []byte) (scripts, error) {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return scripts{}, err
+	}
+	defer z.Close()
+	exe := prefix + "/bin/qwork" + binarySuffix()
+	sh, bat := prefix+"/run.sh", prefix+"/run.bat"
+	wanted := map[string]*zip.File{exe: nil, sh: nil, bat: nil}
+	for _, f := range z.File {
+		prev, ok := wanted[f.Name]
+		if !ok {
+			continue
+		}
+		if prev != nil || !f.Mode().IsRegular() {
+			return scripts{}, fmt.Errorf("invalid or duplicate package entry %s", f.Name)
+		}
+		wanted[f.Name] = f
+	}
+	for name, f := range wanted {
+		if f == nil {
+			return scripts{}, fmt.Errorf("missing package entry %s", name)
+		}
+	}
+	read := func(f *zip.File) ([]byte, error) {
+		if f.UncompressedSize64 == 0 || f.UncompressedSize64 > maxLauncher {
+			return nil, fmt.Errorf("invalid launcher size: %s", f.Name)
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+		data, err := io.ReadAll(io.LimitReader(r, maxLauncher+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxLauncher || bytes.IndexByte(data, 0) >= 0 {
+			return nil, fmt.Errorf("invalid launcher %s", f.Name)
+		}
+		return data, nil
+	}
+	var files scripts
+	if files.shell, err = read(wanted[sh]); err != nil {
+		return scripts{}, err
+	}
+	if files.batch, err = read(wanted[bat]); err != nil {
+		return scripts{}, err
+	}
+	r, err := wanted[exe].Open()
+	if err != nil {
+		return scripts{}, err
+	}
+	defer r.Close()
+	// Check the extracted executable against the standalone asset as well.
+	return files, writeVerified(executable, r, binary.Size, digest)
+}
+
+func download(ctx context.Context, client *http.Client, tag string, a asset, hash []byte, path string) error {
+	resp, err := get(ctx, client, downloadBase+tag+"/"+a.Name, "application/octet-stream")
 	if err != nil {
 		return fmt.Errorf("download update: %w", err)
 	}
@@ -487,17 +596,20 @@ func download(ctx context.Context, client *http.Client, url, dst string, size in
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download update: HTTP %d", resp.StatusCode)
 	}
-	if resp.ContentLength >= 0 && resp.ContentLength != size {
+	if resp.ContentLength >= 0 && resp.ContentLength != a.Size {
 		return errors.New("update size mismatch")
 	}
-	f, err := os.CreateTemp(filepath.Dir(dst), ".download-*")
+	return writeVerified(path, resp.Body, a.Size, hash)
+}
+
+func writeVerified(path string, src io.Reader, size int64, hash []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, size+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(src, size+1))
 	if err != nil {
 		return err
 	}
@@ -510,13 +622,5 @@ func download(ctx context.Context, client *http.Client, url, dst string, size in
 	if err := f.Sync(); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	// Same directory: a verified executable appears under its final name in one
-	// operation. On Windows the executable currently running has a different path.
-	if err := os.Rename(f.Name(), dst); err != nil {
-		return err
-	}
-	return syncInstallDir(filepath.Dir(dst))
+	return f.Close()
 }

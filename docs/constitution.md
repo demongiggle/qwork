@@ -104,14 +104,16 @@ Only three kinds of exceptions may step outside the working directory:
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
    discardable after the process exits.
 3. Portable startup and automatic or manual updates may write inside the installation’s
-   `bin/` even when launched from another working directory. The launchers
+   `bin/` even when launched from another working directory. Verified updates
+   may also replace the installation’s `run.sh` and `run.bat`, with backups of
+   changed launchers under `bin/.qwork-update/`. The launchers
    preserve the working directory. The selected executable manages PATH and
    optional Python setup. Maintenance skips Python and workdir setup.
 
 Official [releases](release.md) use Git tags and clean packages containing
 only launchers, the executable, example configuration and distribution notes.
 [Self-update](self-update.md) is forward-only and limited to
-verified GitHub release executables. Stable users receive stable releases.
+verified GitHub release executables and their matching launchers. Stable users receive stable releases.
 Candidates follow their series until stable. Development builds cannot
 self-update. Supported servers install updates automatically by default at startup and hourly. Users can disable automatic installation in Settings. Web update requests require a loopback client and same-origin interface.
 Installation preserves user data and requires a manual restart.

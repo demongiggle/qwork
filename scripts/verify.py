@@ -34,6 +34,8 @@ for platform in ("linux", "windows"):
                 data = archive.read(entry)
                 if name == "run.sh" or name == "bin/qwork":
                     require((entry.external_attr >> 16) & 0o111 == 0o111, f"permissions: {entry.filename}")
+                if name in ("run.sh", "run.bat"):
+                    require(data and data in binary, f"missing embedded launcher {name} in {exe}")
                 if name == "README-DIST.txt":
                     require(data.startswith(f"qwork {version} portable package ({platform}-{arch})\n".encode()),
                             f"invalid README in {package}")

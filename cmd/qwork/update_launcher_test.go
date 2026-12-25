@@ -71,6 +71,22 @@ func TestPortableUpdateLauncher(t *testing.T) {
 		t.Fatalf("candidate: %s (%v)", output, err)
 	}
 
+	// The original updater only put an executable in the slot. Its first
+	// launch must also restore the other platform's missing launcher.
+	for _, name := range []string{"run.sh", "run.bat"} {
+		want, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(install, name))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("launcher %s mismatch: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, name)); !os.IsNotExist(err) {
+			t.Fatalf("launcher written to working directory: %s", name)
+		}
+	}
+
 	build("v1.10.0", filepath.Join(slots, "qwork-v1.10.0"+ext))
 	if err := os.WriteFile(filepath.Join(slots, ".download-incomplete"), nil, 0600); err != nil {
 		t.Fatal(err)

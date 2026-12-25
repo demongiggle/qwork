@@ -27,18 +27,29 @@ On Windows use `run.bat update`. The command skips Python, configuration and
 workdir setup. Official Linux and Windows packages support amd64 and arm64.
 Development builds have updates disabled.
 
-## One-time migration
+## Launcher updates
 
-Close all qwork processes. Extract the matching new portable ZIP to a separate
-directory. Replace both old launchers (`run.sh` and `run.bat`) and the base
-`bin/qwork` or `bin/qwork.exe` with those from the ZIP. Preserve execute
-permissions on Linux. This also works for installations predating self-update.
-Leave the rest of the installation in place, including existing update slots.
-Start the usual launcher with `--version` to confirm the active release.
+A portable update installs the executable and refreshes both `run.sh` and
+`run.bat` in the installation directory, even when launched from another
+working directory. Unchanged scripts stay in place. Missing scripts are
+created and `run.sh` is made executable on Linux.
 
-The new launchers pass the arguments and working directory through to qwork.
-The selected executable manages PATH and Python setup. Future updates only
-install executables.
+Before replacing a changed script, qwork backs it up under
+`bin/.qwork-update/`, for example `run.sh.before-v1.2.3-*`. This includes
+local edits. Move custom environment variables or options to a separate
+wrapper that calls the official launcher. A symlink, directory or script
+larger than 1 MiB at either launcher path blocks replacement.
+
+Older updaters can only install a versioned executable. On first launch,
+the selected new executable finishes the upgrade using embedded copies of
+both launchers. A per-version marker prevents repeated replacements on
+ordinary restarts. A failed refresh is reported on stderr and retried at
+the next launch. Restart with the refreshed script to use its new behavior.
+
+For installations predating self-update, close qwork and extract the matching
+portable ZIP separately. Copy both launchers and the base `bin/qwork` or
+`bin/qwork.exe` into the existing installation, preserving execute permissions
+on Linux. Leave data and installed update slots in place.
 
 ## Which release will I receive?
 
@@ -51,10 +62,17 @@ install executables.
 
 ## Verification and recovery
 
-The updater trusts the repository and GitHub over HTTPS. It compares the size
-and GitHub-provided SHA-256 digest before activating a download. This check
-does not provide an independent signature. Interrupted or invalid downloads
-cannot become active. Retry after checking connectivity and available space.
+The updater verifies the matching portable ZIP against its GitHub size and
+SHA-256 digest, reads only the two launchers and the platform executable,
+and checks the executable against the standalone release asset’s size and
+digest. Releases without any ZIP assets use the older verified executable
+download. A bad package never triggers that fallback. These checks trust the
+repository and GitHub over HTTPS and do not provide an independent signature.
+
+Both launchers are checked before replacement. Each replacement uses an
+atomic rename. If installation fails before the executable is activated,
+qwork attempts to restore both scripts. After an interruption, retry the
+update. Previous launcher copies are available in `bin/.qwork-update/`.
 
 Verified executables live in `bin/.qwork-update/`. The base executable stays
 in place and launches the highest installed version. The install lock prevents

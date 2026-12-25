@@ -84,7 +84,7 @@ $(LINUX_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find i
 	cp run.bat $(LINUX_DIR)/run.bat
 	cp qwork.toml.example $(LINUX_DIR)/qwork.toml.example
 	@$(MAKE) --no-print-directory dist-readme DIST_DIR=$(LINUX_DIR) DIST_OS=linux DIST_ARCH=$(GOARCH)
-	chmod +x $(LINUX_DIR)/run.sh $(LINUX_BIN)
+	chmod 0755 $(LINUX_DIR)/run.sh $(LINUX_BIN)
 	@echo "[qwork] linux package: $(LINUX_DIR)/ (cp qwork.toml.example qwork.toml, edit, then go)"
 
 # ---- windows package ----
@@ -96,7 +96,7 @@ $(WIN_BIN): run.sh run.bat qwork.toml.example cmd/qwork/main.go $(shell find int
 	cp run.bat $(WIN_DIR)/run.bat
 	cp qwork.toml.example $(WIN_DIR)/qwork.toml.example
 	@$(MAKE) --no-print-directory dist-readme DIST_DIR=$(WIN_DIR) DIST_OS=windows DIST_ARCH=$(GOARCH)
-	chmod +x $(WIN_DIR)/run.sh
+	chmod 0755 $(WIN_DIR)/run.sh
 	@echo "[qwork] windows package: $(WIN_DIR)/ (cp qwork.toml.example qwork.toml, edit, then go)"
 
 # Readme written for whoever receives the package (shared by linux/windows; covers both invocations).
@@ -128,6 +128,7 @@ dist-readme:
 	"            run.bat --version" \
 	"" \
 	"   Official servers install updates at startup and hourly. Restart when prompted." \
+	"   Updates refresh run.sh and run.bat. Previous scripts are saved in bin/.qwork-update/." \
 	"   Turn off automatic updates in Settings > Software Update." \
 	"   Always go through run.sh / run.bat, do not invoke the binary under bin/ directly;" \
 	"   the executable prepends ./bin to PATH." \

@@ -42,13 +42,13 @@ in fresh staging directories. Every release has exactly nine assets.
 
 | Count | File | Use |
 | --- | --- | --- |
-| 4 | `qwork-<tag>-<os>-<arch>.zip` | Initial portable installations |
-| 2 | `qwork-linux-<arch>` | Linux updater |
-| 2 | `qwork-windows-<arch>.exe` | Windows updater |
+| 4 | `qwork-<tag>-<os>-<arch>.zip` | Portable installations and updates |
+| 2 | `qwork-linux-<arch>` | Linux executable verification and older updaters |
+| 2 | `qwork-windows-<arch>.exe` | Windows executable verification and older updaters |
 | 1 | `SHA256SUMS` | SHA-256 of all eight downloads |
 
 Verification checks target OS and architecture, embedded version, ZIP contents,
-Unix executable permissions, identical standalone and packaged binaries,
+Unix executable permissions, embedded launcher copies, identical standalone and packaged binaries,
 and checksums. To reproduce locally on Linux with Make, Python 3 and sha256sum,
 run `./scripts/artifacts.sh v0.4.0-rc.1 /tmp/qwork-preview` with a new output
 path. This makes release-tagged test binaries. Keep them separate from real
