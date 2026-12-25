@@ -103,6 +103,7 @@ func experiment(dist string, lpac, office, direct bool) (err error) {
 	if err := control(listener); err != nil {
 		return err
 	}
+	fmt.Printf("Probe port %d\n", listener.Addr().(*net.TCPAddr).Port)
 	mode := "basic"
 	if office {
 		mode = "office"
@@ -112,7 +113,7 @@ func experiment(dist string, lpac, office, direct bool) (err error) {
 	args := fmt.Sprintf(`-I -B ..\tools\probe.py %d %s`, listener.Addr().(*net.TCPAddr).Port, mode)
 	if !direct {
 		app = filepath.Join(system, "cmd.exe")
-		args = `/d /c ..\runtime\python.exe ` + args + ` >probe.log 2>&1`
+		args = `/d /c (echo Runtime read: & type ..\runtime\marker.txt & echo. & echo Public read: & type ..\shared\public.txt & echo. & echo Nested cmd: & cmd.exe /d /c echo OK & echo Interpreter: & ..\runtime\python.exe -V & ..\runtime\python.exe ` + args + `) >probe.log 2>&1`
 	}
 	err = launch(work, app, args, env, sid, lpac)
 	if log, readErr := os.ReadFile(filepath.Join(work, "probe.log")); readErr == nil && len(log) > 0 {

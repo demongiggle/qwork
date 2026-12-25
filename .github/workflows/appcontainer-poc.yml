@@ -43,10 +43,26 @@ jobs:
         id: control
         run: '& "$env:PY_DIST\python.exe" -I -B experiments/appcontainer/test_probe.py'
       - name: Standard AppContainer
-        run: .\qwork-appcontainer.exe -python "$env:PY_DIST" -office -classic
+        run: |
+          .\qwork-appcontainer.exe -python "$env:PY_DIST" -office -classic | Tee-Object -Variable output
+          $status = $LASTEXITCODE
+          $match = [regex]::Match(($output -join " "), 'Probe port (\d+)')
+          if ($match.Success) {
+            $port = $match.Groups[1].Value
+            $events = netsh.exe wfp show netevents file=- protocol=6 remoteaddr=127.0.0.1 remoteport=$port
+            Write-Host "WFP query status $LASTEXITCODE"
+            $events | Select-String 'FWPM_NET_EVENT_TYPE_|<remotePort>|<localPort>|<direction>|<isLoopback>|<filterId>|<layerId>|<packageSid>|<ipVersion>|<protocol>' | ForEach-Object { Write-Host $_.Line.Trim() }
+          }
+          exit $status
       - name: Less Privileged AppContainer
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         run: .\qwork-appcontainer.exe -python "$env:PY_DIST" -office
       - name: Direct Python under LPAC
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         run: .\qwork-appcontainer.exe -direct -python "$env:PY_DIST" -office
+      - name: LPAC with staging on the system drive
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        run: |
+          $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+          $env:TMP = $env:TEMP
+          .\qwork-appcontainer.exe -python "$env:PY_DIST" -office
