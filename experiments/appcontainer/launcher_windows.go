@@ -72,7 +72,7 @@ type securityCapabilities struct {
 	count, reserved uint32
 }
 
-func launch(dir, command string, env []string, sid *windows.SID, lpac bool) error {
+func launch(dir, executable, args string, env []string, sid *windows.SID, lpac bool) error {
 	const (
 		securityCaps   = 0x20009 // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
 		packagesPolicy = 0x2000f // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY
@@ -105,11 +105,7 @@ func launch(dir, command string, env []string, sid *windows.SID, lpac bool) erro
 		return err
 	}
 
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
-	}
-	app, err := windows.UTF16PtrFromString(filepath.Join(system, "cmd.exe"))
+	app, err := windows.UTF16PtrFromString(executable)
 	if err != nil {
 		return err
 	}
@@ -117,7 +113,7 @@ func launch(dir, command string, env []string, sid *windows.SID, lpac bool) erro
 	if err != nil {
 		return err
 	}
-	line, err := windows.UTF16PtrFromString("cmd.exe /d /c " + command)
+	line, err := windows.UTF16PtrFromString(filepath.Base(executable) + " " + args)
 	if err != nil {
 		return err
 	}
@@ -136,7 +132,7 @@ func launch(dir, command string, env []string, sid *windows.SID, lpac bool) erro
 	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_SUSPENDED |
 		windows.CREATE_NO_WINDOW | windows.CREATE_UNICODE_ENVIRONMENT
 	if err := windows.CreateProcess(app, line, nil, nil, false, flags, &environment[0], cwd, &si.StartupInfo, &pi); err != nil {
-		return fmt.Errorf("create isolated cmd.exe: %w", err)
+		return fmt.Errorf("create isolated process: %w", err)
 	}
 	defer windows.CloseHandle(pi.Process)
 	defer windows.CloseHandle(pi.Thread)
@@ -163,7 +159,7 @@ func launch(dir, command string, env []string, sid *windows.SID, lpac bool) erro
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("cmd.exe exit %#x", code)
+		return fmt.Errorf("process exit %#x", code)
 	}
 	return nil
 }
@@ -182,7 +178,7 @@ func checkToken(process windows.Handle, sid *windows.SID) error {
 	}
 	got := *(**windows.SID)(unsafe.Pointer(&buf[0]))
 	if got == nil || !sid.Equals(got) {
-		return errors.New("unexpected cmd.exe AppContainer SID")
+		return errors.New("unexpected process AppContainer SID")
 	}
 	return nil
 }

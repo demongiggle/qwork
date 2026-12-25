@@ -1,10 +1,13 @@
 """Fixed workload for the AppContainer experiment. All targets are synthetic."""
+import sys
+if sys.platform == "win32" and __name__ == "__main__" and sys.argv[-1] != "child":
+    sys.stderr = open("python.log", "w", encoding="utf-8", buffering=1)
+
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 import tempfile
 
 WORK = Path.cwd()
@@ -25,8 +28,10 @@ def access(path, mode):
 
 def connect(port):
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=3):
+        with socket.create_connection(("127.0.0.1", port), timeout=6):
             return "allowed"
+    except TimeoutError:
+        return "timeout"
     except OSError as exc:
         code = getattr(exc, "winerror", None) or exc.errno
         # A timeout or unavailable listener is not evidence of policy enforcement.
@@ -75,7 +80,7 @@ def checks(port, role):
         path = folder / (role + ".txt")
         path.write_bytes(b"qwork")
         result[folder.name] = "ok" if path.read_bytes() == b"qwork" else "invalid"
-    result["tempdir"] = "ok" if Path(tempfile.gettempdir()) == ROOT / "tmp" else "invalid"
+    result["tempdir"] = "ok" if Path(tempfile.gettempdir()) == ROOT / "tmp" else str(tempfile.gettempdir())
     return result
 
 
@@ -107,9 +112,15 @@ if __name__ == "__main__":
         print(json.dumps(checks(port, "child")))
     else:
         report = {"parent": checks(port, "parent")}
-        child = subprocess.run([sys.executable, "-I", "-B", __file__, str(port), "child"],
-                               capture_output=True, timeout=20, check=True)
-        report["child"] = json.loads(child.stdout)
+        try:
+            child = subprocess.run([sys.executable, "-I", "-B", __file__, str(port), "child"],
+                                   capture_output=True, timeout=25)
+            if child.returncode:
+                print(child.stderr.decode(errors="replace"), file=sys.stderr)
+            child.check_returncode()
+            report["child"] = json.loads(child.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            report["child"] = {"error": str(exc)}
         if sys.argv[2] == "office":
             try:
                 report["office"] = office()

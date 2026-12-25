@@ -26,16 +26,17 @@ func main() {
 	dist := flag.String("python", "bin/python-dist", "trusted portable Python directory containing python.exe")
 	classic := flag.Bool("classic", false, "compare standard AppContainer with the default LPAC")
 	office := flag.Bool("office", false, "require NumPy, pandas, openpyxl and Matplotlib")
+	direct := flag.Bool("direct", false, "launch isolated Python directly to diagnose shell compatibility")
 	flag.Parse()
-	if err := experiment(*dist, !*classic, *office); err != nil {
+	if err := experiment(*dist, !*classic, *office, *direct); err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL:", err)
 		os.Exit(1)
 	}
 	fmt.Println("PASS for selected checks only")
 }
 
-func experiment(dist string, lpac, office bool) (err error) {
-	fmt.Printf("LPAC=%t office=%t\n", lpac, office)
+func experiment(dist string, lpac, office, direct bool) (err error) {
+	fmt.Printf("LPAC=%t office=%t direct=%t\n", lpac, office, direct)
 	if !lpac {
 		fmt.Println("Classic control expects read access to ALL APPLICATION PACKAGES data, beyond the session allowlist.")
 	}
@@ -90,6 +91,7 @@ func experiment(dist string, lpac, office bool) (err error) {
 		"SystemRoot=" + win,
 		"TEMP=" + temp,
 		"TMP=" + temp,
+		"TMPDIR=" + temp,
 		"USERPROFILE=" + temp,
 		"WINDIR=" + win,
 	}
@@ -105,10 +107,19 @@ func experiment(dist string, lpac, office bool) (err error) {
 	if office {
 		mode = "office"
 	}
-	cmd := fmt.Sprintf(`..\runtime\python.exe -I -B ..\tools\probe.py %d %s >probe.log 2>&1`, listener.Addr().(*net.TCPAddr).Port, mode)
-	err = launch(work, cmd, env, sid, lpac)
+	python := filepath.Join(root, "runtime", "python.exe")
+	app := python
+	args := fmt.Sprintf(`-I -B ..\tools\probe.py %d %s`, listener.Addr().(*net.TCPAddr).Port, mode)
+	if !direct {
+		app = filepath.Join(system, "cmd.exe")
+		args = `/d /c ..\runtime\python.exe ` + args + ` >probe.log 2>&1`
+	}
+	err = launch(work, app, args, env, sid, lpac)
 	if log, readErr := os.ReadFile(filepath.Join(work, "probe.log")); readErr == nil && len(log) > 0 {
 		fmt.Fprintf(os.Stderr, "Python diagnostics: %s\n", log)
+	}
+	if details, e := os.ReadFile(filepath.Join(work, "python.log")); e == nil && len(details) > 0 {
+		fmt.Println(string(details))
 	}
 	if err != nil {
 		return err

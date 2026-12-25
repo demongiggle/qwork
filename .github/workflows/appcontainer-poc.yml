@@ -47,3 +47,6 @@ jobs:
       - name: Less Privileged AppContainer
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         run: .\qwork-appcontainer.exe -python "$env:PY_DIST" -office
+      - name: Direct Python under LPAC
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        run: .\qwork-appcontainer.exe -direct -python "$env:PY_DIST" -office
