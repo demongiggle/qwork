@@ -9,6 +9,7 @@ One Go binary for Linux and Windows, with a browser UI for real work and a termi
 [![CI](https://github.com/demongiggle/qwork/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/demongiggle/qwork/actions/workflows/ci.yml)
 [![Go 1.25+](docs/assets/go.svg)](#get-started-in-60-seconds)
 [![Linux and Windows](docs/assets/platforms.svg)](docs/dist.md)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Non--Taiwan-3977B8?style=flat&logo=kofi&logoColor=white)](https://ko-fi.com/X0I82CKO6K) [![Portaly](https://img.shields.io/badge/%E2%99%A5%20Portaly-Taiwan-14B8A6?style=flat)](https://portaly.cc/wowgigo/support)
 
 [Get started](#get-started-in-60-seconds) · [Why qwork](#why-qwork) · [Models](#bring-your-own-model) · [Security](#security) · [Docs](docs/user-guide.md)
 
@@ -88,5 +89,3 @@ Portable installs check for updates on startup and hourly, and refresh the launc
 - **Start here:** [User guide](docs/user-guide.md) · [Configuration](docs/configuration.md) · [Security](docs/security.md)
 - **Go deeper:** [Reference](docs/reference.md) · [Web server](docs/server.md) · [Files, Vault, and Tools](docs/artifact-vault.md) · [Portable launchers](docs/portable-bin.md)
 - **Build & ship:** [Development](docs/development.md) · [Packaging](docs/dist.md) · [Data schema and migrations](docs/workdir-migrations.md) · [Portability rules](docs/constitution.md)
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)
