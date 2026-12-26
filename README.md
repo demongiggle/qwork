@@ -2,7 +2,9 @@
 
 **The portable AI workbench that lives next to your files.**
 
-One Go binary. A browser UI for real work, a terminal for quick prompts. Your config, chats, and workspace travel together in a single folder — copy it, and you've moved everything.
+qwork runs on your own computer. You give the AI your files — a spreadsheet, a Word template, some notes — and it works on them and hands you back finished work. You can try different directions without losing your first draft, go back to earlier versions of a file, and choose which AI service does the thinking. Everything lives in one folder: copy that folder, and you've moved everything.
+
+One Go binary for Linux and Windows, with a browser UI for real work and a terminal for quick prompts.
 
 [![CI](https://github.com/demongiggle/qwork/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/demongiggle/qwork/actions/workflows/ci.yml)
 [![Go 1.25+](docs/assets/go.svg)](#get-started-in-60-seconds)
@@ -10,17 +12,20 @@ One Go binary. A browser UI for real work, a terminal for quick prompts. Your co
 
 [Get started](#get-started-in-60-seconds) · [Why qwork](#why-qwork) · [Models](#bring-your-own-model) · [Security](#security) · [Docs](docs/user-guide.md)
 
-![Tree map opens a hidden rain forecast, branches into a pricing widget, and returns to the coffee menu](docs/assets/qwork-demo.gif)
+![Demo: branch a conversation, change direction mid-work, make a Word plan with saved versions, save a reusable tool, switch brains, and deny a download](docs/assets/qwork-demo.gif)
 
-*Branch a conversation, try a different price, jump back — without losing the original. ([Recording script](scripts/demo.py) — runs fully offline, no key required.)*
+*Try a copy without erasing the original, change direction while work is running, watch files become a finished Word plan with versions you can revisit, reuse a trick, switch brains, and say no to a download. ([Recording script](scripts/demo.py) — runs fully offline, no key required.)*
 
 ## Why qwork
 
-- **Branch, don't rewind.** Open a follow-up from any reply and explore alternatives in parallel. **Tree map** lays every lane side by side; pick a question to jump straight to it. See [Conversations and Tree map](docs/user-guide.md#conversations-follow-ups-and-tree-map).
-- **Steer it mid-flight.** Type a new instruction while a reply is running — it lands on the *next* model call, no restart, no lost context. Clear the prompt to get **Stop** back.
-- **Files in, finished work out.** Attach inputs, let the model work with built-in file tools, preview PDF / Excel / Word in place, and save deliverables to **Vault** with versions you can compare and restore. See [Files, Vault, and shared tools](docs/artifact-vault.md).
-- **Real documents, not just chat text.** Ask for a report or proposal as an editable Word file, or drop in a DOCX template and have qwork fill a copy — the rest of the file stays intact. See [Word documents](docs/user-guide.md#word-documents).
-- **The right model for every turn.** Switch provider, model, or thinking level from the model pill or `Ctrl/Cmd+P` — remembered per workspace, applied cleanly to new replies. Plus Markdown, LaTeX, Mermaid, and interactive widgets in replies, and 554 offline themes in **Settings → Appearance**. See [Image generation](docs/user-guide.md#image-generation).
+- **Try different copies — don't erase the original.** Ask the AI something, like part of the answer, and want another direction? Open a copy of the conversation from that reply and explore it in parallel, each copy with its own context and files. The **Tree map** shows every path side by side; pick a question to jump straight to it. Your first draft stays untouched. See [Conversations and Tree map](docs/user-guide.md#conversations-follow-ups-and-tree-map).
+- **Files in, finished documents out.** Most chatbots give you text to copy. qwork gives you actual files: attach a spreadsheet and ask for a chart, or attach a Word template and ask for a filled-in report — the rest of the template stays intact. Preview PDF, Excel, and Word files in place, and download the result ready to use. See [Word documents](docs/user-guide.md#word-documents) and [Files, previews, and documents](docs/user-guide.md#files-and-previews).
+- **Every finished file keeps its history.** Finished work saved to **Vault** keeps every version, like version history in a document editor. Compare two versions side by side, or restore an old one with one click — even after the original chat was deleted. See [Files, Vault, and shared tools](docs/artifact-vault.md).
+- **The assistant learns reusable tricks.** When the AI solves a repeatable job — cleaning up a monthly spreadsheet, checking a price — it can save the method as a reusable tool in **Tools**. Next time it does the same job in seconds instead of starting from scratch, in any chat. The workspace gets smarter as you use it.
+- **Change direction while it's still working.** Realizing mid-task that you want a different angle? Just type the correction. The assistant finishes the step it's on, then picks up your new instruction — no restart, no lost context. Clear the prompt to get **Stop** back.
+- **You choose the brain.** qwork is the desk and the tools; the *model* is the brain doing the thinking. Use a free one running on your own computer, a powerful cloud one, or an AI subscription you already pay for. Switch provider, model, or thinking level anytime from the model pill or `Ctrl/Cmd+P`, remembered per workspace — and never get locked into one company. See [Bring your own model](#bring-your-own-model).
+- **One folder you can carry anywhere.** Nothing to install beyond extracting one folder and launching it. Settings, chats, files, and saved tools all live inside that folder, so copying it to a new machine — or a USB stick — moves your whole workspace. It even works offline once set up, and portable installs check for updates on their own. Layout details: [Packaging and distribution](docs/dist.md).
+- **It works in a locked room, and asks before going outside.** The assistant can read and edit files in your workspace and run code offline in an isolated room with no internet and no keys to the rest of your computer. Anything that would send a file out, download something, or install something stops first, shows you exactly what it wants to do, and waits for your yes. Passwords and secret keys are blacked out before anything is sent to the AI service. See [Security](#security).
 
 ## Get started in 60 seconds
 
@@ -56,7 +61,7 @@ Open [http://127.0.0.1:7788](http://127.0.0.1:7788), or fire a one-shot prompt f
 
 ## Bring your own model
 
-Five providers out of the box — local, cloud, or your existing ChatGPT plan:
+Think of the *model* as the brain: qwork provides the desk, the files, and the tools, and you bring whichever brain you like. Five providers out of the box — local, cloud, or your existing ChatGPT plan:
 
 | Provider | Best for | Credentials |
 | :-- | :-- | :-- |
@@ -70,7 +75,9 @@ Multiple connections can coexist — add them in `qwork.toml` or under **Setting
 
 ## Security
 
-**Localhost only.** The web UI has no built-in auth, so never expose it publicly. Shell commands run offline in Bubblewrap (Linux) or a Windows AppContainer — if isolation is unavailable, only the shell is disabled. Anything reaching outside the workspace (network, installs, clones, document transfer) follows the approval rules, and credentials are masked before model calls.
+**The assistant works in your workspace — and asks before leaving it.** Reading and editing files in the current chat, running code, and making documents are automatic. Anything reaching outside the workspace (sending or downloading files, installs, clones, importing documents from your Desktop/Documents/Downloads) shows you the exact operation, destination, and expiry, and waits for a one-time approval; some things (reading secret stores, disabling isolation) are blocked outright. Credentials are masked before model calls.
+
+**Localhost only.** The web UI has no built-in auth, so never expose it publicly. Shell commands run offline in Bubblewrap (Linux) or a Windows AppContainer — if isolation is unavailable, only the shell is disabled.
 
 Before you share a directory or approve a request, read the green/yellow/red approval table in [Security model and tool approvals](docs/security.md#what-the-agent-can-do).
 
