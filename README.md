@@ -14,8 +14,6 @@ One Go binary for Linux and Windows, with a browser UI for real work and a termi
 
 ![Demo: branch a conversation, change direction mid-work, make a Word plan with saved versions, save a reusable tool, switch brains, and deny a download](docs/assets/qwork-demo.gif)
 
-*Try a copy without erasing the original, change direction while work is running, watch files become a finished Word plan with versions you can revisit, reuse a trick, switch brains, and say no to a download. ([Recording script](scripts/demo.py) — runs fully offline, no key required.)*
-
 ## Why qwork
 
 - **Try different copies — don't erase the original.** Ask the AI something, like part of the answer, and want another direction? Open a copy of the conversation from that reply and explore it in parallel, each copy with its own context and files. The **Tree map** shows every path side by side; pick a question to jump straight to it. Your first draft stays untouched. See [Conversations and Tree map](docs/user-guide.md#conversations-follow-ups-and-tree-map).
@@ -36,8 +34,8 @@ One Go binary for Linux and Windows, with a browser UI for real work and a termi
 3. Launch it:
 
    ```sh
-   ./run.sh serve        # Linux
-   run.bat serve         # Windows
+   ./run.sh              # Linux
+   run.bat               # Windows
    ```
 
 Always start qwork through `run.sh` / `run.bat`, not the binary in `bin/` directly — the launchers wire up bundled tools and Python. Everything (settings, history, attachments) lives in the folder you launch from, so moving the folder moves the whole workspace. Layout and platform details: [Packaging and distribution](docs/dist.md).

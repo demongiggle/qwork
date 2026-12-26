@@ -12,8 +12,11 @@ choose the brain (model picker), try a copy without erasing the original
 (branch + Tree map), change direction while work is running (steering),
 turn files into a finished Word document, keep every version in Vault
 (compare + restore), save a reusable trick (Tools), and say no to a
-download (approval). Everything runs against a fake local provider, so
-recording is fully offline and needs no API key. The provider also
+download (approval). No captions are burned into the GIF — the actions
+speak for themselves — and the visible cursor glides to each target and
+clicks it with real mouse input (move / down / up). Everything runs
+against a fake local provider, so recording is fully offline and needs
+no API key. The provider also
 answers the real tool calls (generate_docx, create_artifact, save_tool,
 download_file), so the files, Vault versions, saved tool, and approval
 card in the GIF are genuine qwork UI. The revision beat relies on
@@ -226,13 +229,9 @@ def end_card(size):
         font_sub = ImageFont.load_default(size=54)
     except TypeError:  # very old Pillow without sized default font
         font_title = font_sub = ImageFont.load_default()
-    lines = [
-        ("qwork", font_title, "#fff2ce"),
-        ("Files in, finished work out.", font_sub, "#ffffff"),
-        ("Branch · Steer · Vault · Reusable tools · Your choice of brain", font_sub, "#ffbb79"),
-        ("One folder on your computer - copy it, take it anywhere.", font_sub, "#ffffff"),
-    ]
-    y = size[1] // 2 - 190
+    # Wordmark only: no feature slogans burned into the recording.
+    lines = [("qwork", font_title, "#fff2ce")]
+    y = size[1] // 2 - 40
     for text, font, color in lines:
         box = draw.textbbox((0, 0), text, font=font)
         draw.text(((size[0] - (box[2] - box[0])) // 2, y), text, font=font, fill=color)
@@ -243,60 +242,65 @@ def end_card(size):
 def record(page, url):
     page.set_default_timeout(15000)
     page.add_init_script("localStorage.setItem('qwork.theme', 'base16/catppuccin-latte')")
-    page.goto(url)
-    page.locator("#btn-sidebar").click()  # collapse sessions panel for width
+    page.goto(url)  # sidebar collapse happens via tap() below, on camera
     main = page.locator("#messages")
     branch = page.locator(".follow-panel:visible")
     popup = page.locator("#follow-prompt textarea")
     tree = page.locator("#follow-tree")
     frames, delays = [], []
-    caption_box = [""]
+    mouse_pos = [(520, 372)]  # CSS px; the real mouse starts mid-viewport
 
-    def caption(text):
-        caption_box[0] = text
-
-    def shoot(ms, target=None, click=False):
-        page.wait_for_timeout(140)
-        if target:
-            target.hover()
-            box = target.bounding_box()
-            x = box["x"] + box["width"] * .55
-            y = box["y"] + box["height"] * .88
-            page.mouse.move(x, y)
-            page.evaluate("""([x,y,click]) => {
-              const cursor = document.createElement('div');
-              cursor.id='demo-pointer';
-              cursor.popover='manual';
-              cursor.style.cssText='position:fixed;inset:auto;border:0;background:transparent;padding:0;width:0;height:0;margin:0;pointer-events:none;overflow:visible;left:'+x+'px;top:'+y+'px';
-              cursor.innerHTML='<div style="filter:drop-shadow(0 1px 2px #0006)"><div style="background:#211f32;width:17px;height:23px;clip-path:polygon(0 0,100% 64%,53% 65%,33% 100%)"></div></div>';
-              if(click) {
-                const ring = document.createElement('div');
-                ring.style.cssText='position:absolute;inset:-15px;border-radius:50%;border:3px solid #8741f4bb;background:#8741f422';
-                cursor.prepend(ring);
-              }
-              document.body.append(cursor);
-              cursor.showPopover();
-            }""", [x, y, click])
-        if caption_box[0]:
-            page.evaluate("""text => {
-              const c = document.createElement('div');
-              c.id = 'demo-caption';
-              c.popover = 'manual';
-              c.style.cssText = 'position:fixed;inset:auto;top:66px;left:50%;transform:translateX(-50%);background:#211f32;color:#fff;padding:10px 18px;border-radius:22px;font:bold 15px system-ui;box-shadow:0 4px 16px #0007;max-width:88%;text-align:center';
-              c.textContent = text;
-              document.body.append(c);
-              c.showPopover();
-            }""", caption_box[0])
+    def shoot(ms, at=None, click=False):
+        """Capture one frame, drawing the visible cursor at `at` (or at
+        its last resting position). No text overlays: actions only."""
+        page.wait_for_timeout(50)
+        pos = at or mouse_pos[0]
+        page.evaluate("""([x,y,click]) => {
+          const cursor = document.createElement('div');
+          cursor.id='demo-pointer';
+          cursor.popover='manual';
+          cursor.style.cssText='position:fixed;inset:auto;border:0;background:transparent;padding:0;width:0;height:0;margin:0;pointer-events:none;overflow:visible;left:'+x+'px;top:'+y+'px';
+          cursor.innerHTML='<div style="filter:drop-shadow(0 1px 2px #0006)"><div style="background:#211f32;width:17px;height:23px;clip-path:polygon(0 0,100% 64%,53% 65%,33% 100%)"></div></div>';
+          if(click) {
+            const ring = document.createElement('div');
+            ring.style.cssText='position:absolute;inset:-15px;border-radius:50%;border:3px solid #8741f4bb;background:#8741f422';
+            cursor.prepend(ring);
+          }
+          document.body.append(cursor);
+          cursor.showPopover();
+        }""", [pos[0], pos[1], click])
         png = page.screenshot(caret="hide", animations="disabled")
         frames.append(Image.open(BytesIO(png)).convert("RGB"))
         delays.append(ms)
-        page.evaluate("document.getElementById('demo-pointer')?.remove();"
-                      "document.getElementById('demo-caption')?.remove()")
+        page.evaluate("document.getElementById('demo-pointer')?.remove()")
+
+    def glide_to(target):
+        """Move the real mouse to the target's centre, capturing a few
+        intermediate positions so the travel is visible in the GIF."""
+        target.wait_for(state="visible")
+        target.scroll_into_view_if_needed()
+        page.wait_for_timeout(150)
+        box = target.bounding_box()
+        dest = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        start = mouse_pos[0]
+        dist = ((dest[0] - start[0]) ** 2 + (dest[1] - start[1]) ** 2) ** .5
+        fractions = (.3, .65, 1.0) if dist > 420 else (.55, 1.0) if dist > 160 else (1.0,)
+        for f in fractions:
+            pos = (start[0] + (dest[0] - start[0]) * f,
+                   start[1] + (dest[1] - start[1]) * f)
+            page.mouse.move(pos[0], pos[1])
+            shoot(240 if f == 1.0 else 70, at=pos)
+        mouse_pos[0] = dest
+        return dest
 
     def tap(target):
-        shoot(300, target)
-        shoot(150, target, True)
-        target.click()
+        """Glide to the target, then click it with real mouse down/up,
+        capturing the pressed state (ring) between down and up."""
+        dest = glide_to(target)
+        page.mouse.down()
+        shoot(160, at=dest, click=True)
+        page.mouse.up()
+        page.wait_for_timeout(180)
 
     def send(field, question, panel, count):
         field.fill(question)
@@ -305,7 +309,7 @@ def record(page, url):
         page.locator('#follow-tabs button[aria-busy=true]').first.wait_for(state="hidden")
 
     def fork(index, turns):
-        main.locator(".follow-icon").nth(index).click()
+        tap(main.locator(".follow-icon").nth(index))
         send(popup, turns[0], branch, 1)
 
     def show_map():
@@ -319,7 +323,7 @@ def record(page, url):
 
     def sidebar(open_):
         if page.locator("#btn-vault").is_visible() != open_:
-            page.locator("#btn-sidebar").click()
+            tap(page.locator("#btn-sidebar"))
             page.wait_for_timeout(250)
 
     def open_library(button, marker, detail_marker=None):
@@ -338,11 +342,12 @@ def record(page, url):
         page.locator("#vault").wait_for(state="hidden")
 
     def back_to_main():
-        page.locator("#follow-tabs").get_by_text("Main chat", exact=True).click()
+        tap(page.locator("#follow-tabs").get_by_text("Main chat", exact=True))
         page.wait_for_timeout(200)
 
-    # 1. You choose the brain: switch provider/model in the picker.
-    caption("You choose the brain — switch anytime, no restart")
+    tap(page.locator("#btn-sidebar"))  # collapse sessions panel for width
+
+    # 1. Switch provider/model in the picker.
     pill = page.locator("#model-pill")
     pill.wait_for(state="visible")
     tap(pill)
@@ -350,13 +355,12 @@ def record(page, url):
     backup = page.locator("#provider-options").get_by_role(
         "button", name="Backup brain")
     backup.wait_for()
-    shoot(1800, backup)
+    shoot(1200)
     tap(backup)
     page.locator("#pill-provider").get_by_text("Backup brain").wait_for()
     shoot(1500)
     tap(page.locator("#picker-done"))
     page.locator("#selection-picker").wait_for(state="hidden")
-    caption("")
 
     # 2. A short plan in the main chat.
     send(page.locator("#input"), PLAN_Q, main, 1)
@@ -364,33 +368,29 @@ def record(page, url):
     shoot(1200)
 
     # 3. Try a copy: branch the first reply, peek at the map, come back.
-    caption("Try a copy — your original stays untouched")
     fork(0, [RAIN_Q])
     shoot(1500)
     show_map()
     jump(RAIN_Q)
     shoot(1500)
     back_to_main()
-    caption("")
 
     # 4. Change direction while work is running (steering).
-    caption("Change your mind while it's still working")
     field = page.locator("#input")
     field.fill(SLOW_Q)
     field.press("Enter")
     page.wait_for_timeout(1000)
     shoot(2000)
+    glide_to(field)
     field.fill(STEER_Q)
-    shoot(1300, field)
+    shoot(1300)
     field.press("Enter")
     main.locator(".follow-icon").nth(2).wait_for()
     page.locator('#follow-tabs button[aria-busy=true]').first.wait_for(state="hidden")
     shoot(1600)
-    caption("")
 
     # 5. Files in, finished work out: a real Word document, saved to Vault,
     #    plus a reusable pricing check saved as a tool.
-    caption("Files in, finished work out — a real Word plan")
     send(page.locator("#input"), DOC_Q, main, 4)
     shoot(1800)
 
@@ -399,7 +399,6 @@ def record(page, url):
     dialog.wait_for()
     page.locator("#vault-detail").get_by_role(
         "heading", name="morning-tide-plan.docx").wait_for()
-    caption("Preview it right here, ready to download")
     tap(page.locator("#vault-detail").get_by_role("button", name="Preview").first)
     page.locator("#document-viewer .doc-stage").get_by_text("Morning Tide").first.wait_for()
     shoot(2100)
@@ -408,23 +407,19 @@ def record(page, url):
     close_library()
 
     # 6. Vault keeps the finished plan (version 1 for now).
-    caption("Vault keeps every finished file and its versions")
     open_library("#btn-vault", "Morning Tide plan", "Version history")
     shoot(2100)
     close_library()
 
     # 7. Tools: the reusable pricing check saved in step 5.
-    caption("A reusable trick — saved once, used in any chat")
     open_library("#btn-tools", "price_check.py", "Version history")
     shoot(2100)
     close_library()
     sidebar(False)
 
     # 8. Revise the price: same Word file, saved as Vault version 2.
-    caption("Update the file — the old version is still saved")
     send(page.locator("#input"), REV_Q, main, 5)
     shoot(1500)
-    caption("Compare versions, or restore an old one anytime")
     open_library("#btn-vault", "Morning Tide plan", "Version 2")
     detail = page.locator("#vault-detail")
     tap(detail.get_by_role("button", name="Compare with"))
@@ -436,24 +431,19 @@ def record(page, url):
     shoot(2000)
     close_library()
     sidebar(False)
-    caption("")
 
     # 9. Locked room: the download stops and waits for a yes.
-    caption("Nothing leaves your workspace without your OK")
     deny = page.get_by_role("button", name="Deny", exact=True)
     field.fill(DL_Q)
     field.press("Enter")
     deny.wait_for()
-    shoot(1900, deny)
+    shoot(1700)
     tap(deny)
-    caption("You said no — so it stopped")
     main.locator(".follow-icon").nth(5).wait_for()
     page.locator('#follow-tabs button[aria-busy=true]').first.wait_for(state="hidden")
     shoot(2000)
-    caption("")
 
     # 10. Every path in one map; end back on the finished plan.
-    caption("Every path in one map — and one folder that holds it all")
     show_map()
     jump(DOC_Q)
     shoot(2000)
@@ -464,17 +454,18 @@ def record(page, url):
 
 
 def save(frames, delays):
-    # Ship at 75% of the capture size: still crisp at README width, but a
-    # much smaller GIF. A shared palette keeps unchanged text stable as
-    # the pointer moves.
-    frames = [f.resize((f.width * 3 // 4, f.height * 3 // 4)) for f in frames]
+    # Ship at half the capture size (1040px wide, the viewport CSS width):
+    # still crisp at README width, but a much smaller GIF now that the
+    # mouse-glide frames add up. A shared palette keeps unchanged text
+    # stable as the pointer moves.
+    frames = [f.resize((f.width // 2, f.height // 2)) for f in frames]
     strip = Image.new("RGB", (260, 186 * len(frames)))
     for i, frame in enumerate(frames):
         strip.paste(frame.resize((260, 186)), (0, 186 * i))
     palette = strip.quantize(255)
     indexed = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
     indexed[0].save(OUTPUT, save_all=True, append_images=indexed[1:], duration=delays,
-                    loop=0, disposal=1, optimize=False)
+                    loop=0, disposal=1, optimize=True)
 
 
 def main():
