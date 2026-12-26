@@ -1,35 +1,50 @@
 # qwork
 
-**A portable AI workbench for local files.** Start a chat in your browser or send a one-shot prompt from the terminal. qwork is a single Go binary that keeps its configuration, sessions, and workspaces together in one directory you can copy anywhere.
+**The portable AI workbench that lives next to your files.**
+
+One Go binary. A browser UI for real work, a terminal for quick prompts. Your config, chats, and workspace travel together in a single folder — copy it, and you've moved everything.
 
 [![CI](https://github.com/demongiggle/qwork/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/demongiggle/qwork/actions/workflows/ci.yml)
-[![Go 1.25+](docs/assets/go.svg)](#quick-start)
+[![Go 1.25+](docs/assets/go.svg)](#get-started-in-60-seconds)
 [![Linux and Windows](docs/assets/platforms.svg)](docs/dist.md)
 
-[Quick start](#quick-start) · [Features](#features) · [Model providers](#model-providers) · [Security](#security) · [Documentation](#documentation)
-
-## Demo
+[Get started](#get-started-in-60-seconds) · [Why qwork](#why-qwork) · [Models](#bring-your-own-model) · [Security](#security) · [Docs](docs/user-guide.md)
 
 ![Tree map opens a hidden rain forecast, branches into a pricing widget, and returns to the coffee menu](docs/assets/qwork-demo.gif)
 
-Use **Tree map** to revisit a hidden forecast, try a $6 price in a new branch, then jump back to the original prep schedule and menu.
+*Branch a conversation, try a different price, jump back — without losing the original. ([Recording script](scripts/demo.py) — runs fully offline, no key required.)*
 
-*The [recording script](scripts/demo.py) runs qwork Web locally with scripted replies. No account or API key is required.*
+## Why qwork
 
-## Quick start
+- **Branch, don't rewind.** Open a follow-up from any reply and explore alternatives in parallel. **Tree map** lays every lane side by side; pick a question to jump straight to it. See [Conversations and Tree map](docs/user-guide.md#conversations-follow-ups-and-tree-map).
+- **Steer it mid-flight.** Type a new instruction while a reply is running — it lands on the *next* model call, no restart, no lost context. Clear the prompt to get **Stop** back.
+- **Files in, finished work out.** Attach inputs, let the model work with built-in file tools, preview PDF / Excel / Word in place, and save deliverables to **Vault** with versions you can compare and restore. See [Files, Vault, and shared tools](docs/artifact-vault.md).
+- **Real documents, not just chat text.** Ask for a report or proposal as an editable Word file, or drop in a DOCX template and have qwork fill a copy — the rest of the file stays intact. See [Word documents](docs/user-guide.md#word-documents).
+- **The right model for every turn.** Switch provider, model, or thinking level from the model pill or `Ctrl/Cmd+P` — remembered per workspace, applied cleanly to new replies. Plus Markdown, LaTeX, Mermaid, and interactive widgets in replies, and 554 offline themes in **Settings → Appearance**. See [Image generation](docs/user-guide.md#image-generation).
 
-### Try it from source
+## Get started in 60 seconds
 
-Build from the repository root with **Go 1.25 or later** and start with the offline `echo` provider to try the interface without a model server or API key. `echo` repeats your prompt and does not run agent tools.
+### Everyday use: portable package
 
-**Linux**
+1. Download a [portable package from Releases](https://github.com/demongiggle/qwork/releases) and extract it.
+2. Copy `qwork.toml.example` to `qwork.toml` and set your provider (see [Configuration](docs/configuration.md)).
+3. Launch it:
+
+   ```sh
+   ./run.sh serve        # Linux
+   run.bat serve         # Windows
+   ```
+
+Always start qwork through `run.sh` / `run.bat`, not the binary in `bin/` directly — the launchers wire up bundled tools and Python. Everything (settings, history, attachments) lives in the folder you launch from, so moving the folder moves the whole workspace. Layout and platform details: [Packaging and distribution](docs/dist.md).
+
+### Try it from source — no API key needed
+
+Requires **Go 1.25+**. The built-in `echo` provider repeats your prompt offline, so you can explore the UI before connecting a model:
 
 ```sh
 make build
 QWORK_NO_PYTHON=1 ./run.sh -provider echo -listen 127.0.0.1:7788 serve
 ```
-
-**Windows (PowerShell)**
 
 ```powershell
 go build -o .\bin\qwork.exe .\cmd\qwork
@@ -37,68 +52,36 @@ $env:QWORK_NO_PYTHON = "1"
 .\run.bat -provider echo -listen 127.0.0.1:7788 serve
 ```
 
-Open [http://127.0.0.1:7788](http://127.0.0.1:7788) if the launcher does not open it for you. For a one-shot prompt from the terminal:
+Open [http://127.0.0.1:7788](http://127.0.0.1:7788), or fire a one-shot prompt from the terminal: `./run.sh -provider echo "Hello from qwork"`.
 
-```sh
-./run.sh -provider echo "Hello from qwork"
-```
+## Bring your own model
 
-### Use a portable package
+Five providers out of the box — local, cloud, or your existing ChatGPT plan:
 
-For everyday use, download a [portable package from Releases](https://github.com/demongiggle/qwork/releases), extract it, copy `qwork.toml.example` to `qwork.toml`, and edit the provider settings. Then start the web UI with `./run.sh serve` on Linux or `run.bat serve` on Windows. Package layout, supported platforms, and offline Python setup are covered in [Packaging and distribution](docs/dist.md).
-
-Always start qwork through `run.sh` or `run.bat`, not by invoking the binary under `bin/` directly: the launchers put `./bin` on `PATH` so bundled tools and Python are found. Settings files, chat history, attachments, and scratch files live under the directory you launch from, so moving the whole directory moves the whole workspace.
-
-## Features
-
-- **Branch conversations.** Open a follow-up tab from any reply to explore an alternative without disturbing the main chat. **Tree map** shows every prompt lane side by side; select a question to jump to it. See [Conversations, follow-ups, and Tree map](docs/user-guide.md#conversations-follow-ups-and-tree-map).
-- **Steer a running task.** While a reply is running, type a new instruction and press **Enter** or click the send arrow. The current model call or tool finishes first, then your update goes to the next model call. Clear the prompt to show **Stop** again.
-- **Work with files and keep finished work.** Attach inputs to a chat, let the model use the built-in file tools, preview PDF, Excel, and Word files in place, and download results from the session. Save finished deliverables to **Vault** with a title and description, then compare or restore versions independently of chats — see [Files, Vault, and shared tools](docs/artifact-vault.md).
-- **Create and fill Word documents.** Ask qwork to write a report, letter, or proposal as an editable Word document, or attach a DOCX template and ask qwork to fill in a copy while keeping the rest of the file intact. See [Word documents](docs/user-guide.md#word-documents).
-- **Choose the model per turn.** Click the model pill or press **Ctrl/Cmd+P** to change provider, model, or thinking level when supported. Settings are remembered per workspace; a running reply keeps the settings it started with.
-- **Rich replies.** Prompts, replies, and Tree map previews support Markdown, offline LaTeX math, Mermaid diagrams, workspace media, and interactive HTML widgets.
-- **Make it yours.** Pick from 554 offline [Tinted Theming](https://github.com/tinted-theming/schemes) palettes in **Settings → Appearance → Theme**, or generate images with an optional image provider — see [Image generation](docs/user-guide.md#image-generation).
-
-## Model providers
-
-Copy [`qwork.toml.example`](qwork.toml.example) to `qwork.toml` and configure `[provider]`. Remove `-provider echo` from your launch command to use that configuration.
-
-| Provider | Connection | Credentials |
+| Provider | Best for | Credentials |
 | :-- | :-- | :-- |
 | `echo` | Offline smoke test | None |
-| `ollama` | Native Ollama API | None for the default local server |
-| `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` or an `api_key_path` key file |
-| `chatgpt` | ChatGPT plan via Responses | Sign in with ChatGPT |
-| `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
+| `ollama` | Local models | None (default) |
+| `openai` | Any OpenAI-compatible API | `OPENAI_API_KEY` or a key file |
+| `chatgpt` | Your ChatGPT plan | Sign in once |
+| `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` / `QWORK_API_KEY` or a key file |
 
-You can also add connections from the web UI under **Settings → Chat → Manage providers**. Changes apply without a restart, and multiple Ollama servers, OpenCode Go accounts, and OpenAI connections can coexist.
-
-For step-by-step setup — including ChatGPT sign-in, key files, and thinking levels — see [Configuration: model providers](docs/configuration.md#model-providers).
+Multiple connections can coexist — add them in `qwork.toml` or under **Settings → Chat → Manage providers**, no restart needed. Full setup (sign-in, key files, thinking levels): [Configuration: model providers](docs/configuration.md#model-providers).
 
 ## Security
 
-Keep the web UI bound to localhost: it has no built-in authentication, so it must not be exposed as a public service. Shell commands and their child processes run offline in Bubblewrap on Linux or a standard Windows AppContainer; if isolation is unavailable, only the shell is disabled. Provider requests, web search, and web fetch have separate network access, and operations that reach outside the workspace — importing or exporting documents, transfers, installing shared packages, cloning a repository — follow the approval rules.
+**Localhost only.** The web UI has no built-in auth, so never expose it publicly. Shell commands run offline in Bubblewrap (Linux) or a Windows AppContainer — if isolation is unavailable, only the shell is disabled. Anything reaching outside the workspace (network, installs, clones, document transfer) follows the approval rules, and credentials are masked before model calls.
 
-qwork masks recognized credentials before model calls and treats external content as reference data, but these safeguards cannot prevent every leak or prompt injection. Before sharing a directory or approving a request, read [Security model and tool approvals](docs/security.md#what-the-agent-can-do).
+Before you share a directory or approve a request, read the green/yellow/red approval table in [Security model and tool approvals](docs/security.md#what-the-agent-can-do).
 
-## Updates
+## Staying up to date
 
-Official portable servers check for updates at startup and hourly by default, and refresh `run.sh` and `run.bat` alongside the executable. When **Update ready** appears, restart qwork using the usual launcher. You can turn off automatic updates in **Settings → Software Update**, or update manually there or via `./run.sh update` (Linux) and `run.bat update` (Windows). Details, including the one-time upgrade from an older package, are in [Updating a portable installation](docs/self-update.md).
+Portable installs check for updates on startup and hourly, and refresh the launchers with the executable. When **Update ready** appears, restart via `run.sh` / `run.bat` — or update anytime from **Settings → Software Update**, `./run.sh update`, or `run.bat update`. Details: [Updating a portable installation](docs/self-update.md).
 
 ## Documentation
 
-| Guide | Contents |
-| :-- | :-- |
-| [User guide](docs/user-guide.md) | Conversations, Tree map, settings, themes, documents, image generation |
-| [Configuration](docs/configuration.md) | `qwork.toml`, model providers, API keys, legacy key migration |
-| [Security](docs/security.md) | Tool approvals, shell isolation, credential filtering, untrusted content |
-| [Reference](docs/reference.md) | Commands, configuration keys, built-in tools, limits |
-| [Web server](docs/server.md) | Sessions, HTTP API, uploads, rich replies |
-| [Files, Vault, and Tools](docs/artifact-vault.md) | Saving, versioning, and reusing finished work |
-| [Portable launchers](docs/portable-bin.md) | Bundled tools and optional Python |
-| [Packaging](docs/dist.md) | Build Linux and Windows distribution archives |
-| [Development](docs/development.md) | Build, test, debug, and release procedures for contributors |
-| [Data schema and migrations](docs/workdir-migrations.md) | Work-root data versioning and forward-only migration |
-| [Portability rules](docs/constitution.md) | Normative design rules for work directories and configuration |
+- **Start here:** [User guide](docs/user-guide.md) · [Configuration](docs/configuration.md) · [Security](docs/security.md)
+- **Go deeper:** [Reference](docs/reference.md) · [Web server](docs/server.md) · [Files, Vault, and Tools](docs/artifact-vault.md) · [Portable launchers](docs/portable-bin.md)
+- **Build & ship:** [Development](docs/development.md) · [Packaging](docs/dist.md) · [Data schema and migrations](docs/workdir-migrations.md) · [Portability rules](docs/constitution.md)
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)
