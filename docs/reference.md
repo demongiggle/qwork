@@ -2,6 +2,8 @@
 
 [Back to the README](../README.md)
 
+This reference collects command-line usage, configuration keys, built-in tools, and limits. For guided setup see [Configuration](configuration.md); for everyday web UI use see the [User guide](user-guide.md); for tool approval rules see [Security](security.md).
+
 ## Layout
 
 ```text
@@ -17,6 +19,7 @@
 
 No `~/.config`, no system paths. `qwork.toml` holds secrets, never committed.
 
+
 ## Run
 
 ```sh
@@ -31,15 +34,21 @@ echo "hi" | ./run.sh
 `qwork serve` / `-serve` / bare TTY with no prompt → serve. Piped stdin → CLI.
 Windows: `run.bat serve`. Always use launchers: they prepend `./bin` to `PATH`.
 
+
 ## Config (`qwork.toml`)
+
+For guided setup — adding providers in the web UI, ChatGPT sign-in, key files, and legacy key migration — see [Configuration](configuration.md). This section is the compact key reference.
+
+Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
+
 
 ```toml
 [server]
-listen = "127.0.0.1:28763"
+listen = "127.0.0.1:7788"
 [agent]
 max_steps = 32
 [provider]
-name = "openai"   # echo / openai / ollama / opencode-go
+name = "openai"   # echo / chatgpt / openai / ollama / opencode-go
 model = "gpt-5-mini"
 # api_key_path = "./keys/openai.key" # one-line key file
 base_url = ""     # empty = provider default
@@ -54,9 +63,7 @@ thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
 # api_key_path = "./keys/image-gemini.key"
 ```
 
-Unknown keys fail. Flags override: `-provider -model -listen -maxsteps -thinking-level -root -config`.
-
-Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line. QWork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, empty or invalid file stops startup. See [Migrating old keys](../README.md#migrating-old-keys) for older configurations.
+Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line. qwork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, empty or invalid file stops startup. See [Migrating old keys](configuration.md#migrating-old-keys) for older configurations.
 
 Paths are relative to the configuration directory. Absolute paths and `~`, `$VAR`, `${VAR}` and `%VAR%` expansion are supported. Empty or unset variables, `~user`, drive-relative paths and Windows rooted paths without a drive are rejected. Use single quotes on Windows, e.g. `'%USERPROFILE%\.qwork\openai.key'`, to preserve backslashes. On Linux, `'~/keys/openai.key'` works. Keep key files private and outside source control.
 
@@ -70,6 +77,7 @@ Without a key file, chat providers can read their standard environment variables
 
 Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
 
+
 ## Providers
 
 | name | wire | default base/model | key |
@@ -79,9 +87,10 @@ Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch.
 | `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | optional `api_key_path` or `OLLAMA_API_KEY` |
 | `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | `api_key_path`, `OPENCODE_API_KEY` or `QWORK_API_KEY` |
 
-Notes: OpenAI-compatible connections use `chat/completions`; Ollama uses its native `/api/chat` endpoint; qcode's `/responses` and `/messages` routes are not ported (`OpenCodeGoRoute()` only reports them). Transient 429/502/503/504 retried with backoff.
+Notes: OpenAI-compatible connections use `chat/completions`; Ollama uses its native `/api/chat` endpoint; the `/responses` and `/messages` routes are not used; the internal helper only reports them. Transient 429/502/503/504 retried with backoff.
 
-Prompt cache (ported from qcode frozen policy): chat routes rely on implicit prefix caching only — no `prompt_cache_key`/`cache_control` is sent (Ollama has no cache surface). Full history is resent each turn; the system prompt + deterministic tool schemas form the prefix, but the live saved-tools catalog is refreshed as untrusted reference data each turn (`save_tool`/`delete_tool` busts the prefix). Usage parses `prompt_tokens_details.cached_tokens` and `reasoning_tokens` with presence semantics (`nil` = unreported); OpenAI-compatible always streams with `include_usage` so cached tokens are reported even without a text callback. Each session owns a stable `cache_session_id` (persisted in `.qwork/sessions/*.json`, restored per turn, never exposed via API) carried as `Request.PromptCacheKey` for a future Responses route; `Agent.Reset` rotates it but has no server caller yet (creating a new chat mints a fresh one).
+Prompt cache: chat routes rely on implicit prefix caching only — no `prompt_cache_key`/`cache_control` is sent (Ollama has no cache surface). Full history is resent each turn; the system prompt + deterministic tool schemas form the prefix, but the live saved-tools catalog is refreshed as untrusted reference data each turn (`save_tool`/`delete_tool` busts the prefix). Usage parses `prompt_tokens_details.cached_tokens` and `reasoning_tokens` with presence semantics (`nil` = unreported); OpenAI-compatible always streams with `include_usage` so cached tokens are reported even without a text callback. Each session owns a stable `cache_session_id` (persisted in `.qwork/sessions/*.json`, restored per turn, never exposed via API). Creating a new chat mints a fresh one.
+
 
 ## Agent + tools
 
@@ -113,11 +122,13 @@ Web tools only reach public HTTP(S) destinations: loopback, private, link-local,
 
 `-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 
+
 ## Version management
 
 Open **Files** for current chat files and automatic checkpoints. Use **Save to Vault** for a named deliverable. Successful agent edits to its linked file in the same chat save a new version automatically. Use **Save as new version** to choose a revised file manually. In **Vault**, restoring changes only the selected artifact. **Use in chat** attaches a copy to a draft. See the [walkthrough](artifact-vault.md).
 
 Both CLI and web pin a tool collection at turn start. Use `save_tool` to publish or `delete_tool` to retire a shared script. Changes to the private tool copy alone expire. In **Tools**, select a script to compare versions or restore its code and metadata. Choose **Removed tools** to recover a deleted script. See [API details](artifact-vault-implementation.md#http-contracts).
+
 
 ## Server
 
@@ -140,46 +151,40 @@ GET  /api/sessions/{id}/files/... download any regular file from session workspa
 
 Same-session chats serialized by mutex. Session file: `{id,title,created_at,updated_at,messages}`; system message re-injected, not stored; writes via same-dir tmp+rename.
 
+
 ## Portable python
 
 First `./run.sh serve` fetches standalone `cpython-3.12.16` (`astral-sh/python-build-standalone`) into `bin/python-dist/` with pip. Exists → skip. Own `bin/python3` wins. `PYTHONNOUSERSITE=1`, `PYTHONUTF8=1`. Opt-out: `QWORK_NO_PYTHON=1`, mirror: `QWORK_PYTHON_URL=<url>`.
 
-## Dist
 
-```sh
-make dist                  # dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
-GOARCH=arm64 make dist
-make zip                   # .zip per platform
+## Word editing and preview
+
+Use `generate_docx` for a new document. To fill a template, use `read` on the DOCX first. Each body paragraph has a one-based number, including blank paragraphs and paragraphs inside table cells. The output marks cells with `[cell]` and unsupported fields with `[read-only]`. Use `offset` and `limit` to read a range of paragraphs.
+
+For example, if paragraph 8 contains “Document Version” and paragraph 20 is an empty cell, call `edit_docx` with the following arguments.
+
+```json
+{
+  "path": "uploads/template.docx",
+  "output_path": "report.docx",
+  "edits": [
+    {"paragraph": 8, "old_text": "Document Version", "new_text": "Document Version 1.0"},
+    {"paragraph": 20, "old_text": "", "new_text": "2026-04-01"}
+  ]
+}
 ```
 
-Each pack: `run.sh run.bat bin/qwork[.exe] qwork.toml.example README-DIST.txt`. Copy pack, `cp qwork.toml.example qwork.toml`, edit, run. `CGO_ENABLED=0`, version via `-X main.version=$(git describe)`.
+- Use a new `output_path` to preserve an uploaded template. Omit it to update the working file in place. Both paths are relative to the active workspace.
+- Each batch contains 1–256 changes against the original text. Matches must be unique and non-overlapping. Specify a paragraph number to disambiguate repeated text or fill an empty paragraph. Changes are written together only after validation.
+- Replacement text inherits the first matched run’s formatting. Target each side of a tab or line break separately. The editor keeps headers, footers, styles, media, and relationships. It edits the main document XML only (up to 32 MiB). It does not recalculate fields, update the table of contents, or edit complex objects, tracked revisions, or bound content controls. Update generated fields in Word before final publication.
 
-## Debug
+### Optional LibreOffice preview
 
-All to stderr via `internal/qlog`, never logs `api_key`, prompts preview-trimmed:
+Install LibreOffice with Writer on the machine running qwork and restart qwork. It searches PATH for `soffice` or `libreoffice`, plus common macOS and Windows locations. Set `QWORK_LIBREOFFICE` to the absolute path of the executable to override discovery, or to `off` to disable native conversion. The app and its built-in Word preview also work without LibreOffice.
 
-```text
-[qwork:server] init version=... workdir=. provider=... model=...
-[qwork:http] POST /api/sessions -> 200 (2ms)
-[qwork:chat] start session=... prompt="..." history=1
-[qwork:provider] done model=... step=1/32 took=... reply=... toolcalls=...
-[qwork:tool] start/end name=... id=... ok=... took=... bytes=...
-[qwork:store] save session=... msgs=...
-```
+On localhost, opening a DOCX can send the file bytes (including an unsent attachment) to the local qwork process. It uses a private temporary directory and LibreOffice profile, disables macros and active content, and removes the temporary files after the request. The PDF is used only for display. Download returns the original DOCX. Search, page navigation, exported document links, zoom, and Ask are available in the PDF view. Pagination depends on the installed fonts and LibreOffice version.
 
-## Limits
-
-- Provider text streams as it arrives; echo is one chunk.
-- Same-session concurrency waits, no 500.
-- Exposing `listen` beyond localhost is at your own risk.
-
-## Related documentation
-
-- [constitution.md](constitution.md) — portability rules (normative)
-- [server.md](server.md) — server/API/sessions/log
-- [portable-bin.md](portable-bin.md) — launcher + python
-- [dist.md](dist.md) — packaging
-
+The browser displays **Basic Word preview** if conversion is unavailable, busy, takes over 30 seconds, or the file is ineligible. Conversion accepts up to 64 MiB of DOCX data, 192 MiB expanded and 5,000 ZIP entries. It skips embedded objects, external data relationships and encrypted files. The fallback may simplify layout or reject a damaged or protected document. Keep LibreOffice up to date when opening files from others.
 
 ## Model-bound credential filtering
 
@@ -191,6 +196,7 @@ original local transcript or the provider's authentication header.
 
 Credential masking does not inspect images or recognize every type of personal data. Shell isolation is enforced separately by the OS.
 Do not put data that must never be exposed to the agent in its accessible workspace.
+
 
 ## One-time permissions
 
@@ -228,7 +234,7 @@ sensitive data. Keep private material out of files you authorize.
 Transfers do not follow redirects or accept custom authentication headers.
 Use public HTTPS URLs without credentials. Query fields are limited to common
 date, symbol, pagination and format parameters. Private and loopback GETs
-also require the operator to set `QWORK_LOCAL_GET_URLS` before starting QWork.
+also require the operator to set `QWORK_LOCAL_GET_URLS` before starting qwork.
 Use one exact URL per line with a literal IP and explicit port, such as
 `http://127.0.0.1:8090/prices`. Only enable trusted read-only endpoints.
 Each use still prompts. Private uploads and link-local addresses are blocked.
@@ -242,8 +248,8 @@ of pandas and dependencies while pinning openpyxl. Use PyPI names, extras
 and version constraints. No custom indexes, VCS references, local paths,
 requirements files or arbitrary installer flags are forwarded.
 
-QWork starts pip in a disposable sandbox without the conversation files.
-QWork retrieves official PyPI project indexes and checks the SHA-256
+qwork starts pip in a disposable sandbox without the conversation files.
+qwork retrieves official PyPI project indexes and checks the SHA-256
 of advertised distributions. Both native and pure Python wheels work.
 Source builds need a compatible toolchain and build dependencies already
 available in the sandbox. The installer has a ten-minute time budget.
@@ -251,7 +257,7 @@ available in the sandbox. The installer has a ten-minute time budget.
 Successful installs replace the shared package directory
 `bin/python-dist/qwork-packages/`. Ordinary sandbox Python processes
 load it via `PYTHONPATH`. Python's isolated mode (`-I`) ignores that
-variable. The installation survives closing a chat and restarting QWork.
+variable. The installation survives closing a chat and restarting qwork.
 A failed install leaves the previous packages in place. Run only one
 installation at a time.
 
@@ -271,12 +277,12 @@ Use an up-to-date Git at `/usr/bin/git` on Linux or
 new folder in this chat. Use letters, digits, underscores, dots or hyphens,
 starting with a letter, digit or underscore. Existing folders are never reused.
 
-QWork runs Git in a temporary directory with a clean environment. A temporary
+qwork runs Git in a temporary directory with a clean environment. A temporary
 loopback relay forwards only Git discovery and upload-pack requests to the
 approved public HTTPS repository on port 443. Use the canonical Smart HTTP
 URL without embedded credentials, query parameters, fragments or redirects.
 Each response is limited to 64 MiB. The operation times out after 90 seconds.
-QWork checks the staged tree for portable paths, at most 20,000 entries and
+qwork checks the staged tree for portable paths, at most 20,000 entries and
 256 MiB before completing the copy into the workspace. Allow additional
 disk space for Git staging and workspace history.
 
@@ -285,6 +291,7 @@ default branch. Symbolic links are checked out as text. There is no sign-in,
 host Git configuration, hook execution, submodule recursion or LFS download.
 A clone approval does not authorize later fetches or pushes. Treat repository
 content as untrusted input.
+
 
 ## Prompt injection safeguards
 
@@ -315,31 +322,46 @@ The runtime enforces approvals even if a model ignores those distinctions:
 Untrusted input may still prompt the model to send session data to a provider or web tool. The shell's network restrictions only apply to its own process tree.
 Do not run qwork's local Web UI as a public service.
 
-## Word editing and preview
 
-Use `generate_docx` for a new document. To fill a template, use `read` on the DOCX first. Each body paragraph has a one-based number, including blank paragraphs and paragraphs inside table cells. The output marks cells with `[cell]` and unsupported fields with `[read-only]`. Use `offset` and `limit` to read a range of paragraphs.
+## Dist
 
-For example, if paragraph 8 contains “Document Version” and paragraph 20 is an empty cell, call `edit_docx` with the following arguments.
-
-```json
-{
-  "path": "uploads/template.docx",
-  "output_path": "report.docx",
-  "edits": [
-    {"paragraph": 8, "old_text": "Document Version", "new_text": "Document Version 1.0"},
-    {"paragraph": 20, "old_text": "", "new_text": "2026-04-01"}
-  ]
-}
+```sh
+make dist                  # dist/qwork-linux-amd64/ + dist/qwork-windows-amd64/
+GOARCH=arm64 make dist
+make zip                   # .zip per platform
 ```
 
-- Use a new `output_path` to preserve an uploaded template. Omit it to update the working file in place. Both paths are relative to the active workspace.
-- Each batch contains 1–256 changes against the original text. Matches must be unique and non-overlapping. Specify a paragraph number to disambiguate repeated text or fill an empty paragraph. Changes are written together only after validation.
-- Replacement text inherits the first matched run’s formatting. Target each side of a tab or line break separately. The editor keeps headers, footers, styles, media, and relationships. It edits the main document XML only (up to 32 MiB). It does not recalculate fields, update the table of contents, or edit complex objects, tracked revisions, or bound content controls. Update generated fields in Word before final publication.
+Each pack: `run.sh run.bat bin/qwork[.exe] qwork.toml.example README-DIST.txt`. Copy pack, `cp qwork.toml.example qwork.toml`, edit, run. `CGO_ENABLED=0`, version via `-X main.version=$(git describe)`.
 
-### Optional LibreOffice preview
 
-Install LibreOffice with Writer on the machine running qwork and restart qwork. It searches PATH for `soffice` or `libreoffice`, plus common macOS and Windows locations. Set `QWORK_LIBREOFFICE` to the absolute path of the executable to override discovery, or to `off` to disable native conversion. The app and its built-in Word preview also work without LibreOffice.
+## Debug
 
-On localhost, opening a DOCX can send the file bytes (including an unsent attachment) to the local qwork process. It uses a private temporary directory and LibreOffice profile, disables macros and active content, and removes the temporary files after the request. The PDF is used only for display. Download returns the original DOCX. Search, page navigation, exported document links, zoom, and Ask are available in the PDF view. Pagination depends on the installed fonts and LibreOffice version.
+All to stderr via `internal/qlog`, never logs `api_key`, prompts preview-trimmed:
 
-The browser displays **Basic Word preview** if conversion is unavailable, busy, takes over 30 seconds, or the file is ineligible. Conversion accepts up to 64 MiB of DOCX data, 192 MiB expanded and 5,000 ZIP entries. It skips embedded objects, external data relationships and encrypted files. The fallback may simplify layout or reject a damaged or protected document. Keep LibreOffice up to date when opening files from others.
+```text
+[qwork:server] init version=... workdir=. provider=... model=...
+[qwork:http] POST /api/sessions -> 200 (2ms)
+[qwork:chat] start session=... prompt="..." history=1
+[qwork:provider] done model=... step=1/32 took=... reply=... toolcalls=...
+[qwork:tool] start/end name=... id=... ok=... took=... bytes=...
+[qwork:store] save session=... msgs=...
+```
+
+
+## Limits
+
+- Provider text streams as it arrives; echo is one chunk.
+- Same-session concurrency waits, no 500.
+- Exposing `listen` beyond localhost is at your own risk.
+
+
+## Related documentation
+
+- [User guide](user-guide.md) — conversations, previews, settings, image generation
+- [Configuration](configuration.md) — providers, API keys, legacy key migration
+- [Security](security.md) — approval model and safeguards overview
+- [Web server](server.md) — server, HTTP API, sessions, debug log
+- [Portable launchers](portable-bin.md) — launcher behavior and bundled Python
+- [Packaging](dist.md) — distribution archives
+- [Development](development.md) — build, test, and release procedures
+- [Portability rules](constitution.md) — normative design rules

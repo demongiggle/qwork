@@ -1,11 +1,11 @@
-# qwork Constitution
+# Portability rules
 
-> Supreme authority. When any design, code, or document conflicts with this file, this file wins.
+> Normative. When any design, code, or document conflicts with this file, this file wins.
 > Before changing behavior, change this document first.
 
 ## Article 1: The whole directory travels (portable)
 
-`qwork` is a program that can run from a copied directory as-is.
+qwork is a program that can run from a copied directory as-is.
 
 - Copy a directory, and you have copied a complete working environment.
 - Swap machines, swap paths, put it on a USB stick, drop it in a cloud drive — open it and it runs.
@@ -13,7 +13,7 @@
 
 ## Article 2: Working directory = wherever you launch it, that is home
 
-- The working directory is defined as the `cwd` at the moment `qwork` is executed.
+- The working directory is defined as the `cwd` at the moment qwork is executed.
 - The binary may live anywhere (`PATH`, `/usr/local/bin`, `./bin/qwork` all work);
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
@@ -71,7 +71,7 @@ Any code that reads `os.UserHomeDir()` to store state is a bug, no exceptions.
 - `-config` may point at a different file — that is the user explicitly saying "this one time is an exception",
   not a fallback search path.
 - The `qwork.toml` example only ever carries the keys that are needed right now;
-  qcode's profiles / layers / redaction machinery is not ported unless this constitution is amended first.
+  layered profiles and layered redaction machinery are not ported unless this document is amended first.
   A minimal `thinking_level` hint is allowed as an explicit per-provider request
   parameter (it only tunes reasoning effort, never config layering).
 
@@ -101,7 +101,7 @@ Only three kinds of exceptions may step outside the working directory:
    the named one-line key file may live outside the working directory
    (absolute path, `~`, `$VAR`/`${VAR}` and `%VAR%` are expanded; a relative path
    resolves against the `qwork.toml` directory). It is never a default
-   search path. QWork reads these files on startup and reloads chat keys
+   search path. qwork reads these files on startup and reloads chat keys
    when saving provider changes. Explicit migration may create private key
    files beside the selected config.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
@@ -139,10 +139,12 @@ An exception must never become a default search path. When writing code, excepti
 
 - A fresh work root needs no setup: CLI or server startup creates its schema marker before opening data.
 - Old versions once read `~/.config/qwork/qwork.toml`; from the day this constitution took effect, that is no longer read.
-  Copy the old file to `./qwork.toml` and follow the [key migration instructions](../README.md#migrating-old-keys).
+  Copy the old file to `./qwork.toml` and follow the [key migration instructions](configuration.md#migrating-old-keys).
 
 
-## Model-bound credential filtering
+## Credential filtering
+
+See [Model-bound credential filtering](reference.md#model-bound-credential-filtering) for the implementation notes.
 
 Before each model call, qwork redacts known provider API keys and recognized
 textual credentials from requests, including resumed history and tool results.
@@ -170,7 +172,7 @@ Keep general shells offline and the runtime read-only. The installer can fetch
 PyPI project indexes and the matching hash-verified distributions.
 
 Privileged file transfers, directory listings and HTTP
-transfers run through QWork, with one explicit decision per operation in the
+transfers run through qwork, with one explicit decision per operation in the
 current chat, follow-up or CLI run. Show the exact arguments and access
 before execution. Deny changed, secret-bearing, cancelled, expired or replayed
 requests and deny when no trusted review channel exists. Do not grant access

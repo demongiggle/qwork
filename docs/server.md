@@ -1,16 +1,15 @@
 # Web & Server
 
-> Rank: under the constitution. The constitution says the whole directory travels and data follows `cwd`;
-> this document defines how the server runs, what the web UI looks like, and where sessions are stored.
+> This document defines how the server runs, what the web UI looks like, and where sessions are stored. Design constraints such as portability are normative in [Portability rules](constitution.md).
 
-## In one line
+## Starting the server
 
 ```sh
 ./run.sh serve
 # open http://127.0.0.1:7788
 ```
 
-`qwork` is a single binary = http server + agent loop + tools + provider.
+qwork is a single binary = http server + agent loop + tools + provider.
 The browser is just a thin client on localhost; all computation happens locally.
 
 ## Running it
@@ -36,7 +35,7 @@ vim qwork.toml
 ./run.sh serve
 ```
 
-On startup it prints version, listen address, workdir, provider/model — handy for confirming exceptions (constitution Article 5):
+On startup it prints version, listen address, workdir, provider/model — handy for confirming exceptions (see [Portability rules](constitution.md)):
 
 ```text
 qwork v0.3.0 serving on http://127.0.0.1:7788  (workdir=. provider=openai model=gpt-5-mini)
@@ -71,8 +70,7 @@ On startup the server creates `workspace/`, `tmp/`, `tools/`, and `.qwork/sessio
 - Enable **Debug mode** in Settings for a separate card per tool call with expandable arguments and results. Approval requests always show the exact proposed arguments.
 - Assistant Markdown renders as it streams and when a chat is reopened. Replies support bold and italic text, headings, lists, links, blockquotes, tables, and code. When the turn finishes, the browser renders rich content from the saved message.
 
-Later: delete confirmation already done, rename/search already done; code block highlighting, server-side search,
-multi-select delete not yet done.
+Not yet implemented: code block highlighting, server-side search, and multi-select delete.
 
 ## Composer selections
 
@@ -197,15 +195,16 @@ JSON (`Accept: application/json`) cancelled runs return `409` with the partial s
 - `id` = `YYYYMMDD-HHMMSS-` + 6 bytes hex (filesystem-safe).
 - `title` on the first turn comes from `DefaultTitle(prompt)` automatically (single-line, truncated to 24 chars + `…`).
 - `messages` is the `llm.Message` array: `system` is not stored (the agent re-injects it on replay).
-- Writes go through a same-directory `*.tmp` + `rename` (atomic, no system temp dir, per Article 5 of the constitution).
+- Writes go through a same-directory `*.tmp` + `rename` (atomic, no system temp dir, per the portability rules in [constitution.md](constitution.md)).
 - `GET /api/sessions` returns only `Summary{id,title,created_at,updated_at,message_count}`.
 
 ## Portability & safety
 
 - Config is read from `./qwork.toml` only (or an explicit `-config`); sessions are written to `./.qwork/` only.
 - Never reads/writes the home directory, `XDG_*`, or `%APPDATA%`. Any `UserHomeDir` state access is a bug.
-- QWork accepts only `api_key_path` for provider keys in `qwork.toml`. See [Migrating old keys](../README.md#migrating-old-keys).
-  Protect key files separately. QWork reads them at startup and reloads chat keys on provider saves.
+- qwork accepts only `api_key_path` for provider keys in `qwork.toml`. See [Configuration](configuration.md#api-keys)
+  and [Migrating old keys](configuration.md#migrating-old-keys).
+  Protect key files separately. qwork reads them at startup and reloads chat keys on provider saves.
   `/api/config` never returns the key or its path.
 - Listens on `127.0.0.1` by default. Exposing it is your explicit exception (change `listen`), at your own risk.
 - Same-origin, no auth: localhost is trusted by default; adding a token later requires amending the constitution.
@@ -240,7 +239,7 @@ previews (full text stays in the session file / SSE stream). Owner: `internal/ql
 
 OpenAI-compatible providers (including OpenCode Go) and Ollama stream assistant text to the web UI and CLI as it arrives. The local echo provider replies in one chunk.
 
-## Limitations (the honest version)
+## Limitations
 
 - Concurrent chats on one session queue up (mutex) and never 500, but the second waits for the first to finish.
 - The filename is the id: do not rename files by hand; break `List()` and it will silently skip them.

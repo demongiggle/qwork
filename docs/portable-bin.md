@@ -1,12 +1,10 @@
 # Portable ./bin and launchers
 
-> Rank: under the constitution (`constitution.md`); implementation details.
-> Articles 1 and 2 of the constitution say the whole directory travels and data follows `cwd`;
-> this document defines where the carried-along tools live and how they get found.
+> This document defines where carried-along tools live and how they are found. Portability constraints are normative in [Portability rules](constitution.md).
 
 ## Concept
 
-When `qwork` needs to call an external tool (e.g. `python`), it does not assume the
+When qwork needs to call an external tool (e.g. `python`), it does not assume the
 target machine has a dev environment. The approach: the directory carries its own
 `./bin`, the tools it needs go in there, and qwork puts it first on `PATH`
 at startup.
@@ -48,7 +46,7 @@ run.bat "hello qwork"
 run.bat --version
 ```
 
-Arguments are passed through to `qwork` verbatim, so `-config / -provider / -model / -root` all work:
+Arguments are passed through to qwork verbatim, so `-config / -provider / -model / -root` all work:
 
 ```sh
 ./run.sh -provider ollama -model llama3.1 "hi"
@@ -111,9 +109,9 @@ Windows: `bin\python-dist\python.exe -m pip install requests`, same deal — wri
 
 ## Why this makes ./bin/python just work
 
-`qwork`'s `shell` tool runs commands with `cmd.exe` on Windows and `sh` on Unix.
+qwork's `shell` tool runs commands with `cmd.exe` on Windows and `sh` on Unix.
 On Windows, use a drive-letter path for the workspace. For a network share, use a mapped drive.
-The shell inherits `qwork`'s `PATH`.
+The shell inherits qwork's `PATH`.
 The executable prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
 `python` in the shell or the agent's `shell` tool runs `python script.py`,
 what gets found is the portable copy.
@@ -153,7 +151,7 @@ Notes:
 - qwork selects the Python architecture from its own build target (amd64 or arm64).
 - Don't commit oversized runtimes (tens of MB of python-dist) into git — `/bin/` in `.gitignore` already blocks it; carry by copying directories, not by `git push`.
 
-## Relationship to git
+## What is committed to source control
 
 - `run.sh / run.bat / docs/ / Makefile` are committed (launcher logic + release logic are part of the program).
 - `/bin/` is not committed (build outputs + portable runtime, too big and platform-bound).

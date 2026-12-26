@@ -1,10 +1,8 @@
 # Portable distribution (make dist)
 
-> Rank: under the constitution (`constitution.md`), sibling of `portable-bin.md`.
-> The constitution says the whole directory travels; this doc defines how the
-> travelable package is produced.
+> This document defines how portable packages are produced. Portability constraints are normative in [Portability rules](constitution.md).
 
-## In one line
+## Building a package
 
 ```sh
 make dist
@@ -78,7 +76,7 @@ Same on Windows, using `run.bat`. At runtime, place inputs in `workspace/` and f
 
 ## Bundled python
 
-Same trick as `portable-bin.md`, and it is **automatic**: the first
+As described in [Portable launchers](portable-bin.md), the bootstrap is **automatic**: the first
 `./run.sh serve` / `run.bat serve` in a shipped package downloads standalone
 python into `bin/python-dist/` on its own — no Go, no python needed to get
 started (as long as it can reach GitHub).
@@ -93,7 +91,7 @@ cp -r dist/qwork-linux-amd64 /usb/my-work
 cd /usb/my-work && ./run.sh serve
 ```
 
-The isolated shell gets a read-only view of `bin/python-dist/`. QWork installs packages for all chats in `bin/python-dist/qwork-packages/`. Legacy `bin/python` still suppresses the bootstrap but the shell does not get access to the whole `bin/` directory. Linux requires Bubblewrap. Windows uses AppContainer. See [Shell isolation](shell-isolation.md) for setup and the Windows ACL known issue.
+The isolated shell gets a read-only view of `bin/python-dist/`. qwork installs packages for all chats in `bin/python-dist/qwork-packages/`. Legacy `bin/python` still suppresses the bootstrap but the shell does not get access to the whole `bin/` directory. Linux requires Bubblewrap. Windows uses AppContainer. See [Shell isolation](shell-isolation.md) for setup and the Windows ACL known issue.
 
 Notes:
 
@@ -104,7 +102,7 @@ Notes:
 - Don't put oversized runtimes into git: `/dist/` is already in `.gitignore`,
   and so is `/bin/`. Distribute by copying directories or `.zip`, not by `git push`.
 
-## Relationship to git
+## What is committed to source control
 
 - Committed to git: `Makefile`, `run.sh`, `run.bat`, `docs/`, `qwork.toml.example`.
 - Not committed: `/bin/` (build outputs + portable runtime), `/dist/` (release packages),
