@@ -64,7 +64,7 @@ thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
 # api_key_path = "./keys/image-gemini.key"
 ```
 
-Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line. qwork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, empty or invalid file stops startup. See [Migrating old keys](configuration.md#migrating-old-keys) for older configurations.
+Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line and meet the [key file permission requirements](configuration.md#key-file-permissions). qwork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, unsafe, empty or invalid file stops startup. See [Migrating old keys](configuration.md#migrating-old-keys) for older configurations.
 
 Paths are relative to the configuration directory. Absolute paths and `~`, `$VAR`, `${VAR}` and `%VAR%` expansion are supported. Empty or unset variables, `~user`, drive-relative paths and Windows rooted paths without a drive are rejected. Use single quotes on Windows, e.g. `'%USERPROFILE%\.qwork\openai.key'`, to preserve backslashes. On Linux, `'~/keys/openai.key'` works. Keep key files private and outside source control.
 

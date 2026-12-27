@@ -14,6 +14,9 @@ name = "openai"
 # The picker fetches available models on first use. This is the default.
 model = "gpt-5-mini"
 # Set api_key_path to a file containing one line with the API key.
+# Use a regular file owned by your account, without a symlink.
+# Linux requires mode 0600 or 0400. Windows permits access grants only
+# to your account, SYSTEM and Administrators. See docs/configuration.md.
 # Without a path, chat providers can use their standard environment variables.
 # Relative paths resolve beside qwork.toml; ~, $VAR/${VAR} and %VAR% are
 # expanded, absolute paths allowed. The file wins over env vars, and a

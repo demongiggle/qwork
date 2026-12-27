@@ -78,6 +78,15 @@ Without a key file, chat providers can use their standard environment variables:
 
 Testing a connection requests the model list with the selected credentials and sends no chat prompt.
 
+### Key file permissions
+
+Chat and image API keys follow the same file rules as ChatGPT sign-in credentials. Use a regular file owned by your current account. Point `api_key_path` directly at the file. A symbolic link or Windows reparse point in place of the file is rejected.
+
+- **Linux** — Check the owner and permissions with `ls -l ~/keys/openai.key`. For a file you own, run `chmod 600 ~/keys/openai.key` or use `chmod 400 ~/keys/openai.key` for read-only access. Substitute your actual key path.
+- **Windows** — Open the file's **Properties → Security → Advanced**. Check that you are the owner. Only your account, **SYSTEM** and **Administrators** may have access grants. If other accounts or groups have inherited access, disable inheritance **on the key file**, convert inherited entries to explicit entries and remove the extra grants. Keep read access for your account. Use a filesystem that supports Windows permissions.
+
+Check permissions again after copying a file or replacing it in an editor. An unsafe file blocks startup even for an inactive provider. qwork leaves the permissions unchanged and never substitutes an environment key for a rejected file. The contents remain plain text. Keep these files out of shared folders and backups that others can read.
+
 ## Migrating old keys
 
 Older configurations may contain inline `api_key` or `api_key_env` entries. qwork stops at startup if it finds either key, including empty entries — inline keys are no longer accepted.

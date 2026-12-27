@@ -131,6 +131,12 @@ An exception must never become a default search path. When writing code, excepti
   cannot save key values or custom environment variable names. Chat backend
   environment defaults remain available when no path is configured.
   Ollama's `auth = "none"` explicitly disables authentication.
+- Apply the same file checks to all chat and image API keys and ChatGPT OAuth
+  credentials. Require a regular file without a final symlink. On Linux the
+  current user must own the file and its mode must be 0600 or 0400. On Windows
+  require the current owner and reject reparse points and grants to anyone
+  except that user, SYSTEM and Administrators. Reject unsafe files without
+  changing permissions or falling back to environment variables.
 - Only the explicit `migrate-keys` command may read obsolete inline keys to
   move them into private files beside the selected configuration. Never print
   key values or send them to the provider management UI.

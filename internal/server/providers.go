@@ -252,7 +252,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	next, err := cfg.EditProvider(id, replacement)
 	if err != nil {
-		writeErr(w, 400, errors.New("check the configuration and credential source"))
+		writeErr(w, 400, errors.New("check the configuration, key file paths and file permissions"))
 		return
 	}
 	if err := s.tools.CheckPrivatePaths(next); err != nil {
@@ -290,7 +290,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p config.Provider) {
 	p, err := cfg.Resolve(p)
 	if err != nil {
-		writeErr(w, 400, errors.New("could not read the credential source"))
+		writeErr(w, 400, errors.New("could not read the credential source. Check the key file path, owner and permissions"))
 		return
 	}
 	client, model, err := llm.NewProvider(p.Backend(), p.Model, p.APIKey, p.BaseURL)

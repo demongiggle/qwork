@@ -84,7 +84,7 @@ func checkDescriptor(sd *windows.SECURITY_DESCRIPTOR, user *windows.SID, creatin
 	return nil
 }
 
-func Open(path string) (*os.File, error) {
+func openForRead(path string) (*os.File, error) {
 	return openChecked(path, windows.GENERIC_READ)
 }
 

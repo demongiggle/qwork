@@ -474,38 +474,18 @@ func WaitForCallback(ctx context.Context, ln net.Listener, wantState string) (Ca
 	}
 }
 
-func checkFile(stat os.FileInfo, path string) error {
-	return credentialfile.Check(stat, path, "chatgpt oauth", maxFileSize)
-}
-
 // Load reads and validates the stored tokens.
 func Load(path string) (Tokens, error) {
 	full, err := ResolvePath(path)
 	if err != nil {
 		return Tokens{}, err
 	}
-	link, err := os.Lstat(full)
+	data, err := credentialfile.ReadFile(full, maxFileSize)
 	if err != nil {
-		return Tokens{}, fmt.Errorf("chatgpt oauth file: %w; configure ChatGPT credentials in `qwork login chatgpt`", err)
-	}
-	if err := checkFile(link, full); err != nil {
-		return Tokens{}, err
-	}
-	f, err := credentialfile.Open(full)
-	if err != nil {
-		return Tokens{}, fmt.Errorf("chatgpt oauth file: %w", err)
-	}
-	defer f.Close()
-	live, err := f.Stat()
-	if err != nil {
-		return Tokens{}, fmt.Errorf("chatgpt oauth file: %w", err)
-	}
-	if err := checkFile(live, full); err != nil {
-		return Tokens{}, err
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
-	if err != nil {
-		return Tokens{}, fmt.Errorf("chatgpt oauth file: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return Tokens{}, fmt.Errorf("chatgpt oauth file: %w; configure ChatGPT credentials in `qwork login chatgpt`", err)
+		}
+		return Tokens{}, fmt.Errorf("chatgpt oauth file %q: %w", full, err)
 	}
 	var t Tokens
 	if err := json.Unmarshal(data, &t); err != nil {
@@ -531,10 +511,10 @@ func Save(path string, t Tokens) error {
 		return err
 	}
 	if link, err := os.Lstat(full); err == nil {
-		if err := checkFile(link, full); err != nil {
+		if err := credentialfile.Check(link, maxFileSize); err != nil {
 			// Existing path violates strict rules (for example a symlink or
 			// loose mode): refuse to follow/replace it blindly.
-			return err
+			return fmt.Errorf("chatgpt oauth file %q: %w", full, err)
 		}
 		if err := credentialfile.CheckReplacement(full); err != nil {
 			return err

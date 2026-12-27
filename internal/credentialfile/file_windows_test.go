@@ -56,11 +56,9 @@ func TestWindowsCredentialFileAccess(t *testing.T) {
 	if err := CheckReplacement(path); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := Open(path)
-	if err != nil {
+	if _, err := ReadFile(path, 64); err != nil {
 		t.Fatal(err)
 	}
-	reader.Close()
 
 	user, err := currentSID()
 	if err != nil {
@@ -80,8 +78,7 @@ func TestWindowsCredentialFileAccess(t *testing.T) {
 	if _, err := os.ReadFile(path); err != nil {
 		t.Fatalf("fixture must still be readable by the current user: %v", err)
 	}
-	if reader, err := Open(path); err == nil {
-		reader.Close()
+	if _, err := ReadFile(path, 64); err == nil {
 		t.Error("accepted a credential readable by Everyone")
 	}
 	if err := CheckReplacement(path); err == nil {
