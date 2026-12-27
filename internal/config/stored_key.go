@@ -16,6 +16,7 @@ func (p Provider) keyScope() string {
 func (p Provider) StoreKey(key string) (string, error) {
 	return secretstore.Create(p.keyScope(), []byte(key))
 }
+
 func (p Provider) DeleteKey() error {
 	if p.APIKeyRef == "" {
 		return nil

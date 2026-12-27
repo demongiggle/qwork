@@ -14,6 +14,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/secretstore"
 )
 
 type providerType struct {
@@ -113,7 +114,7 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		}
 	}
 	if f.Auth == "key" || f.Auth == "env" || f.Auth != "file" && f.Auth != "store" && f.Credential != "" {
-		return p, errors.New("use an API key file path")
+		return p, errors.New("choose the OS credential store or an API key file")
 	}
 	if f.Type == "chatgpt" {
 		if p.BaseURL != "" || f.Credential != "" || (f.Auth != "default" && f.Auth != "chatgpt" && f.Auth != "keep") {
@@ -348,8 +349,8 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		ids, err = lister.ListModels(ctx)
 		if err != nil {
 			if p.Backend() == "chatgpt" {
-				if errors.Is(err, fs.ErrNotExist) {
-					writeErr(w, 400, errors.New("Sign in with ChatGPT before connecting."))
+				if message := chatGPTCredentialError(err); message != nil {
+					writeErr(w, 400, message)
 					return
 				}
 				writeErr(w, 502, errors.New("Could not load ChatGPT models. Check your connection and ChatGPT plan access, then try again."))
@@ -363,4 +364,17 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		ids = []string{}
 	}
 	writeModels(w, r, client, ids)
+}
+
+// Surface only fixed, actionable authentication errors to the browser.
+func chatGPTCredentialError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("Sign in with ChatGPT before connecting.")
+	case errors.Is(err, secretstore.ErrUnavailable):
+		return secretstore.ErrUnavailable
+	case errors.Is(err, secretstore.ErrVerify):
+		return secretstore.ErrVerify
+	}
+	return nil
 }

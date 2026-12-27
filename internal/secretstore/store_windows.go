@@ -17,6 +17,7 @@ func (native) Put(name string, data []byte) error {
 	c.Persist = wincred.PersistLocalMachine
 	return c.Write()
 }
+
 func (native) Get(name string) ([]byte, error) {
 	c, err := wincred.GetGenericCredential(name)
 	if errors.Is(err, wincred.ErrElementNotFound) {
@@ -27,6 +28,7 @@ func (native) Get(name string) ([]byte, error) {
 	}
 	return c.CredentialBlob, nil
 }
+
 func (native) Delete(name string) error {
 	err := wincred.NewGenericCredential(name).Delete()
 	if errors.Is(err, wincred.ErrElementNotFound) {

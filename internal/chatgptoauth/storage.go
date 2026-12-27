@@ -60,6 +60,13 @@ func loadRecord(full string, locked bool) (Tokens, error) {
 	}
 	if ref.ID != "" {
 		data, err = secretstore.Read(oauthScope, ref.ID)
+		// A concurrent refresh can retire the generation between reading
+		// its reference and asking the OS for its contents.
+		if !locked && errors.Is(err, os.ErrNotExist) {
+			if current, _, readErr := readRecord(full); readErr == nil && current.ID != "" && current.ID != ref.ID {
+				data, err = secretstore.Read(oauthScope, current.ID)
+			}
+		}
 		if err != nil {
 			return Tokens{}, err
 		}

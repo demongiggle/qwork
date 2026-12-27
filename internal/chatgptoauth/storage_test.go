@@ -3,11 +3,12 @@ package chatgptoauth
 import (
 	"bytes"
 	"errors"
-	"github.com/DemonGiggle/qwork/internal/secretstore"
-	"github.com/DemonGiggle/qwork/internal/testutil"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/secretstore"
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
@@ -62,5 +63,39 @@ func TestMigrateRetryMoveLogout(t *testing.T) {
 	}
 	if _, err := Load(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestRotationAndMissingStoreEntry(t *testing.T) {
+	store := testutil.FakeStore(t)
+	path := filepath.Join(t.TempDir(), "account.json")
+	writeTokens(t, path, Tokens{AccessToken: "old-access", RefreshToken: "old-refresh"})
+	first, _, err := readRecord(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Corrupt = true
+	if err := Save(path, Tokens{AccessToken: "rejected"}); !errors.Is(err, secretstore.ErrVerify) {
+		t.Fatal(err)
+	}
+	store.Corrupt = false
+	if got, err := Load(path); err != nil || got.AccessToken != "old-access" {
+		t.Fatal("lost prior login on failed write", err)
+	}
+	writeTokens(t, path, Tokens{AccessToken: "rotated-access", RefreshToken: "rotated-refresh"})
+	if _, err := secretstore.Read(oauthScope, first.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("old generation still available")
+	}
+	if got, err := Load(path); err != nil || got.RefreshToken != "rotated-refresh" {
+		t.Fatal("rotation not persisted", err)
+	}
+	// A different machine has the reference but no matching OS credential.
+	testutil.FakeStore(t)
+	if _, err := Load(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expected sign-in prompt", err)
+	}
+	writeTokens(t, path, Tokens{AccessToken: "new-machine"})
+	if got, err := Load(path); err != nil || got.AccessToken != "new-machine" {
+		t.Fatal("could not sign in again", err)
 	}
 }

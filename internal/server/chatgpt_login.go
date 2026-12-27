@@ -75,11 +75,10 @@ func chatGPTLogin(parent context.Context, oauthPath string, stdin io.Reader, std
 	}
 	if err == nil && !t.IsLegacy() && t.ClientID != "" {
 		existing = t
-		if browser != nil {
-			// Omit optional account hints from the web link. The issued
-			// client and the verified subject still bind the saved account.
-			existing.IDToken, existing.Email = "", ""
-		}
+		// Keep saved tokens and account hints out of CLI output, browser
+		// arguments and URLs. The issued client and verified subject still
+		// bind this authorization to the saved account.
+		existing.IDToken, existing.Email = "", ""
 		hasRegistration = true
 	}
 

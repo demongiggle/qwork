@@ -197,6 +197,11 @@ func TestChatGPTLoginFlowRejectsMismatchedClient(t *testing.T) {
 		t.Fatalf("err = %v, want client mismatch", err)
 	}
 	assertAuthorizeURLOpened(t, *opened)
+	for _, output := range []string{stdout.String(), (*opened)[0]} {
+		if strings.Contains(output, "old-idt") || strings.Contains(output, "login_hint") || strings.Contains(output, "id_token_hint") {
+			t.Fatal("returning login exposed saved credentials")
+		}
+	}
 }
 
 // Drive the real HTTP handler and loopback listener. Only the calls that

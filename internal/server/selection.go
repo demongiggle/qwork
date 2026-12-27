@@ -249,6 +249,16 @@ func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
 	s.settings.catalogMu.RUnlock()
 	models, err := lookup.wait(r.Context())
 	if err != nil {
+		if unavailable, ok := p.client.(unavailableProvider); ok {
+			writeErr(w, 400, unavailable.err)
+			return
+		}
+		if p.Type == "chatgpt" {
+			if message := chatGPTCredentialError(err); message != nil {
+				writeErr(w, 400, message)
+				return
+			}
+		}
 		writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
 		return
 	}

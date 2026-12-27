@@ -2,10 +2,11 @@ package testutil
 
 import (
 	"bytes"
-	"github.com/DemonGiggle/qwork/internal/secretstore"
 	"os"
 	"sync"
 	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/secretstore"
 )
 
 // MemoryStore keeps synthetic credentials out of developers' real keyrings.
@@ -23,6 +24,7 @@ func FakeStore(t testing.TB) *MemoryStore {
 	t.Cleanup(func() { secretstore.System = old })
 	return m
 }
+
 func (m *MemoryStore) Put(k string, b []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -35,6 +37,7 @@ func (m *MemoryStore) Put(k string, b []byte) error {
 	m.items[k] = bytes.Clone(b)
 	return nil
 }
+
 func (m *MemoryStore) Get(k string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -50,6 +53,7 @@ func (m *MemoryStore) Get(k string) ([]byte, error) {
 	}
 	return bytes.Clone(b), nil
 }
+
 func (m *MemoryStore) Delete(k string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -59,4 +63,5 @@ func (m *MemoryStore) Delete(k string) error {
 	delete(m.items, k)
 	return nil
 }
+
 func (m *MemoryStore) Count() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.items) }

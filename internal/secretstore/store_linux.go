@@ -31,7 +31,9 @@ func (native) Put(name string, data []byte) error {
 	_, err := access(name, data, false)
 	return err
 }
+
 func (native) Get(name string) ([]byte, error) { return access(name, nil, false) }
+
 func (native) Delete(name string) error {
 	_, err := access(name, nil, true)
 	return err
