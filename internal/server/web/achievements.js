@@ -24,6 +24,7 @@
     const [light, dark, path] = marks[level - 1] || marks[0];
     const span = document.createElement("span");
     span.className = "xp-medal";
+    span.style.setProperty("--xp-glow", light);
     span.innerHTML = `<svg viewBox="0 0 32 36" aria-hidden="true">
       <defs><linearGradient id="${id}" x2="0.4" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs>
       <path d="M8 23 5 35l6-3 4 3 2-11 2 11 4-3 5 3-4-12" fill="${dark}"/>
@@ -106,6 +107,23 @@
     globalThis.qworkActivity?.("refresh");
   };
 
+  function animateLevelUp(button, previousLevel) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // The current medal stays in flow. Redrawing it also discards any
+    // unfinished transition, so no timer can restore an outdated level.
+    const icon = (dialog.open ? get("xp-summary") : button).querySelector(".xp-medal");
+    const old = medal(previousLevel, "xp-previous").firstElementChild;
+    old.classList.add("xp-previous");
+    icon.append(old);
+    icon.classList.add("xp-level-up");
+    // Hiding and reopening the sidebar must not replay the celebration.
+    const animations = icon.getAnimations({subtree: true});
+    Promise.allSettled(animations.map(a => a.finished)).then(() => {
+      old.remove();
+      icon.classList.remove("xp-level-up");
+    });
+  }
+
   function celebrate(previous) {
     const diff = current.xp - previous.xp;
     if (diff <= 0) return;
@@ -116,7 +134,10 @@
     const earned = new Set(previous.cards.filter(c => c.unlocked).map(c => c.id));
     const added = current.cards.filter(c => c.unlocked && !earned.has(c.id));
     const messages = [];
-    if (current.level > previous.level) messages.push("Level " + current.level + " · " + current.title);
+    if (current.level > previous.level) {
+      animateLevelUp(button, previous.level);
+      messages.push("Level " + current.level + " · " + current.title);
+    }
     if (added.length) messages.push("Unlocked " + added[0].title + (added.length > 1 ? " and " + (added.length - 1) + " more" : ""));
     if (!messages.length) return;
     toast.textContent = messages.join("  ·  ");

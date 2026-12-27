@@ -60,7 +60,34 @@
 #xp-toast { position: fixed; right: 16px; top: 68px; max-width: calc(100vw - 32px); padding: 10px 14px; font-size: 13px; }
 .xp-gain { position: absolute; bottom: 100%; right: 0; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
 #xp-mini .xp-gain { bottom: auto; left: 0; right: auto; top: 120%; }
+.xp-medal .xp-previous { display: none; }
 @media (prefers-reduced-motion: no-preference) {
+  .xp-level-up { position: relative; }
+  .xp-level-up .xp-previous {
+    display: block; position: absolute; inset: 0; pointer-events: none;
+    animation: xp-out 170ms ease-in both;
+  }
+  .xp-level-up > svg:first-child { animation: xp-pop 560ms 120ms ease-out both; }
+  .xp-level-up::after {
+    content: ""; position: absolute; inset: 0 0 auto; aspect-ratio: 1; border-radius: 50%;
+    border: 2px solid var(--xp-glow); box-shadow: 0 0 6px var(--xp-glow);
+    pointer-events: none; animation: xp-ring 520ms 180ms ease-out both;
+  }
+  @keyframes xp-out {
+    to { opacity: 0; transform: scale(.6); }
+  }
+  @keyframes xp-pop {
+    from { opacity: 0; transform: scale(.55); }
+    25% { opacity: 1; }
+    40% { transform: scale(1.32); }
+    72% { transform: scale(.96); }
+    to { transform: scale(1); }
+  }
+  @keyframes xp-ring {
+    from { opacity: 0; transform: scale(.8); }
+    25% { opacity: .95; }
+    to { opacity: 0; transform: scale(1.7); }
+  }
   .xp-gain { animation: xp-rise 1.5s both; }
   @keyframes xp-rise {
     from { opacity: 0; transform: translateY(6px); }
