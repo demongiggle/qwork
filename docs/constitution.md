@@ -40,6 +40,7 @@ When launched from the portable package directory, qwork uses this layout.
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed
     selection.json    latest web selection and two recent models for this workspace
+    achievements/     optional workspace progress for the web UI
     vault/            permanent local content and revision history
     branches/         private follow-up workspaces and scratch
     sessions/         chat history (multiple conversations)
@@ -182,6 +183,19 @@ A one-time Git clone approval covers one public HTTPS repository and a new
 folder in the current workspace. Use a read-only Git transport without host
 credentials, redirects, hooks or submodule recursion. Keep Shell offline.
 Image billing preferences apply only to image generation.
+
+## Workspace achievements
+
+The web UI may record successful actions for a small, optional progress badge.
+Keep counters, unlocked milestones and bounded deduplication hashes under
+`.qwork/achievements/`. Never store prompts, file names or contents in progress
+or transmit progress to providers. Scoring has no effect on capabilities,
+approvals or billing. Missing or unusable progress must not prevent startup,
+chat, file operations or settings changes. Badge visibility is browser-local.
+
+At level 4, Settings may show the two optional support links listed in the
+README. The first crossing may show a dismissible notice. Never contact a
+sponsor site automatically or grant XP or privileges for a donation.
 
 ## Browser appearance
 

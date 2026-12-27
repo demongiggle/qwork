@@ -119,6 +119,7 @@ const qworkThemes = (() => {
       },
       restore() { apply(saved); },
       save() {
+        if (saved !== current) globalThis.qworkActivity?.("theme");
         saved = current;
         try { localStorage.setItem(key, saved); } catch {}
       },

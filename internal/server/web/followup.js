@@ -493,6 +493,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             continue;
           }
           if (part.tool_start) {
+            globalThis.qworkActivity?.("tool_start", {run: turn, tool: part.tool_start});
             finishBubble();
             waiting.textContent = "Waiting for a response…";
             waiting.remove();
@@ -511,6 +512,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             continue;
           }
           if (part.tool_end) {
+            globalThis.qworkActivity?.("tool_end", {run: turn, tool: part.tool_end});
             stopTool(part.tool_end.ok ? "done" : "failed", part.tool_end);
             if (!activeTools.length) messages.append(waiting);
             if (pinned) messages.scrollTop = messages.scrollHeight;
@@ -524,6 +526,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             if (!live) live = appendAssistant(messages);
             renderAssistant(live.body, part.answer, {sessionId: fileSource(id, snapshot), shownImages});
             attach(live.answer, id, tab.revision - 1, part.answer, tab.branchID);
+            globalThis.qworkActivity?.("reply", {run: turn, id, index: turn.index, tab, tabs, view: live.body});
             live = null;
             text = "";
             if (pinned) messages.scrollTop = messages.scrollHeight;

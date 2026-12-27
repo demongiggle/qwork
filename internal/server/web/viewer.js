@@ -227,6 +227,7 @@ window.documentViewer = (() => {
       signal.addEventListener("abort", () => observer.disconnect());
       askBtn.disabled = false;
       scale(null);
+      globalThis.qworkActivity?.("preview", {name, key: local ? [name, source.size, source.lastModified] : url});
     } catch { fail(); }
   }
 

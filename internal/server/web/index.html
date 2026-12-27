@@ -6,6 +6,7 @@
 <title>qwork — Local AI Workbench</title>
 <link rel="stylesheet" href="/katex/katex.min.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/achievements.css">
 <script src="/palettes.js"></script>
 <script src="/themes.js"></script>
 </head>
@@ -33,6 +34,7 @@
       <input id="search" type="search" placeholder="Search chats…" autocomplete="off">
     </div>
     <div id="session-list" aria-label="Chat list"></div>
+    <button id="xp-badge" aria-haspopup="dialog" aria-controls="achievements" hidden></button>
     <div class="side-foot">
       <button id="btn-settings" aria-haspopup="dialog" aria-controls="settings-page">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
@@ -50,6 +52,7 @@
           <path class="chevron" d="M17 9l-3 3 3 3"/>
         </svg>
       </button>
+      <button id="xp-mini" class="header-icon" aria-haspopup="dialog" aria-controls="achievements" hidden></button>
       <div id="chat-title">Select or start a new chat</div>
       <button type="button" id="btn-rename" class="header-icon" aria-label="Rename chat" title="Rename chat" disabled>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -165,6 +168,27 @@
     <div class="follow-submit"><small>Opens in a saved tab</small><button type="submit">Ask</button></div>
   </form>
 </dialog>
+<div id="xp-toast" role="status" hidden></div>
+<aside id="donate-unlock" aria-labelledby="donate-title" hidden>
+  <button type="button" id="donate-dismiss" aria-label="Dismiss notification">×</button>
+  <div role="status">
+    <div id="donate-level"></div>
+    <h2 id="donate-title">Donate unlocked</h2>
+    <p>You can now support qwork through Donate at the bottom of Settings. It’s entirely optional.</p>
+  </div>
+  <button type="button" id="donate-open">Open Settings</button>
+</aside>
+<dialog id="achievements" aria-labelledby="xp-title">
+  <header>
+    <h2 id="xp-title">Achievements</h2>
+    <form method="dialog"><button aria-label="Close achievements" autofocus>×</button></form>
+  </header>
+  <div class="xp-body">
+    <div id="xp-summary"></div>
+    <div id="xp-filters" role="group" aria-label="Filter achievements"></div>
+    <ul id="xp-cards"></ul>
+  </div>
+</dialog>
 <dialog id="settings-page" aria-labelledby="settings-title">
   <form id="settings-form">
     <header><h1 id="settings-title">Settings</h1><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
@@ -187,6 +211,7 @@
             <p id="theme-count" role="status"></p>
           </details>
           <p>Preview a theme, then save it in this browser.</p>
+          <label>Show achievement badge and notifications<input id="settings-achievements" type="checkbox" checked></label>
         </section>
         <section>
           <div><h2>Chat</h2><button type="button" id="settings-manage">Manage providers</button></div>
@@ -225,6 +250,22 @@
           <button type="button" id="settings-install" disabled>Install update</button>
         </div>
       </section>
+      <section id="settings-donate" aria-labelledby="donate-heading" hidden>
+        <h2 id="donate-heading" tabindex="-1">Donate</h2>
+        <p>If qwork helps you, you can support its development with an optional donation.</p>
+        <div class="donate-links">
+          <a href="https://ko-fi.com/X0I82CKO6K" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 8h2a3 3 0 0 1 0 6h-2M7 2v3m5-3v3"/></svg>
+            <span>Ko-fi<small>Outside Taiwan</small></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+          </a>
+          <a href="https://portaly.cc/wowgigo/support" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 21 3.6 13C-3 6 6.5-1 12 6c5.5-7 15 0 8.4 7Z"/></svg>
+            <span>Portaly<small>Taiwan</small></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+          </a>
+        </div>
+      </section>
       <p id="settings-error" role="alert"></p>
     </div>
     <footer><button type="button" id="settings-cancel">Cancel</button><button id="settings-save" disabled>Save changes</button></footer>
@@ -254,6 +295,8 @@
   </div>
   <div class="image-stage"><img alt="" draggable="false"></div>
 </dialog>
+<script src="/activity.js"></script>
+<script src="/achievements.js"></script>
 <script src="/viewer.js"></script>
 <script src="/vault.js"></script>
 <script src="/katex-0.19.1.min.js"></script>

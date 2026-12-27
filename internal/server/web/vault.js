@@ -153,6 +153,7 @@ function setupVault(api, sessions, current, followUps, attach) {
     ], item ? "Save changes" : "Save to Vault", async fields => {
       const result = await post(item ? "/artifacts/" + item.ID + "/details" : "/artifacts",
         {...fields, revision:rev.ID, expected:item?.Token, scope:!item && filter.value === "current" ? scope : undefined});
+      if (!item) globalThis.qworkActivity?.("save", rev);
       await open("Vault", result.ID, item ? "Details updated." : "Saved to Vault.");
     }, cancel);
   }
@@ -168,6 +169,7 @@ function setupVault(api, sessions, current, followUps, attach) {
     form(heading, fields, "Save version", async ({artifact, change}) => {
       const a = existing || data.Artifacts[artifact];
       await post("/artifacts/" + a.ID + "/versions", {expected:a.Token, revision:rev.ID, change});
+      globalThis.qworkActivity?.("version", rev);
       await open("Vault", a.ID, "New version saved.");
     }, cancel);
     if (existing) detail.append(preview(rev));
@@ -213,6 +215,7 @@ function setupVault(api, sessions, current, followUps, attach) {
     if (revision !== a.Current) controls.prepend(action("Restore this version", async () => {
       if (!confirm("Make version " + (index + 1) + " current in Vault? All versions and chat files will be kept.")) return;
       await post(path + "/restore", {expected:a.Token, revision});
+      globalThis.qworkActivity?.("restore", revision);
       await refresh(a.ID, "Restored version " + (index + 1) + " in Vault.");
     }, "primary"));
     versionHistory(history, comparison, a.Versions.map(v => ({
@@ -237,6 +240,7 @@ function setupVault(api, sessions, current, followUps, attach) {
       if (expected !== rev.ID) detail.append(action("Copy into current chat files", async () => {
         if (expected && !confirm("Replace " + displayPath(rev.Path) + " in " + chatName(scope) + "?")) return;
         await post("/restore", {scope, revision:rev.ID, path:rev.Path, expected});
+        globalThis.qworkActivity?.("restore", rev.ID);
         await open("Files", null, "Copied to chat files.");
       }));
       detail.append(action("Delete file history", async () => {
@@ -297,6 +301,7 @@ function setupVault(api, sessions, current, followUps, attach) {
     if (index !== current) controls.prepend(action("Restore this version", async () => {
       if (!confirm("Use version " + (index + 1) + " of " + path + " in future turns? Other tools will stay unchanged.")) return;
       await post("/tools", {path, snapshot:version.Snapshot, expected:data.Head});
+      globalThis.qworkActivity?.("restore_tool", [path, version.Snapshot]);
       filter.value = "current";
       search.value = "";
       await refresh(path, "Restored version " + (index + 1) + " of " + path + ".");

@@ -26,6 +26,8 @@ One Go binary for Linux and Windows, with a browser UI for real work and a termi
 - **One folder you can carry anywhere.** Nothing to install beyond extracting one folder and launching it. Settings, chats, files, and saved tools all live inside that folder, so copying it to a new machine — or a USB stick — moves your whole workspace. It even works offline once set up, and portable installs check for updates on their own. Layout details: [Packaging and distribution](docs/dist.md).
 - **It works in a locked room, and asks before going outside.** The assistant can read and edit files in your workspace and run code offline in an isolated room with no internet and no keys to the rest of your computer. Anything that would send a file out, download something, or install something stops first, shows you exactly what it wants to do, and waits for your yes. Passwords and secret keys are blacked out before anything is sent to the AI service. See [Security](#security).
 
+The small badge above **Settings** tracks your [workspace achievements](docs/reference.md#workspace-achievements). Click it to see what you have tried and discover features such as Ask on a PDF. Hide the badge and notifications under **Settings → Appearance**.
+
 ## Get started in 60 seconds
 
 ### Everyday use: portable package
