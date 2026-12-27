@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/DemonGiggle/qwork/internal/previewenv"
 )
 
 const docxMIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -202,8 +204,9 @@ func convertDOCX(ctx context.Context, office, dir string, data []byte) error {
 		path = "/" + path
 	}
 	uri := url.URL{Scheme: "file", Path: path}
-	cmd := exec.CommandContext(ctx, office, "-env:UserInstallation="+uri.String(), "--headless", "--norestore", "--nodefault", "--nofirststartwizard", "--convert-to", "pdf:writer_pdf_Export", "--outdir", dir, "preview.docx")
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
+	cmd, err := previewenv.Command(ctx, dir, office, "-env:UserInstallation="+uri.String(), "--headless", "--norestore", "--nodefault", "--nofirststartwizard", "--convert-to", "pdf:writer_pdf_Export", "--outdir", dir, "preview.docx")
+	if err != nil {
+		return err
+	}
 	return cmd.Run()
 }

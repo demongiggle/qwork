@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/DemonGiggle/qwork/internal/docx"
@@ -89,15 +90,42 @@ func TestDOCXPreviewRejectsActiveParts(t *testing.T) {
 	}
 }
 
+func TestDOCXPreviewMissingAndFailedConverter(t *testing.T) {
+	t.Setenv("QWORK_LIBREOFFICE", "off")
+	s, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := docxRequest(s, http.MethodHead, nil); got.Code != http.StatusNoContent {
+		t.Fatalf("disabled converter: %d", got.Code)
+	}
+	s.officePath = filepath.Join(t.TempDir(), "missing-converter")
+	data, err := (docx.Document{Title: "Test", Blocks: []docx.Block{{Type: "paragraph", Text: "Data"}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := docxRequest(s, http.MethodPost, data); got.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("conversion failure: %d", got.Code)
+	}
+	if files, err := os.ReadDir(s.tools.TmpDir()); err != nil || len(files) != 0 {
+		t.Fatalf("failed conversion left temporary files: %v %v", files, err)
+	}
+}
+
 func TestDOCXPreviewLibreOffice(t *testing.T) {
 	s, err := New(testConfig(), t.TempDir(), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if s.officePath == "" && os.Getenv("QWORK_TEST_PREVIEWS") == "1" && !testing.Short() {
+		t.Fatal("LibreOffice is required for the preview integration suite")
+	}
 	if s.officePath == "" || testing.Short() {
 		t.Skip("optional LibreOffice integration")
 	}
-	data, err := (docx.Document{Title: "Test", Blocks: []docx.Block{{Type: "paragraph", Text: "Data"}}}).Encode()
+	t.Setenv("OPENAI_API_KEY", "dummy-provider-value")
+	t.Setenv("CUSTOM_VENDOR_AUTH", "dummy-vendor-value")
+	data, err := (docx.Document{Title: "Test", Blocks: []docx.Block{{Type: "paragraph", Text: "測試 Data"}}}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,6 +20,14 @@ gofmt -l .        # must print nothing
 
 CI runs the same checks on Linux and Windows (`.github/workflows/ci.yml`): formatting, vet, the full test suite, and a build. Run `make test` before pushing; architecture-specific behavior (shell isolation, file locking, key-file paths) is tested on both platforms.
 
+For changes to the preview launchers, install Chrome or Chromium and LibreOffice Writer, then run the same integration checks as `.github/workflows/previews.yml` on Linux or Windows. Set `QWORK_TEST_PREVIEWS=1` in your shell and run
+
+```sh
+go test ./internal/previewenv ./internal/tools ./internal/server -run '^(TestRendererEnvironment|TestPreviewHTMLBrowser|TestDOCXPreview.*)$' -count=1
+```
+
+The flag requires both renderers. Normal test runs skip launching a browser and check LibreOffice when available. The environment probe and Word fallback tests run without either application.
+
 Run qwork from the repository root during development:
 
 ```sh

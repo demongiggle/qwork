@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/previewenv"
 )
 
 const (
@@ -78,13 +79,18 @@ func (r *Registry) previewHTML(ctx context.Context, p string) (string, []llm.Ima
 	ctx, cancel := context.WithTimeout(ctx, previewTimeout)
 	defer cancel()
 
-	tmp, err := os.CreateTemp("", "qwork-preview-*.png")
+	// Chromium creates a Unix-domain socket under TMPDIR. A long workspace
+	// or inherited TMPDIR can exceed the OS socket path limit before rendering.
+	base := ""
+	if runtime.GOOS != "windows" {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "qwork-html-")
 	if err != nil {
 		return "", nil, err
 	}
-	pngPath := tmp.Name()
-	tmp.Close()
-	defer os.Remove(pngPath)
+	defer os.RemoveAll(dir)
+	pngPath := filepath.Join(dir, "preview.png")
 
 	stderr, runErr := previewRunBrowser(ctx, browser, fileURL, pngPath)
 	imgData, readErr := os.ReadFile(pngPath)
@@ -217,8 +223,11 @@ func findPreviewBrowser() (string, error) {
 }
 
 func runPreviewBrowser(ctx context.Context, browser, fileURL, pngPath string) (string, error) {
+	dir := filepath.Dir(pngPath)
 	args := []string{
 		"--headless",
+		"--user-data-dir=" + filepath.Join(dir, "profile"),
+		"--no-first-run",
 		"--disable-gpu",
 		"--no-sandbox",
 		"--disable-dev-shm-usage",
@@ -230,11 +239,14 @@ func runPreviewBrowser(ctx context.Context, browser, fileURL, pngPath string) (s
 		"--v=0",
 		fileURL,
 	}
-	cmd := exec.CommandContext(ctx, browser, args...)
+	cmd, err := previewenv.Command(ctx, dir, browser, args...)
+	if err != nil {
+		return "", err
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	// Console diagnostics live on stderr; keep the log even on success.
 	out := strings.TrimSpace(stderr.String() + "\n" + stdout.String())
 	return strings.TrimSpace(out), err

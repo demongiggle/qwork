@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +21,11 @@ func stubPreview(t *testing.T, stderr string, writePNG bool) {
 	})
 	previewFindBrowser = func() (string, error) { return "fake-browser", nil }
 	previewRunBrowser = func(ctx context.Context, browser, fileURL, pngPath string) (string, error) {
+		t.Cleanup(func() {
+			if _, err := os.Stat(filepath.Dir(pngPath)); !os.IsNotExist(err) {
+				t.Error("disposable preview directory was not removed")
+			}
+		})
 		if !strings.HasPrefix(fileURL, "file://") {
 			t.Errorf("fileURL = %q", fileURL)
 		}
@@ -150,5 +157,36 @@ func TestPreviewFileURL(t *testing.T) {
 	u := previewFileURL(filepath.Join(string(filepath.Separator), "tmp", "a b.html"))
 	if !strings.HasPrefix(u, "file://") || !strings.Contains(u, "a%20b.html") {
 		t.Fatalf("url = %q", u)
+	}
+}
+
+// Check a real renderer on request. A PNG by itself could be a blank
+// page or a browser error, so check the color painted by the page script.
+func TestPreviewHTMLBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("QWORK_TEST_PREVIEWS") != "1" {
+		t.Skip("set QWORK_TEST_PREVIEWS=1 to launch an installed browser")
+	}
+	r, _ := newTestRegistry(t)
+	t.Setenv("OPENAI_API_KEY", "dummy-provider-value")
+	t.Setenv("CUSTOM_VENDOR_AUTH", "dummy-vendor-value")
+	const html = `<!doctype html><meta charset="utf-8"><body>測試 Preview<script>document.body.style.backgroundColor = "#19754b"</script>`
+	if _, err := r.write("preview test.html", html); err != nil {
+		t.Fatal(err)
+	}
+	_, images, err := r.previewHTML(t.Context(), "preview test.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 1 {
+		t.Fatal("missing screenshot")
+	}
+	img, err := png.Decode(bytes.NewReader(images[0].Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := img.Bounds()
+	red, green, blue, _ := img.At(bounds.Dx()/2, bounds.Dy()/2).RGBA()
+	if red>>8 != 0x19 || green>>8 != 0x75 || blue>>8 != 0x4b {
+		t.Error("preview did not render the page script")
 	}
 }

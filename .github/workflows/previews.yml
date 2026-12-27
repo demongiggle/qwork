@@ -1,0 +1,49 @@
+name: Native previews
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/previews.yml'
+      - 'internal/previewenv/**'
+      - 'internal/tools/preview*.go'
+      - 'internal/server/docx_preview*.go'
+  pull_request:
+    paths:
+      - '.github/workflows/previews.yml'
+      - 'internal/previewenv/**'
+      - 'internal/tools/preview*.go'
+      - 'internal/server/docx_preview*.go'
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install LibreOffice Writer on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer
+      - name: Install LibreOffice on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:ProgramFiles\LibreOffice\program\soffice.com")) {
+            choco install libreoffice-fresh -y --no-progress
+          }
+      - name: Check child environment, browser screenshot and DOCX conversion
+        env:
+          QWORK_TEST_PREVIEWS: '1'
+        run: go test ./internal/previewenv ./internal/tools ./internal/server -run '^(TestRendererEnvironment|TestPreviewHTMLBrowser|TestDOCXPreview.*)$' -count=1 -v

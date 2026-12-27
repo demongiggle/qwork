@@ -52,6 +52,26 @@ func runFixtureGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func TestGitCloneEnvironment(t *testing.T) {
+	for _, key := range []string{"OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY", "GIT_ASKPASS", "HOME", "PATH"} {
+		t.Setenv(key, "dummy-host-value")
+	}
+	dir := t.TempDir()
+	cmd, err := cloneGit(t.Context(), dir, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range cmd.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.Contains(value, "dummy-host-value") {
+			t.Errorf("Git inherited %s", key)
+		}
+	}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGitCloneApproved(t *testing.T) {
 	dir := t.TempDir()
 	runFixtureGit(t, dir, "init", "--template=", "-b", "main", "source")

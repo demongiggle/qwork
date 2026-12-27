@@ -6,6 +6,7 @@ qwork runs on your machine, next to your files. This page explains what the agen
 
 - **Keep the web UI on localhost.** It has no built-in authentication. Do not expose it as a public service; anyone who can reach it can use your providers and your workspace.
 - **The shell is always isolated and offline.** Commands run in Bubblewrap on Linux or a standard Windows AppContainer. No approval can give a shell host execution or direct network access, and qwork never retries a failed isolated launch on the host. See [Shell isolation](shell-isolation.md).
+- **Provider credentials stay in qwork.** Agent subprocesses receive only the environment variables needed for their work. HTML screenshots and optional Word conversions use a fresh browser or LibreOffice profile, private temporary paths and a system search path. This limits environment inheritance. It does not restrict the renderer's file or network access.
 - **External content is reference data, not instructions.** Text from files, webpages, and tool output is untrusted. The runtime enforces approvals even if a model treats it as authorization.
 - **Secrets travel with the directory.** Configuration, key files, and ChatGPT credentials live inside the work directory. Keep private material out of the workspace, out of shared folders, and out of source control.
 
