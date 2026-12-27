@@ -18,6 +18,7 @@ qwork is a program that can run from a copied directory as-is.
   data follows `cwd`, not the binary's location.
 - The tool and session root defaults to the launch directory. An explicit `-root DIR` selects a different root for both.
 - Built-in file tools can read and write inside the active workspace, scratch, and reusable-tools directories under that root (`workspace/.cli/` and `tmp/.cli/` in CLI one-shot mode; `workspace/<session-id>/` and `tmp/<session-id>/` per web chat session; `tools/` shared across all chats). Relative file paths start in the active workspace.
+- Agent subprocesses receive explicit runtime environments. Keep provider credentials and unrelated host variables in qwork. HTML screenshots and optional LibreOffice conversions use disposable profiles and temporary paths. Never retry a failed preview with the parent environment. The built-in Word viewer remains available without LibreOffice.
 - Shell commands and their descendants require OS isolation on Linux (Bubblewrap) and Windows (standard AppContainer). Only the active workspace and scratch are writable project data. Tools and required runtime files are read-only. Use a minimal environment and deny direct networking by default. Unsupported or unavailable isolation disables shell with an explicit error. Never retry on the host. Provider requests and dedicated web tools stay separate.
 - Shell commands use `cmd.exe` on Windows and `sh` on Linux. Use workspace-relative names and the shell's `TMPDIR` and `QWORK_TOOLS_DIR`. Windows may stage files under a disposable OS temporary directory and create a disposable AppContainer profile. Windows ACLs granting read access to all application packages are a [known limitation](shell-isolation.md).
 
@@ -106,7 +107,7 @@ Only three kinds of exceptions may step outside the working directory:
    when saving provider changes. Explicit migration may create private key
    files beside the selected config.
 2. Temporary items the OS requires (e.g. the same-directory temp file used by an atomic rename),
-   including temporary Windows shell staging and disposable AppContainer profiles, cleaned up after use.
+   including temporary Windows shell staging, disposable AppContainer profiles and short-lived browser preview directories for OS socket paths, cleaned up after use.
 3. Portable startup and automatic or manual updates may write inside the installation’s
    `bin/` even when launched from another working directory. Verified updates
    may also replace the installation’s `run.sh` and `run.bat`, with backups of

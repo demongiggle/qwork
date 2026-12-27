@@ -128,7 +128,9 @@ func TestShellIsolation(t *testing.T) {
 			t.Skip("supply a standalone test runtime via QWORK_TEST_PYTHON_DIST")
 		}
 	}
-	t.Setenv("QWORK_SYNTHETIC_SECRET", "never-expose")
+	for _, key := range []string{"QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY"} {
+		t.Setenv(key, "never-expose")
+	}
 	parent, err := r.ForSession("main")
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +193,10 @@ func TestShellIsolation(t *testing.T) {
 	script := `import json, os, socket, subprocess, sys, tempfile
 from pathlib import Path
 fixture=json.loads(Path("fixture.json").read_text())
-assert "QWORK_SYNTHETIC_SECRET" not in os.environ
+for key in ("QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY"):
+    assert key not in os.environ, key
+for key in ("PATH", "HOME", "TEMP", "TMP", "TMPDIR", "QWORK_TOOLS_DIR"):
+    assert os.environ[key], key
 for path in fixture["blocked"]:
     for mode in ("rb", "r+b"):
         try:
