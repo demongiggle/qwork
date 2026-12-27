@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 type wsReceivedFrame struct {
@@ -240,6 +241,7 @@ func TestChatGPTWSContinuationMultiTurnAndToolLoop(t *testing.T) {
 }
 
 func newTestWSChatGPTProvider(t *testing.T, url string, tokens chatgptoauth.Tokens) *chatGPTProvider {
+	testutil.FakeStore(t)
 	t.Helper()
 	p := newChatGPT("")
 	p.ws.baseURL = url

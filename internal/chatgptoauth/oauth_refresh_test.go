@@ -194,14 +194,6 @@ func TestEnsureValidFailsFastWithoutRefresh(t *testing.T) {
 		t.Error("token endpoint must not be called without refresh token")
 		return &http.Response{StatusCode: 500, Status: "500", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	// Remove refresh token to force fast failure.
-	full, _ := ResolvePath(path)
-	data, _ := os.ReadFile(full)
-	var tok Tokens
-	_ = json.Unmarshal(data, &tok)
-	tok.RefreshToken = ""
-	raw, _ := json.Marshal(tok)
-	_ = os.WriteFile(full, append(raw, '\n'), 0600)
 	if _, err := EnsureValid(context.Background(), do, path); err == nil {
 		t.Fatal("expected login error")
 	} else if !strings.Contains(err.Error(), "qwork login chatgpt") {

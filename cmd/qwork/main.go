@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/DemonGiggle/qwork/internal/agent"
+	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
 	"github.com/DemonGiggle/qwork/internal/migration"
@@ -77,6 +78,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) == 3 && os.Args[1] == "logout" && os.Args[2] == "chatgpt" {
+		defer openWorkspace(".").Close()
+		if err := chatgptoauth.Logout(context.Background(), ""); err != nil {
+			fmt.Fprintln(os.Stderr, "logout:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Signed out of ChatGPT in QWork.")
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "login" && os.Args[2] == "chatgpt" {
 		defer openWorkspace(".").Close()
 		if err := server.ChatGPTLogin(context.Background(), "", os.Stdin, os.Stdout, http.DefaultClient); err != nil {
@@ -179,6 +189,10 @@ func main() {
 	}
 
 	// ---- CLI one-shot mode ----
+	if cfg.Provider.KeyError != nil {
+		fmt.Fprintln(os.Stderr, "provider:", cfg.Provider.KeyError)
+		os.Exit(1)
+	}
 	prompt := rest
 	if prompt == "" {
 		if fi, _ := os.Stdin.Stat(); fi != nil && (fi.Mode()&os.ModeCharDevice) == 0 {

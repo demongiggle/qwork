@@ -35,7 +35,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DemonGiggle/qwork/internal/credentialfile"
 	"github.com/DemonGiggle/qwork/internal/filelock"
 )
 
@@ -474,19 +473,7 @@ func WaitForCallback(ctx context.Context, ln net.Listener, wantState string) (Ca
 	}
 }
 
-// Load reads and validates the stored tokens.
-func Load(path string) (Tokens, error) {
-	full, err := ResolvePath(path)
-	if err != nil {
-		return Tokens{}, err
-	}
-	data, err := credentialfile.ReadFile(full, maxFileSize)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return Tokens{}, fmt.Errorf("chatgpt oauth file: %w; configure ChatGPT credentials in `qwork login chatgpt`", err)
-		}
-		return Tokens{}, fmt.Errorf("chatgpt oauth file %q: %w", full, err)
-	}
+func decodeTokens(data []byte) (Tokens, error) {
 	var t Tokens
 	if err := json.Unmarshal(data, &t); err != nil {
 		return Tokens{}, fmt.Errorf("chatgpt oauth file is not valid JSON; re-authenticate with ChatGPT in `qwork login chatgpt`")
@@ -502,58 +489,6 @@ func Load(path string) (Tokens, error) {
 		}
 	}
 	return t, nil
-}
-
-// Save atomically stores tokens with private permissions.
-func Save(path string, t Tokens) error {
-	full, err := ResolvePath(path)
-	if err != nil {
-		return err
-	}
-	if link, err := os.Lstat(full); err == nil {
-		if err := credentialfile.Check(link, maxFileSize); err != nil {
-			// Existing path violates strict rules (for example a symlink or
-			// loose mode): refuse to follow/replace it blindly.
-			return fmt.Errorf("chatgpt oauth file %q: %w", full, err)
-		}
-		if err := credentialfile.CheckReplacement(full); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("chatgpt oauth file: %w", err)
-	}
-	dir := filepath.Dir(full)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create oauth directory: %w", err)
-	}
-	if t.TokenType == "" {
-		t.TokenType = "Bearer"
-	}
-	data, err := json.MarshalIndent(t, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := credentialfile.CreateTemp(dir, ".chatgpt-oauth-")
-	if err != nil {
-		return fmt.Errorf("write oauth file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write oauth file: %w", err)
-	}
-	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write oauth file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write oauth file: %w", err)
-	}
-	if err := os.Rename(tmpName, full); err != nil {
-		return fmt.Errorf("write oauth file: %w", err)
-	}
-	return nil
 }
 
 type tokenReply struct {
@@ -798,8 +733,7 @@ func lockMutexContext(ctx context.Context, mu *sync.Mutex) error {
 }
 
 // withRefreshFileLock holds an exclusive advisory lock on path+".lock" while
-// fn runs. It is best-effort across processes; intra-process safety comes
-// from lockFor.
+// fn runs. All updates must acquire this lock, including sign-out and migration.
 func withRefreshFileLock(resolved string, fn func() error) error {
 	return withRefreshFileLockContext(context.Background(), resolved, fn)
 }
@@ -817,17 +751,24 @@ func withRefreshFileLockContext(ctx context.Context, resolved string, fn func() 
 		return fn()
 	}
 	if err := os.MkdirAll(filepath.Dir(resolved), 0700); err != nil {
-		return run()
+		return err
 	}
 	f, err := os.OpenFile(resolved+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return run()
+		return err
 	}
 	defer f.Close() // Closing the handle releases the lock on Unix and Windows.
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	// Attempt once per tick. Only contention should delay a refresh.
-	for errors.Is(filelock.Try(f, true), filelock.ErrBusy) {
+	for {
+		err := filelock.Try(f, true)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, filelock.ErrBusy) {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -920,7 +861,7 @@ func GetValidTokensWithSecrets(ctx context.Context, do Doer, path string, regist
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, err := Load(path)
+		t, err := loadRecord(full, true)
 		if err != nil {
 			return err
 		}
@@ -941,7 +882,7 @@ func GetValidTokensWithSecrets(ctx context.Context, do Doer, path string, regist
 		}
 		next = mergeRefresh(t, next)
 		registerTokenSecrets(register, next)
-		if err := Save(path, next); err != nil {
+		if err := saveLocked(full, next); err != nil {
 			return err
 		}
 		out = next
@@ -1001,7 +942,7 @@ func RefreshAndSaveWithStaleWithSecrets(ctx context.Context, do Doer, path, stal
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, err := Load(path)
+		t, err := loadRecord(full, true)
 		if err != nil {
 			return err
 		}
@@ -1022,7 +963,7 @@ func RefreshAndSaveWithStaleWithSecrets(ctx context.Context, do Doer, path, stal
 		}
 		next = mergeRefresh(t, next)
 		registerTokenSecrets(register, next)
-		if err := Save(path, next); err != nil {
+		if err := saveLocked(full, next); err != nil {
 			return err
 		}
 		out = next

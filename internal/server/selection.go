@@ -65,6 +65,17 @@ type webSettings struct {
 	catalogs  map[string]*modelLookup
 }
 
+type unavailableProvider struct {
+	name string
+	err  error
+}
+
+func (p unavailableProvider) Name() string                                 { return p.name }
+func (p unavailableProvider) ListModels(context.Context) ([]string, error) { return nil, p.err }
+func (p unavailableProvider) Complete(context.Context, llm.Request, llm.StreamCallback) (llm.Response, error) {
+	return llm.Response{}, p.err
+}
+
 func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	settings := &webSettings{config: cfg, path: path, catalogs: make(map[string]*modelLookup)}
 	for _, p := range append([]config.Provider{cfg.Provider}, cfg.Providers...) {
@@ -78,9 +89,19 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 		}
 		// Apply effort on each agent request. An empty selection must really
 		// omit effort, even if the initial configured choice was nonempty.
-		client, model, err := llm.NewProvider(p.Backend(), p.Model, p.APIKey, p.BaseURL)
-		if err != nil {
-			return nil, err
+		var client llm.Provider
+		model := p.Model
+		if p.KeyError != nil {
+			client = unavailableProvider{p.Backend(), p.KeyError}
+			if model == "" {
+				model = backend(p.Backend()).Model
+			}
+		} else {
+			var err error
+			client, model, err = llm.NewProvider(p.Backend(), p.Model, p.APIKey, p.BaseURL)
+			if err != nil {
+				return nil, err
+			}
 		}
 		name := p.ID()
 		if settings.entry(name) != nil {

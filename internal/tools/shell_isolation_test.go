@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/secretstore"
 	"github.com/DemonGiggle/qwork/internal/vault"
 )
 
@@ -128,7 +129,7 @@ func TestShellIsolation(t *testing.T) {
 			t.Skip("supply a standalone test runtime via QWORK_TEST_PYTHON_DIST")
 		}
 	}
-	for _, key := range []string{"QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY"} {
+	for _, key := range []string{"QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY", "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL"} {
 		t.Setenv(key, "never-expose")
 	}
 	parent, err := r.ForSession("main")
@@ -189,14 +190,32 @@ func TestShellIsolation(t *testing.T) {
 	if _, _, err := udp.ReadFrom(make([]byte, 16)); err != nil {
 		t.Fatal(err)
 	}
-	args, _ := json.Marshal(map[string]any{"blocked": blocked, "tcp": tcp.Addr().(*net.TCPAddr).Port, "udp": udp.LocalAddr().(*net.UDPAddr).Port})
+	var credentialTarget string
+	if runtime.GOOS == "windows" && os.Getenv("QWORK_TEST_CREDENTIAL_STORE") == "1" {
+		credentialTarget = "QWork/Test/" + filepath.Base(t.TempDir()) + time.Now().Format("150405.000000000")
+		if err := secretstore.System.Put(credentialTarget, []byte("synthetic-store-test")); err != nil {
+			t.Fatal(err)
+		}
+		defer secretstore.System.Delete(credentialTarget)
+		if _, err := secretstore.System.Get(credentialTarget); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args, _ := json.Marshal(map[string]any{"credentialTarget": credentialTarget, "blocked": blocked, "tcp": tcp.Addr().(*net.TCPAddr).Port, "udp": udp.LocalAddr().(*net.UDPAddr).Port})
 	script := `import json, os, socket, subprocess, sys, tempfile
 from pathlib import Path
 fixture=json.loads(Path("fixture.json").read_text())
-for key in ("QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY"):
+for key in ("QWORK_SYNTHETIC_SECRET", "OPENAI_API_KEY", "CUSTOM_VENDOR_AUTH", "UNRELATED", "HTTPS_PROXY", "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL"):
     assert key not in os.environ, key
 for key in ("PATH", "HOME", "TEMP", "TMP", "TMPDIR", "QWORK_TOOLS_DIR"):
     assert os.environ[key], key
+if fixture["credentialTarget"]:
+    import ctypes
+    result = ctypes.c_void_p()
+    read = ctypes.WinDLL("advapi32", use_last_error=True).CredReadW
+    read.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)]
+    assert not read(fixture["credentialTarget"], 1, 0, ctypes.byref(result)), "host credential accessible"
+    assert ctypes.get_last_error() in (5, 1168, 1312), ctypes.get_last_error()
 for path in fixture["blocked"]:
     for mode in ("rb", "r+b"):
         try:

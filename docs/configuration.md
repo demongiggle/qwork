@@ -29,9 +29,9 @@ Supported backends:
 | :-- | :-- | :-- |
 | `echo` | Offline smoke test; repeats the prompt, runs no agent tools | None |
 | `ollama` | Native Ollama API (`POST /api/chat`) | None for the default local server |
-| `openai` | OpenAI-compatible Chat Completions | `OPENAI_API_KEY` or an `api_key_path` key file |
+| `openai` | OpenAI-compatible Chat Completions | OS credential store, `OPENAI_API_KEY` or an `api_key_path` key file |
 | `chatgpt` | ChatGPT plan via Responses | Sign in with ChatGPT (below) |
-| `opencode-go` | OpenCode Go gateway (OpenAI-compatible) | `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
+| `opencode-go` | OpenCode Go gateway (OpenAI-compatible) | OS credential store, `OPENCODE_API_KEY` or `QWORK_API_KEY`, or an `api_key_path` key file |
 
 Default endpoints: OpenAI `https://api.openai.com/v1`, Ollama `http://127.0.0.1:11434`, OpenCode Go `https://opencode.ai/zen/go/v1`. Leave `base_url` empty to use the backend default, or set it to use a compatible endpoint. Only use trusted endpoints.
 
@@ -43,9 +43,9 @@ Multiple connections with separate credentials, model lists, and thinking levels
 
 ### Adding providers in the web UI
 
-Open **Settings → Chat → Manage providers**, or **Manage providers** in the model picker. Choose **Add provider**, select the provider type, and optionally enter a display name; qwork generates the connection ID automatically. For Ollama you can choose **No API key**. For key-based authentication, select **API key file** and enter the path to a one-line key file. Click **Add provider** to test the connection and save it. qwork uses the provider's default model if available, or the first model returned, with the default thinking level. Changes apply without a restart.
+Open **Settings → Chat → Manage providers**, or **Manage providers** in the model picker. Choose **Add provider**, select the provider type, and optionally enter a display name; qwork generates the connection ID automatically. For Ollama you can choose **No API key**. Choose **API key (OS credential store)** to enter a key directly, or **API key file** to enter a path. Check the endpoint before entering a key. Adding a provider sends the key to that endpoint for model discovery. Click **Add provider** to test the connection and save it. qwork uses the provider's default model if available, or the first model returned, with the default thinking level. Changes apply without a restart.
 
-The manager writes to `qwork.toml` (or the file passed with `-config`) and can only save `api_key_path` references — never key values. Relative paths start in the configuration file's directory.
+The manager writes to `qwork.toml` (or the file passed with `-config`) and saves only a file path or an opaque `api_key_ref`. Relative paths start in the configuration file's directory.
 
 ### ChatGPT sign-in
 
@@ -53,11 +53,22 @@ In the provider manager, choose **Add provider → ChatGPT → Sign in with Chat
 
 From the terminal, run `qwork login chatgpt` (or `./run.sh login chatgpt` in the Linux package) and set `name = "chatgpt"` under `[provider]`. If the browser is on another machine, paste the full callback URL into the waiting terminal.
 
-All ChatGPT connections share the local account in `.qwork/auth/chatgpt-oauth.json`. qwork refreshes credentials automatically and sends requests to the official OpenAI Responses endpoint, reusing matching conversation prefixes over WebSocket and falling back to full-history HTTP streaming when needed. Cache hits depend on the service.
+All ChatGPT connections in the directory share one login in the OS credential store. qwork refreshes credentials automatically and sends requests to the official OpenAI Responses endpoint, reusing matching conversation prefixes over WebSocket and falling back to full-history HTTP streaming when needed. Cache hits depend on the service.
+
+To remove the local login, edit a ChatGPT provider and select **Sign out**, or run `qwork logout chatgpt`. This affects all ChatGPT connections sharing the login. It leaves your browser session and chat history intact. Deleting a single provider does not sign out other ChatGPT connections.
+
+### OS credential store
+
+- **Windows** uses Windows Credential Manager under the current user. Large OAuth records are split into entries to fit the Windows size limit.
+- **Linux** requires an unlocked default Secret Service collection, such as GNOME Keyring, on a local session D-Bus. Start qwork from that desktop session. On a headless system without a session bus or an unlocked collection, ChatGPT sign-in and direct key storage are unavailable. Use an explicit key file or a supported environment variable for other providers.
+- **Locked or unavailable store** — unlock the account's credential service and retry. Restart qwork to reload stored API keys. QWork does not write a plaintext fallback or substitute an environment key for a missing stored key. You can still open the provider manager and repair the connection.
+- **Moving the directory** — keep the config and `.qwork/auth/` together. Renaming the directory works with the same OS account and store. On another machine or account, sign in again and re-enter stored keys. Copies using the same store share references until a key or token is replaced. Deleting or rotating a shared credential can require signing in again in the other copy.
+- **Existing ChatGPT login** — on first read, qwork writes the complete OAuth record to the store and reads it back to verify it. Only then does it atomically replace `.qwork/auth/chatgpt-oauth.json` with a private reference. If migration fails, protect the original file and retry after fixing the store or file permissions. Old backups may still contain tokens.
+- **Stored API keys** — the provider manager binds each key to the connection ID, provider type and endpoint. Changing the endpoint requires fresh authentication. Saving a replacement or deleting the connection retires the old entry. A connection test alone never saves a key. File references and image-provider keys stay file-based.
 
 ## API keys
 
-Only `api_key_path` can reference an API key, in `[provider]`, `[providers.<id>]`, or `[image_gen.<id>]`. Set it to a file containing one line with the key:
+For file-based authentication, use `api_key_path` in `[provider]`, `[providers.<id>]`, or `[image_gen.<id>]`. Set it to a file containing one line with the key:
 
 ```toml
 [provider]
@@ -74,13 +85,13 @@ Path rules:
 - Each file must contain one UTF-8 line. qwork reads **every** configured key file at startup — even for providers not selected this run — and a missing, unreadable, or empty file stops startup. Chat keys are reloaded when provider changes are saved in the web UI.
 - A key file takes precedence over environment variables. Keep key files private and outside source control and shared directories.
 
-Without a key file, chat providers can use their standard environment variables: `OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY` for OpenCode Go, and `OLLAMA_API_KEY` for Ollama. Set `auth = "none"` to disable the environment fallback for unauthenticated Ollama.
+Without a key file or stored key, chat providers can use their standard environment variables: `OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY` for OpenCode Go, and `OLLAMA_API_KEY` for Ollama. Set `auth = "none"` to disable the environment fallback for unauthenticated Ollama.
 
 Testing a connection requests the model list with the selected credentials and sends no chat prompt.
 
 ### Key file permissions
 
-Chat and image API keys follow the same file rules as ChatGPT sign-in credentials. Use a regular file owned by your current account. Point `api_key_path` directly at the file. A symbolic link or Windows reparse point in place of the file is rejected.
+Chat and image key files follow the same file rules as ChatGPT sign-in credentials. Use a regular file owned by your current account. Point `api_key_path` directly at the file. A symbolic link or Windows reparse point in place of the file is rejected.
 
 - **Linux** — Check the owner and permissions with `ls -l ~/keys/openai.key`. For a file you own, run `chmod 600 ~/keys/openai.key` or use `chmod 400 ~/keys/openai.key` for read-only access. Substitute your actual key path.
 - **Windows** — Open the file's **Properties → Security → Advanced**. Check that you are the owner. Only your account, **SYSTEM** and **Administrators** may have access grants. If other accounts or groups have inherited access, disable inheritance **on the key file**, convert inherited entries to explicit entries and remove the extra grants. Keep read access for your account. Use a filesystem that supports Windows permissions.

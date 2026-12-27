@@ -9,11 +9,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
+	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/secretstore"
 )
 
 // loginExchange swaps a code for tokens. Variable so tests can stub the token
@@ -53,6 +56,9 @@ func chatGPTLogin(parent context.Context, oauthPath string, stdin io.Reader, std
 		return loginMessage("ChatGPT sign-in is already in progress. Finish or cancel it before trying again.")
 	}
 	defer loginMu.Unlock()
+	if err := secretstore.Available(); err != nil {
+		return loginMessage(secretstore.ErrUnavailable.Error())
+	}
 	hostPath, err := chatgptoauth.HostPathForOAuth(oauthPath)
 	if err != nil {
 		return err
@@ -63,7 +69,11 @@ func chatGPTLogin(parent context.Context, oauthPath string, stdin io.Reader, std
 	}
 	var existing chatgptoauth.Tokens
 	hasRegistration := false
-	if t, err := chatgptoauth.Load(oauthPath); err == nil && !t.IsLegacy() && t.ClientID != "" {
+	t, err := chatgptoauth.Load(oauthPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return loginFailure("Could not read the saved ChatGPT login. Check the credential store and .qwork/auth permissions.", err)
+	}
+	if err == nil && !t.IsLegacy() && t.ClientID != "" {
 		existing = t
 		if browser != nil {
 			// Omit optional account hints from the web link. The issued
@@ -188,11 +198,11 @@ func chatGPTLogin(parent context.Context, oauthPath string, stdin io.Reader, std
 			return loginMessage("ChatGPT plan access was not granted. Sign in again and approve plan access.")
 		}
 		if err := chatgptoauth.Save(oauthPath, tokens); err != nil {
-			return loginFailure("Could not save ChatGPT credentials. Check permissions on .qwork/auth.", err)
+			return loginFailure("Could not save ChatGPT credentials. Check the OS credential store and .qwork/auth permissions.", err)
 		}
-		resolved, _ := chatgptoauth.ResolvePath(oauthPath)
+
 		fmt.Fprintln(stdout, "")
-		fmt.Fprintf(stdout, "Saved %s (0600).\n", resolved)
+		fmt.Fprintln(stdout, "Saved ChatGPT credentials in the OS credential store.")
 		fmt.Fprintln(stdout, "Next: add ChatGPT in Settings > Providers or set [provider] name = \"chatgpt\" in qwork.toml.")
 		return nil
 	}
@@ -280,9 +290,51 @@ func (s *Server) loginChatGPT(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.resetChatGPT()
 	if started {
 		_ = enc.Encode(map[string]bool{"signed_in": true})
 	} else {
 		writeJSON(w, 200, map[string]bool{"signed_in": true})
 	}
+}
+
+func (s *Server) logoutChatGPT(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !managementRequest(r) {
+		writeErr(w, 403, errors.New("open QWork on localhost to sign out"))
+		return
+	}
+	if !loginMu.TryLock() {
+		writeErr(w, 409, errors.New("finish or cancel ChatGPT sign-in first"))
+		return
+	}
+	defer loginMu.Unlock()
+	if err := chatgptoauth.Logout(r.Context(), ""); err != nil {
+		writeErr(w, 400, errors.New("could not sign out. Unlock the OS credential store and retry"))
+		return
+	}
+	s.resetChatGPT()
+	writeJSON(w, 200, map[string]bool{"signed_in": false})
+}
+
+// Drop account-specific model catalogs and authenticated socket connections.
+func (s *Server) resetChatGPT() {
+	w := s.settings
+	w.catalogMu.Lock()
+	defer w.catalogMu.Unlock()
+	// Existing callers can still hold pointers into the old slice.
+	entries := append([]providerEntry(nil), w.providers...)
+	for i, p := range entries {
+		if p.Type != "chatgpt" {
+			continue
+		}
+		if c, ok := p.client.(io.Closer); ok {
+			_ = c.Close()
+		}
+		entries[i].client, _, _ = llm.NewProvider("chatgpt", p.DefaultModel, "", "")
+		w.mu.Lock()
+		delete(w.catalogs, p.Name)
+		w.mu.Unlock()
+	}
+	w.providers = entries
 }

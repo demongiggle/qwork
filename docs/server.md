@@ -120,7 +120,7 @@ If a model labels a scripted HTML page or a styled interactive fragment as `html
 
 ## HTTP API (same-origin, no auth, localhost only by default)
 
-Provider management requests require a loopback client and host, plus `X-Qwork-Approval: 1`. Writes and connection tests also require a matching `Origin`. The form sends `id`, `name`, `type`, `base_url`, `model`, `thinking_level`, `auth` and optionally `credential`. Choose `default` to store no credential source and use the backend's ambient environment, `file` with a one-line key file path in `credential`, `none` for unauthenticated Ollama, or `keep` for an existing connection with the same endpoint.
+Provider management requests require a loopback client and host, plus `X-Qwork-Approval: 1`. Writes and connection tests also require a matching `Origin`. The form sends `id`, `name`, `type`, `base_url`, `model`, `thinking_level`, `auth` and optionally `credential`. Choose `default` to store no credential source and use the backend's ambient environment, `file` with a one-line key file path in `credential`, `store` with a direct API key in `credential`, `none` for unauthenticated Ollama, or `keep` for an existing connection with the same endpoint.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -131,6 +131,7 @@ Provider management requests require a loopback client and host, plus `X-Qwork-A
 | GET | `/api/provider-types`, `/api/providers` | Backend defaults and capabilities, or editable connections without key values, paths or variable names |
 | POST | `/api/providers`, `/api/providers/test` | Add a connection or test model discovery without saving |
 | POST | `/api/chatgpt/login` | With `Accept: application/x-ndjson`, each attempt sends an `authorize_url` for the browser, followed by `signed_in` or `error`. Disconnect to cancel. Other clients use the server's browser launcher and get one JSON response. |
+| POST | `/api/chatgpt/logout` | Remove the local ChatGPT credential shared by all connections and clear cached ChatGPT models. |
 | PUT, DELETE | `/api/providers/{id}` | Update or remove a connection |
 | GET | `/api/providers/{provider}/models` | List model IDs from this connection, including its default. A failed lookup returns 502 and can be retried. |
 | GET | `/api/update/status` | Running version, channel, last check, progress and pending restart. |
@@ -202,7 +203,7 @@ JSON (`Accept: application/json`) cancelled runs return `409` with the partial s
 
 - Config is read from `./qwork.toml` only (or an explicit `-config`); sessions are written to `./.qwork/` only.
 - Never reads/writes the home directory, `XDG_*`, or `%APPDATA%`. Any `UserHomeDir` state access is a bug.
-- qwork accepts only `api_key_path` for provider keys in `qwork.toml`. See [Configuration](configuration.md#api-keys)
+- qwork accepts file paths (`api_key_path`) or generated chat key references (`api_key_ref`) for provider keys in `qwork.toml`. See [Configuration](configuration.md#api-keys)
   and [Migrating old keys](configuration.md#migrating-old-keys).
   Protect key files separately. qwork reads them at startup and reloads chat keys on provider saves.
   `/api/config` never returns the key or its path.

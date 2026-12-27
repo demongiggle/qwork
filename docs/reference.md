@@ -64,7 +64,7 @@ thinking_level = ""  # "",off,minimal,low,medium,high,xhigh
 # api_key_path = "./keys/image-gemini.key"
 ```
 
-Only `api_key_path` can reference an API key in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line and meet the [key file permission requirements](configuration.md#key-file-permissions). qwork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, unsafe, empty or invalid file stops startup. See [Migrating old keys](configuration.md#migrating-old-keys) for older configurations.
+Chat providers can use a generated `api_key_ref` from the [OS credential store](configuration.md#os-credential-store). Use `api_key_path` for file-based credentials in `[provider]`, `[providers.<name>]` or `[image_gen.<name>]`. Each file must contain one UTF-8 line and meet the [key file permission requirements](configuration.md#key-file-permissions). qwork reads all configured files at startup, even for inactive providers, and reloads chat keys when saving provider changes. An unreadable, unsafe, empty or invalid file stops startup. See [Migrating old keys](configuration.md#migrating-old-keys) for older configurations.
 
 Paths are relative to the configuration directory. Absolute paths and `~`, `$VAR`, `${VAR}` and `%VAR%` expansion are supported. Empty or unset variables, `~user`, drive-relative paths and Windows rooted paths without a drive are rejected. Use single quotes on Windows, e.g. `'%USERPROFILE%\.qwork\openai.key'`, to preserve backslashes. On Linux, `'~/keys/openai.key'` works. Keep key files private and outside source control.
 
@@ -74,7 +74,7 @@ The web composer starts with `[provider]` or the first `[providers.<id>]` when n
 
 Use 1–64 lowercase letters, digits, underscores or hyphens for an ID, starting with a letter or digit. For example, `-provider work-go` selects `[providers.work-go]` from [qwork.toml.example](../qwork.toml.example). The ID stays fixed when you edit a label. Connections have separate credentials, model lists, default models and thinking levels.
 
-Without a key file, chat providers can read their standard environment variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY`, and `OLLAMA_API_KEY`). Set `auth = "none"` to disable this fallback for unauthenticated Ollama. Only use trusted endpoints. Testing requests the model list with the selected credentials and sends no chat prompt.
+Without a stored key or key file, chat providers can read their standard environment variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY`, and `OLLAMA_API_KEY`). Set `auth = "none"` to disable this fallback for unauthenticated Ollama. Only use trusted endpoints. Testing requests the model list with the selected credentials and sends no chat prompt.
 
 Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
 
@@ -84,9 +84,9 @@ Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch.
 | name | wire | default base/model | key |
 |---|---|---|---|
 | `echo` | stub, offline | — / `echo` | none |
-| `openai` | `POST {base}/chat/completions` | `https://api.openai.com/v1` / `gpt-5-mini` | `api_key_path` or `OPENAI_API_KEY` |
-| `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | optional `api_key_path` or `OLLAMA_API_KEY` |
-| `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | `api_key_path`, `OPENCODE_API_KEY` or `QWORK_API_KEY` |
+| `openai` | `POST {base}/chat/completions` | `https://api.openai.com/v1` / `gpt-5-mini` | OS store, `api_key_path` or `OPENAI_API_KEY` |
+| `ollama` | `POST {base}/api/chat` native | `http://127.0.0.1:11434` / `llama3.1` | optional OS store, `api_key_path` or `OLLAMA_API_KEY` |
+| `opencode-go` | `POST {base}/chat/completions` + `User-Agent: qwork` + `x-opencode-session` | `https://opencode.ai/zen/go/v1` / `kimi-k3` | OS store, `api_key_path`, `OPENCODE_API_KEY` or `QWORK_API_KEY` |
 
 Notes: OpenAI-compatible connections use `chat/completions`; Ollama uses its native `/api/chat` endpoint; the `/responses` and `/messages` routes are not used; the internal helper only reports them. Transient 429/502/503/504 retried with backoff.
 

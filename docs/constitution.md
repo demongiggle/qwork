@@ -7,7 +7,7 @@
 
 qwork is a program that can run from a copied directory as-is.
 
-- Copy a directory, and you have copied a complete working environment.
+- Copying a directory preserves the workspace. OS credentials stay with the system account. Sign in or enter keys again on another machine.
 - Swap machines, swap paths, put it on a USB stick, drop it in a cloud drive — open it and it runs.
 - It does not lose track of its config or data just because the user, home directory, or OS changed.
 
@@ -36,7 +36,7 @@ When launched from the portable package directory, qwork uses this layout.
   tmp/                scratch files for LLM work (tmp/<session-id>/ per web chat; .cli/ in CLI)
   tools/              reusable LLM-authored scripts and manifest, shared across chats
   .qwork/             qwork runtime state
-    auth/             local ChatGPT OAuth credentials and host ID (launch directory)
+    auth/             ChatGPT OS credential reference and host ID (launch directory)
     workspace.json    data schema version for this work root
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed
@@ -82,8 +82,8 @@ Keys currently allowed (per `qwork.toml.example`):
 ```text
 [server] listen
 [agent]  max_steps
-[provider] name / type / display_name / model / api_key_path / auth / base_url / thinking_level
-[providers.<id>] type / name / model / api_key_path / auth / base_url / thinking_level
+[provider] name / type / display_name / model / api_key_path / api_key_ref / auth / base_url / thinking_level
+[providers.<id>] type / name / model / api_key_path / api_key_ref / auth / base_url / thinking_level
 [image_gen] provider
 [image_gen.<id>] model / api_key_path
 ```
@@ -94,7 +94,7 @@ ChatGPT sign-in from the provider manager opens in the user's current browser. T
 
 ## Article 5: Exceptions must be explicit
 
-Only three kinds of exceptions may step outside the working directory:
+Only four kinds of exceptions may step outside the working directory:
 
 1. The user explicitly opts in via flag / environment variable, e.g.:
    `-root /tmp/ws`, `-config /somewhere/qwork.toml`,
@@ -115,6 +115,11 @@ Only three kinds of exceptions may step outside the working directory:
    preserve the working directory. The selected executable manages PATH and
    optional Python setup. Maintenance skips Python and workdir setup.
 
+4. Use Windows Credential Manager or Linux Secret Service for ChatGPT OAuth
+   and keys entered directly in the provider manager. References follow the
+   working directory across renames. Never silently fall back to plaintext.
+   Replace legacy OAuth records with references only after verifying the stored credentials.
+
 Official [releases](release.md) use Git tags and clean packages containing
 only launchers, the executable, example configuration and distribution notes.
 [Self-update](self-update.md) is forward-only and limited to
@@ -125,10 +130,12 @@ Installation preserves user data and requires a manual restart.
 
 An exception must never become a default search path. When writing code, exceptions must be visible in `--help` / logs.
 
-## Article 6: Secrets travel with the directory, at your own risk
+## Article 6: Credential sources
 
-- Provider configuration accepts only `api_key_path` for API keys. The web API
-  cannot save key values or custom environment variable names. Chat backend
+- Never serialize inline keys. Allow explicit `api_key_path` files or an
+  opaque `api_key_ref` for an OS-stored chat key bound to its provider and
+  endpoint. The local web API accepts new keys only for testing or saving
+  to the OS store. It never returns saved values or references. Chat backend
   environment defaults remain available when no path is configured.
   Ollama's `auth = "none"` explicitly disables authentication.
 - Apply the same file checks to all chat and image API keys and ChatGPT OAuth

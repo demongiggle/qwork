@@ -35,7 +35,7 @@ async function manageProviders(api, changed) {
     (await api("/api/" + path, {method, headers, body: JSON.stringify(data), signal})).json();
 
   const authLabels = {
-    chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file",
+    chatgpt: "ChatGPT sign-in", default: "Backend default key", file: "API key file", store: "OS credential store",
     none: "No API key", keep: "Current authentication",
   };
 
@@ -141,11 +141,11 @@ async function manageProviders(api, changed) {
       (p.id === activeID ? "It is in use — the default provider will take over." : "This cannot be undone.");
     const yes = button("Delete", () =>
       run(async () => {
-        await request("providers/" + encodeURIComponent(p.id), "DELETE");
+        const result = await request("providers/" + encodeURIComponent(p.id), "DELETE");
         await changed();
         await loadData();
         showListView({focusId: entries[0]?.id});
-        showBanner(`Deleted ${displayOf(p)}.`, "success");
+        showBanner(result.warning || `Deleted ${displayOf(p)}.`, result.warning ? "warning" : "success");
       }), "pm-danger-solid");
     yes.setAttribute("aria-label", "Confirm delete " + displayOf(p));
     const no = button("Cancel", () => fillActions(p, container));
@@ -254,12 +254,12 @@ async function manageProviders(api, changed) {
   }
 
   function validateCredential() {
-    const source = auth.value === "file" && "Enter the path of the one-line key file.";
+    const source = auth.value === "store" ? "Enter an API key." : auth.value === "file" && "Enter the path of the one-line key file.";
     if (!source) return setFieldError(credential, "credential-error", "");
     const v = credential.value.trim();
     let message = "";
     if (!v) message = source;
-    else if (v === "-" || /[\r\n\x00]/.test(v)) message = "Enter an API key file path.";
+    else if (v === "-" || /[\r\n\x00]/.test(v)) message = source;
     return setFieldError(credential, "credential-error", message);
   }
 
@@ -290,12 +290,16 @@ async function manageProviders(api, changed) {
 
   function showCredential() {
     credential.value = "";
-    const label = auth.value === "file" ? "Key file path" : "";
+    const direct = auth.value === "store";
+    credential.type = direct ? "password" : "text";
+    credential.autocomplete = direct ? "new-password" : "off";
+    const label = direct ? "API key" : auth.value === "file" ? "Key file path" : "";
     el("credential-row").hidden = !label;
     el("source").textContent = label || "";
     credential.required = Boolean(label);
-    credential.placeholder = "~/keys/provider.key or work.key";
+    credential.placeholder = direct ? "Enter API key" : "~/keys/provider.key or work.key";
     el("auth-hint").textContent = {
+      store: "Saved in your OS credential store. Only a reference goes into qwork.toml.",
       file: "One line of text. Relative paths start beside qwork.toml.",
       keep: "Reused only while the type and base URL stay the same.",
       none: "Sent without a key. The endpoint must accept unauthenticated requests, and ambient env keys will not be used.",
@@ -319,6 +323,16 @@ async function manageProviders(api, changed) {
       showBanner("Base URL changed — the saved credential can't be reused for a new endpoint. Choose authentication again.", "warning");
     }
   }
+
+  el("logout").onclick = () => {
+    if (busy) return;
+    showBanner("Sign out of all ChatGPT connections in this QWork directory?", "warning", "Sign out", () =>
+      run(async () => {
+        await request("chatgpt/logout", "POST");
+        await changed();
+        showBanner("Signed out of ChatGPT in QWork.", "success");
+      }));
+  };
 
   el("login").onclick = async () => {
     if (busy || !validateForm()) return;
@@ -395,6 +409,7 @@ async function manageProviders(api, changed) {
     auth.replaceChildren();
     if (!isEcho && !chatGPT) {
       if (!t.key_required) auth.add(new Option("No API key", "none"));
+      auth.add(new Option("API key (OS credential store)", "store"));
       auth.add(new Option("API key file", "file"));
       if (p) {
         auth.add(new Option("Keep current authentication", "keep"));
@@ -482,13 +497,15 @@ async function manageProviders(api, changed) {
   }
 
   async function saveProvider(saved) {
-    await request(editing ? "providers/" + encodeURIComponent(editing.id) : "providers", editing ? "PUT" : "POST", saved);
+    const result = await request(editing ? "providers/" + encodeURIComponent(editing.id) : "providers", editing ? "PUT" : "POST", saved);
     credential.value = "";
     await changed();
     await loadData();
     showListView({focusId: saved.id});
     const label = saved.name.trim() || displayOf(byID(saved.id) || {...saved, type: saved.type});
-    if (saved.id === activeID) {
+    if (result.warning) {
+      showBanner(result.warning, "warning");
+    } else if (saved.id === activeID) {
       showBanner(`Saved ${label}.`, "success");
     } else {
       showBanner(`Saved ${label}.`, "success", "Use this provider", () => useProvider(byID(saved.id)));
