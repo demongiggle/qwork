@@ -169,6 +169,15 @@
   </form>
 </dialog>
 <div id="xp-toast" role="status" hidden></div>
+<aside id="donate-unlock" aria-labelledby="donate-title" hidden>
+  <button type="button" id="donate-dismiss" aria-label="Dismiss notification">×</button>
+  <div role="status">
+    <div id="donate-level"></div>
+    <h2 id="donate-title">Donate unlocked</h2>
+    <p>You can now support qwork through Donate at the bottom of Settings. It’s entirely optional.</p>
+  </div>
+  <button type="button" id="donate-open">Open Settings</button>
+</aside>
 <dialog id="achievements" aria-labelledby="xp-title">
   <header>
     <h2 id="xp-title">Achievements</h2>
@@ -239,6 +248,22 @@
         <div>
           <button type="button" id="settings-check" disabled>Check for updates</button>
           <button type="button" id="settings-install" disabled>Install update</button>
+        </div>
+      </section>
+      <section id="settings-donate" aria-labelledby="donate-heading" hidden>
+        <h2 id="donate-heading" tabindex="-1">Donate</h2>
+        <p>If qwork helps you, you can support its development with an optional donation.</p>
+        <div class="donate-links">
+          <a href="https://ko-fi.com/X0I82CKO6K" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 8h2a3 3 0 0 1 0 6h-2M7 2v3m5-3v3"/></svg>
+            <span>Ko-fi<small>Outside Taiwan</small></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+          </a>
+          <a href="https://portaly.cc/wowgigo/support" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 21 3.6 13C-3 6 6.5-1 12 6c5.5-7 15 0 8.4 7Z"/></svg>
+            <span>Portaly<small>Taiwan</small></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+          </a>
         </div>
       </section>
       <p id="settings-error" role="alert"></p>

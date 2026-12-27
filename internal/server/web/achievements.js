@@ -124,6 +124,29 @@
     });
   }
 
+  const donate = get("settings-donate"), unlock = get("donate-unlock");
+  const settings = get("settings-page");
+  function showUnlock() {
+    toast.hidden = true;
+    get("donate-level").replaceChildren(medal(current.level, "xp-unlock"),
+      node("strong", "Level " + current.level + " · " + current.title));
+    unlock.hidden = false;
+  }
+  get("donate-dismiss").onclick = () => { unlock.hidden = true; };
+  get("donate-open").onclick = () => {
+    unlock.hidden = true;
+    settings.addEventListener("qwork:settings-open", () => {
+      donate.scrollIntoView({block: "end"});
+      get("donate-heading").focus({preventScroll: true});
+    }, {once: true});
+    get("btn-settings").click();
+  };
+  settings.addEventListener("qwork:settings-open", () => {
+    unlock.hidden = true;
+    // Another tab may have reached the threshold since this page loaded.
+    if (donate.hidden) globalThis.qworkActivity?.("refresh");
+  });
+
   function celebrate(previous) {
     const diff = current.xp - previous.xp;
     if (diff <= 0) return;
@@ -139,7 +162,8 @@
       messages.push("Level " + current.level + " · " + current.title);
     }
     if (added.length) messages.push("Unlocked " + added[0].title + (added.length > 1 ? " and " + (added.length - 1) + " more" : ""));
-    if (!messages.length) return;
+    if (!messages.length || current.donateUnlocked) return;
+    unlock.hidden = true;
     toast.textContent = messages.join("  ·  ");
     toast.hidden = false;
     clearTimeout(timer);
@@ -149,13 +173,18 @@
   window.addEventListener("qwork:progress", ({detail}) => {
     const previous = current;
     current = detail.progress;
+    donate.hidden = !current.donateAvailable;
     showBadge();
     if (dialog.open) showPanel();
-    if (enabled && detail.notify && previous) celebrate(previous);
+    if (enabled && detail.notify) {
+      if (current.donateUnlocked) showUnlock();
+      if (previous) celebrate(previous);
+    }
   });
-  get("settings-page").addEventListener("close", () => { toggle.checked = enabled; });
+  settings.addEventListener("close", () => { toggle.checked = enabled; });
   window.addEventListener("qwork:appearance-saved", () => {
     enabled = toggle.checked;
+    if (!enabled) unlock.hidden = true;
     try { localStorage.setItem(preference, String(enabled)); } catch {}
     toast.hidden = true;
     showBadge();

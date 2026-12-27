@@ -67,3 +67,19 @@ test("a failed update does not block the next one, replay keys are stable", {tim
   assert.equal(batches[2][0].action, "deep");
   assert.equal(batches[3][0].action, "chat");
 });
+
+test("Donate starts hidden and opens only the two README sponsor links in new tabs", () => {
+  const read = path => readFileSync(join(__dirname, "..", path), "utf8");
+  const readme = read("README.md");
+  const html = read("internal/server/web/index.html");
+  const section = html.match(/<section id="settings-donate"[^>]* hidden>[\s\S]*?<\/section>/);
+  assert.ok(section);
+  const links = [...section[0].matchAll(/<a href="([^"]+)"[^>]*>/g)];
+  assert.equal(links.length, 2);
+  assert.deepEqual(links.map(([,href]) => new URL(href).hostname), ["ko-fi.com", "portaly.cc"]);
+  for (const [tag, href] of links) {
+    assert.ok(href.startsWith("https://") && readme.includes("](" + href + ")"));
+    assert.match(tag, /target="_blank"/);
+    assert.match(tag, /rel="noopener noreferrer"/);
+  }
+});

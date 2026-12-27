@@ -193,6 +193,10 @@ or transmit progress to providers. Scoring has no effect on capabilities,
 approvals or billing. Missing or unusable progress must not prevent startup,
 chat, file operations or settings changes. Badge visibility is browser-local.
 
+At level 4, Settings may show the two optional support links listed in the
+README. The first crossing may show a dismissible notice. Never contact a
+sponsor site automatically or grant XP or privileges for a donation.
+
 ## Browser appearance
 
 The web interface offers offline themes and a system appearance option. Like debug mode, the saved theme is a browser-local display preference. It does not change workspace configuration or session data.

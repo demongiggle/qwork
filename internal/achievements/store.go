@@ -64,12 +64,17 @@ func (s *Store) Update(events []Event) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	// Only the request that crosses the threshold announces the unlock.
+	// Compare under the workspace lock so two open tabs cannot both announce it.
+	wasAvailable := p.donateAvailable()
 	if len(events) > 0 && p.apply(events, time.Now()) {
 		if err := save(dir, p); err != nil {
 			return View{}, err
 		}
 	}
-	return p.view(), nil
+	v := p.view()
+	v.DonateUnlocked = v.DonateAvailable && !wasAvailable
+	return v, nil
 }
 
 const filename = "progress.json"

@@ -177,20 +177,28 @@ type Card struct {
 	Unlocked bool   `json:"unlocked"`
 }
 
+const donateLevel = 4
+
+func (p progress) donateAvailable() bool {
+	return p.XP >= levels[donateLevel-1].start
+}
+
 type View struct {
-	XP        int    `json:"xp"`
-	Level     int    `json:"level"`
-	Title     string `json:"title"`
-	Start     int    `json:"start"`
-	Next      int    `json:"next"`
-	NextTitle string `json:"nextTitle"`
-	Features  int    `json:"features"`
-	Tools     int    `json:"tools"`
-	Cards     []Card `json:"cards"`
+	DonateAvailable bool   `json:"donateAvailable"`
+	DonateUnlocked  bool   `json:"donateUnlocked,omitempty"`
+	XP              int    `json:"xp"`
+	Level           int    `json:"level"`
+	Title           string `json:"title"`
+	Start           int    `json:"start"`
+	Next            int    `json:"next"`
+	NextTitle       string `json:"nextTitle"`
+	Features        int    `json:"features"`
+	Tools           int    `json:"tools"`
+	Cards           []Card `json:"cards"`
 }
 
 func (p progress) view() View {
-	v := View{XP: p.XP, Features: p.count("features"), Tools: p.count("save_tool")}
+	v := View{XP: p.XP, Features: p.count("features"), Tools: p.count("save_tool"), DonateAvailable: p.donateAvailable()}
 	for i, l := range levels {
 		if p.XP < l.start {
 			v.Next = l.start

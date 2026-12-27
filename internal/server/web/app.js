@@ -1468,6 +1468,8 @@ function setupSettings(api, picker, refreshUpdates) {
       loadProvider();
     } catch (e) {
       if (ticket === loading) field("error").textContent = e.message;
+    } finally {
+      if (page.open) page.dispatchEvent(new Event("qwork:settings-open"));
     }
   }
   page.onclose = () => {

@@ -64,3 +64,49 @@ func TestRejectInvalidBatchAndPreserveBadState(t *testing.T) {
 		}
 	}
 }
+
+func TestDonateUnlockOnlyOnCrossing(t *testing.T) {
+	chat := []Event{{"chat", fmt.Sprintf("%032x", 1)}}
+	jump := []Event{{"save_tool", fmt.Sprintf("%032x", 2)}, {"report", fmt.Sprintf("%032x", 3)}}
+	for _, tc := range []struct {
+		name      string
+		start     int
+		batch     []Event
+		wantLevel int
+		unlock    bool
+	}{
+		{"below threshold", 564, chat, 3, false},
+		{"exactly level four", 565, chat, 4, true},
+		{"skip level four", 599, jump, 5, true},
+		{"already unlocked", 600, chat, 4, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "achievements")
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Existing workspaces have no donation flags on disk.
+			initial := fmt.Sprintf(`{"version":1,"xp":%d,"counts":{},"unlocked":{}}`, tc.start)
+			if err := os.WriteFile(filepath.Join(path, filename), []byte(initial), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s := New(dir)
+			before, err := s.Update(nil)
+			if err != nil || before.DonateAvailable != (tc.start >= 600) || before.DonateUnlocked {
+				t.Fatal("initial read", err)
+			}
+			v, err := s.Update(tc.batch)
+			available := tc.wantLevel >= 4
+			if err != nil || v.Level != tc.wantLevel || v.DonateAvailable != available || v.DonateUnlocked != tc.unlock {
+				t.Fatalf("level=%d available=%t unlocked=%t err=%v", v.Level, v.DonateAvailable, v.DonateUnlocked, err)
+			}
+			for _, batch := range [][]Event{nil, tc.batch} {
+				replay, err := New(dir).Update(batch)
+				if err != nil || replay.DonateAvailable != available || replay.DonateUnlocked {
+					t.Fatal("repeated unlock or lost visibility", err)
+				}
+			}
+		})
+	}
+}
