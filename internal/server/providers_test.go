@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/config"
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 func TestManageProviders(t *testing.T) {
@@ -22,12 +23,8 @@ func TestManageProviders(t *testing.T) {
 	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "work.key"), []byte("work-secret\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "home.key"), []byte("personal-secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, filepath.Join(root, "work.key"), "work-secret\n")
+	testutil.WriteKey(t, filepath.Join(root, "home.key"), "personal-secret")
 	t.Setenv("OLLAMA_API_KEY", "ambient-secret")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -137,6 +134,12 @@ func TestManageProviders(t *testing.T) {
 	work.Auth, work.Credential, work.Name = "keep", "", "Work #1"
 	call("PUT", "providers/work", work, 200)
 	call("POST", "providers/test", work, 200)
+	// Recheck credentials even when the user keeps a previously saved key.
+	key := filepath.Join(root, "work.key")
+	testutil.MakeKeyPublic(t, key)
+	call("POST", "providers/test", work, 400)
+	call("PUT", "providers/work", work, 400)
+	testutil.WriteKey(t, key, "work-secret")
 	work.URL += "/other"
 	call("POST", "providers/test", work, 400)
 	call("PUT", "providers/work", work, 400)

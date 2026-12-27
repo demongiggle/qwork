@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 func TestDefaults(t *testing.T) {
@@ -319,9 +321,7 @@ func writePair(t *testing.T, dir, cfgContent, keyName, keyContent string) string
 		t.Fatal(err)
 	}
 	if keyName != "" {
-		if err := os.WriteFile(filepath.Join(dir, keyName), []byte(keyContent), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testutil.WriteKey(t, filepath.Join(dir, keyName), keyContent)
 	}
 	p := filepath.Join(dir, "qwork.toml")
 	if err := os.WriteFile(p, []byte(cfgContent), 0o644); err != nil {
@@ -381,13 +381,9 @@ func TestAPIKeyPathDefaultConfigFile(t *testing.T) {
 func TestAPIKeyPathAbsoluteAndExpansion(t *testing.T) {
 	keyDir := t.TempDir()
 	keyPath := filepath.Join(keyDir, "k.txt")
-	if err := os.WriteFile(keyPath, []byte("sk-expanded\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, keyPath, "sk-expanded\n")
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "k.txt"), []byte("sk-home\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, filepath.Join(home, "k.txt"), "sk-home\n")
 	// UserHomeDir reads $HOME on Unix and %USERPROFILE% on Windows.
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -674,9 +670,7 @@ func TestAPIKeyPathExpansionErrors(t *testing.T) {
 
 func TestAPIKeyPathParentRelative(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "k.txt"), []byte("sk-parent\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, filepath.Join(root, "k.txt"), "sk-parent\n")
 	p := writePair(t, filepath.Join(root, "cfg"), "[provider]\nname = \"openai\"\napi_key_path = \"../k.txt\"\n", "", "")
 	cfg, _, err := Load(p)
 	if err != nil {
@@ -695,12 +689,8 @@ func TestAPIKeyPathWindowsForms(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".qwork"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".qwork", "openai.key"), []byte("sk-win-profile\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "k.txt"), []byte("sk-win-tilde\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, filepath.Join(home, ".qwork", "openai.key"), "sk-win-profile\n")
+	testutil.WriteKey(t, filepath.Join(home, "k.txt"), "sk-win-tilde\n")
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 

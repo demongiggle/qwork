@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/DemonGiggle/qwork/internal/config"
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 func configRequest(s *Server, method, body string) *httptest.ResponseRecorder {
@@ -357,9 +358,7 @@ func TestWorkspaceImageChoice(t *testing.T) {
 
 func TestImageConfigWithKeyFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "private.key"), []byte("fixture-secret\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteKey(t, filepath.Join(dir, "private.key"), "fixture-secret\n")
 	for _, model := range []string{"gpt-image-2.6-flare", "future-image-model", "   "} {
 		t.Run(model, func(t *testing.T) {
 			path := filepath.Join(dir, "qwork.toml")

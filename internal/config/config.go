@@ -10,8 +10,8 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
+	"github.com/DemonGiggle/qwork/internal/credentialfile"
 )
 
 // Server holds the localhost HTTP bind (used by the future web server;
@@ -208,26 +209,14 @@ func readAPIKeyFile(providerName, rawPath, configDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("provider %q: %w", providerName, err)
 	}
-	// Stat before Open: opening a FIFO would block, and a directory or
-	// device must never be read as a key.
-	info, err := os.Stat(resolved)
+	data, err := credentialfile.ReadFile(resolved, maxAPIKeyFileBytes)
 	if err != nil {
-		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("provider %q: api_key_path %s is not a regular file", providerName, rawPath)
-	}
-	f, err := os.Open(resolved)
-	if err != nil {
-		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxAPIKeyFileBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("provider %q: cannot read api_key_path %s", providerName, rawPath)
-	}
-	if len(data) > maxAPIKeyFileBytes {
-		return "", fmt.Errorf("provider %q: api_key_path %s is larger than %d bytes", providerName, rawPath, maxAPIKeyFileBytes)
+		// PathError contains the expanded path, which can include secrets.
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return "", fmt.Errorf("provider %q: cannot read api_key_path %s: %w", providerName, rawPath, err)
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 		return "", fmt.Errorf("provider %q: api_key_path %s is not a plain-text UTF-8 file (UTF-16 is not supported)", providerName, rawPath)
