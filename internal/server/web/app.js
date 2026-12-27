@@ -170,10 +170,10 @@ function setToolDebug(enabled) {
     main.classList.remove("dragging-files");
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    attachFiles([...event.dataTransfer.files]);
+    attachFiles([...event.dataTransfer.files], {drop: true});
   });
 
-  function attachFiles(files) {
+  function attachFiles(files, origin) {
     if (!canAttach() || !files.length) return;
     if (files.length + draft.files.length > 16) {
       status.textContent = "Choose up to 16 files.";
@@ -181,7 +181,7 @@ function setToolDebug(enabled) {
     }
     for (const file of files) {
       const url = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
-      draft.files.push({ file, url });
+      draft.files.push({ file, url, origin });
     }
     status.textContent = "";
     renderDraft();
@@ -198,7 +198,7 @@ function setToolDebug(enabled) {
       return;
     }
     const name = file.replace(/\.[^.]+$/, "") + "-area.png";
-    attachFiles([new File([blob], name, {type: "image/png"})]);
+    attachFiles([new File([blob], name, {type: "image/png"})], {ask: file});
   });
 
   function esc(s) {
@@ -1073,6 +1073,7 @@ function setToolDebug(enabled) {
             finishBubble();
             waiting.textContent = "Waiting for a response…";
             try { waiting.remove(); } catch {}
+            globalThis.qworkActivity?.("tool_start", {run, tool: payload});
             const tool = startToolCard(payload);
             activeTools.push(tool);
             appendTool(view, tool);
@@ -1082,6 +1083,7 @@ function setToolDebug(enabled) {
               scrollToLatest();
             }
           } else if (ev === "tool_end" && activeTools.length) {
+            globalThis.qworkActivity?.("tool_end", {run, tool: payload});
             stopActiveTool(payload.ok ? "done" : "failed", payload);
             if (!activeTools.length) view.appendChild(waiting);
             scrollToLatest();
@@ -1128,6 +1130,7 @@ function setToolDebug(enabled) {
         return;
       }
       if (!donePayload?.messages) throw new Error("Response stream ended early");
+      globalThis.qworkActivity?.("reply", {run, id, index: donePayload.messages.length, files, view});
       if (currentId === id) {
         renderMessages(donePayload.messages);
         titleEl.textContent = donePayload.title || titleEl.textContent;
@@ -1494,6 +1497,8 @@ function setupSettings(api, picker, refreshUpdates) {
     try {
       await api("/api/config", {method: "PUT", headers, body: JSON.stringify(next)});
       theme.save();
+      globalThis.qworkActivity?.("model", {before: config, after: next});
+      window.dispatchEvent(new CustomEvent("qwork:appearance-saved"));
       setToolDebug(field("debug").checked);
       await picker.refresh();
       page.close();

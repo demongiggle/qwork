@@ -1,0 +1,75 @@
+#xp-badge, #xp-mini { position: relative; }
+#xp-badge {
+  align-items: center; gap: 10px; flex: none; margin: 6px 8px; padding: 8px;
+  border: 0; border-radius: 8px; text-align: left; background: transparent;
+  cursor: pointer; font-size: 12px; color: var(--subtle);
+}
+#xp-badge:not([hidden]) { display: flex; }
+#xp-badge:hover { background: var(--hover); }
+#chat-header #xp-mini[hidden], #btn-sidebar[aria-expanded="true"] + #xp-mini { display: none; }
+.xp-medal { display: block; width: 28px; flex: none; }
+.xp-medal svg { display: block; width: 100%; }
+#xp-mini .xp-medal { width: 23px; }
+.xp-rank {
+  flex: 1; display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 5px;
+}
+.xp-rank small { font-size: .92em; font-variant-numeric: tabular-nums; }
+.xp-meter {
+  display: block; width: 100%; height: 3px; overflow: hidden; border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+}
+.xp-meter span { display: block; height: 100%; background: var(--secondary); }
+#achievements {
+  width: min(660px, 95vw); max-width: 96vw; padding: 0; border-radius: 16px;
+  box-shadow: 0 18px 60px #0003; overflow: hidden; font-size: 14px;
+}
+#achievements::backdrop { background: #09091055; }
+#achievements header, #achievements .xp-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#achievements header { padding: 14px 20px; border-bottom: 1px solid var(--border); }
+#xp-title { font-size: 18px; margin: 0; }
+#achievements button { border: 0; padding: 7px 12px; border-radius: 20px; cursor: pointer; }
+#achievements header button { font-size: 22px; padding: 1px 8px; }
+#achievements button:hover { background: var(--hover); }
+.xp-body { padding: 20px; max-height: calc(85dvh - 60px); overflow-y: auto; }
+#xp-summary { padding: 16px; background: var(--side); border-radius: 12px; }
+#xp-summary .xp-medal { width: 44px; }
+#xp-summary .xp-rank { font-size: 16px; gap: 8px; }
+#xp-summary .xp-meter { height: 6px; }
+#xp-summary p { margin: 0 0 0 56px; color: var(--subtle); font-size: 12px; }
+.xp-stats { display: flex; gap: 8px 16px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; }
+#xp-filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0; }
+#xp-filters [aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+#xp-cards { list-style: none; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 10px; padding: 0; margin: 0; }
+#xp-cards li {
+  display: flex; flex-direction: column; border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px; color: var(--subtle);
+}
+#xp-cards p { margin: 7px 0 12px; line-height: 1.4; font-size: 13px; flex: 1; }
+#xp-cards b { font-size: 12px; white-space: nowrap; }
+#xp-cards .xp-meter { flex: 1; }
+#xp-cards .earned {
+  background: color-mix(in srgb, var(--success) 6%, var(--panel));
+  border-color: color-mix(in srgb, var(--success) 38%, var(--panel)); color: var(--text);
+}
+#xp-cards .earned :is(small,b) { color: var(--success); font-weight: 600; }
+#xp-toast, .xp-gain {
+  border-radius: 10px; pointer-events: none; background: var(--accent);
+  color: var(--accent-text); box-shadow: 0 3px 12px #0002; z-index: 10;
+}
+#xp-toast { position: fixed; right: 16px; top: 68px; max-width: calc(100vw - 32px); padding: 10px 14px; font-size: 13px; }
+.xp-gain { position: absolute; bottom: 100%; right: 0; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+#xp-mini .xp-gain { bottom: auto; left: 0; right: auto; top: 120%; }
+@media (prefers-reduced-motion: no-preference) {
+  .xp-gain { animation: xp-rise 1.5s both; }
+  @keyframes xp-rise {
+    from { opacity: 0; transform: translateY(6px); }
+    20%, 70% { opacity: 1; }
+    to { opacity: 0; transform: translateY(-12px); }
+  }
+}
+@media (max-width: 470px) {
+  .xp-body { padding: 12px; }
+  #xp-filters button { padding: 7px; }
+  #xp-filters { gap: 0; }
+}

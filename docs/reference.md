@@ -9,6 +9,7 @@ This reference collects command-line usage, configuration keys, built-in tools, 
 ```text
 <workdir>/          # cwd = workdir, data follows cwd not binary
   qwork.toml        # only config source (or -config)
+  .qwork/achievements/  # optional local web progress
   .qwork/sessions/  # one <id>.json per chat, auto-created
   workspace/        # workspace/<session-id>/ per web chat (.cli/ in CLI)
   tmp/              # tmp/<session-id>/ scratch per web chat (.cli/ in CLI)
@@ -138,6 +139,7 @@ Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 
 ```text
 GET  /, /app.js, /style.css      embedded UI (vanilla JS, no CDN)
+GET  POST /api/achievements       read progress / submit local web actions
 GET  /api/health, /api/config    active web selection and public config
 PUT  /api/config                 select provider, model and thinking_level for web chats
 GET  POST /api/sessions           list newest-first / create
@@ -151,6 +153,16 @@ GET  /api/sessions/{id}/files/... download any regular file from session workspa
 
 Same-session chats serialized by mutex. Session file: `{id,title,created_at,updated_at,messages}`; system message re-injected, not stored; writes via same-dir tmp+rename.
 
+
+## Workspace achievements
+
+Open the badge above **Settings** or beside the collapsed sidebar button to see your level, XP and progress on each achievement. **Settings → Appearance** controls the badge and notifications in this browser. Hiding them leaves workspace progress active. All web chats in the same work root share the same progress. CLI activity and old chat history are excluded.
+
+The first use of a feature earns triple its base XP. A main chat reply earns 5 XP, a document preview earns 10, Ask on a PDF earns 25, and saving a reusable tool earns 60. The first reply also unlocks Hello World for 20 bonus XP, bringing the total to 35. Main chat XP is capped at 50 per local calendar day. Bonuses are separate and awarded once. Changing the theme and switching models each score once. Approvals, package installs, token use and paid image generation give no XP. Levels never change permissions or feature access.
+
+The browser reports completed actions to the local server with an action ID and a digest used to ignore repeats. The server keeps counters, awards and the most recent 2,048 action keys in `.qwork/achievements/progress.json`. Repeating an old action after its key expires can score again. Progress is best effort. If storage is busy, unreadable or from a newer version, the update is skipped and the original operation continues. No progress is sent to a model or remote service.
+
+For contributors, edit XP, thresholds and milestones in [rules.go](../internal/achievements/rules.go). Keep persisted IDs stable. Map new browser signals in [activity.js](../internal/server/web/activity.js) and test success, failure and replay. Use explicit tool results and UI events. The observer ignores shell text and the contents of conversations and files.
 
 ## Portable python
 

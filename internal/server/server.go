@@ -397,6 +397,7 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 
 func (s *Server) routes() {
 	s.vaultRoutes()
+	s.achievementRoutes()
 	// Plain patterns (no method prefix) to avoid Go 1.22+ ServeMux
 	// method/path specificity panics. Methods are checked inside handlers.
 	s.mux.HandleFunc("/", s.handleIndex)

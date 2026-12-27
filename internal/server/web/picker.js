@@ -70,9 +70,11 @@ function createComposerPicker(api, onConfig) {
     // Preserve click order even when two settings are changed in quick succession.
     pending = pending.then(async () => {
       try {
+        const before = config;
         config = await (await api("/api/config", {
           method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)
         })).json();
+        globalThis.qworkActivity?.("model", {before, after: config});
         if (choice === next) {
           choice = selected(config);
           render();
