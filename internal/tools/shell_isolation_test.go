@@ -231,12 +231,30 @@ except OSError:
 else:
     raise AssertionError("writable saved tool")
 if sys.platform == "linux":
+    import ctypes, errno, platform, signal, threading
     for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
         try:
             socket.socket(family).close()
         except PermissionError:
             continue
         raise AssertionError("socket creation permitted")
+    libc = ctypes.CDLL(None, use_errno=True)
+    CLONE_NEWUSER = 0x10000000
+    # unshare(CLONE_NEWUSER) must be denied by seccomp.
+    assert libc.unshare(CLONE_NEWUSER) == -1 and ctypes.get_errno() == errno.EPERM, ctypes.get_errno()
+    # clone(CLONE_NEWUSER) and clone3 must be denied by seccomp.
+    nr_clone = {"x86_64": 56, "aarch64": 220}[platform.machine()]
+    nr_clone3 = 435
+    libc.syscall.restype = ctypes.c_long
+    assert libc.syscall(ctypes.c_long(nr_clone), ctypes.c_ulong(CLONE_NEWUSER | signal.SIGCHLD), ctypes.c_void_p(0), ctypes.c_void_p(0), ctypes.c_void_p(0), ctypes.c_ulong(0)) == -1 and ctypes.get_errno() == errno.EPERM, ctypes.get_errno()
+    buf = (ctypes.c_byte * 88)()
+    assert libc.syscall(ctypes.c_long(nr_clone3), ctypes.byref(buf), ctypes.c_size_t(len(buf))) == -1 and ctypes.get_errno() == errno.ENOSYS, ctypes.get_errno()
+    # Normal threads must still work (clone3 -> ENOSYS falls back to clone).
+    ran = []
+    t = threading.Thread(target=lambda: ran.append("ok"))
+    t.start()
+    t.join()
+    assert ran == ["ok"], ran
 for proto, kind in (("tcp",socket.SOCK_STREAM), ("udp",socket.SOCK_DGRAM)):
     try:
         with socket.socket(socket.AF_INET,kind) as sock:

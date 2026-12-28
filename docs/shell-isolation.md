@@ -54,8 +54,8 @@ Dot-prefixed directories stay off the search path.
 ## Linux
 
 Install the distribution's Bubblewrap package at `/usr/bin/bwrap` (for example,
-`sudo apt install bubblewrap` on Debian or Ubuntu). Use a version supporting
-`--disable-userns`, user namespaces and seccomp on x86-64 or arm64. If local
+`sudo apt install bubblewrap` on Debian or Ubuntu). Linux isolation requires
+user namespaces and seccomp on x86-64 or arm64. If local
 policy or an outer container blocks these features, use the remaining qwork
 tools or an environment with supported isolation. Do not disable host security
 policies to make a command work.
@@ -66,9 +66,10 @@ locale and timezone data. `/workspace` and `/tmp` are the active writable
 mounts. The portable directory appears at `/qwork/bin`. The `/runtime`
 alias for standalone Python remains available. Both are read-only, as is
 `/tools`. A seccomp filter
-blocks socket creation and io_uring setup, including in child processes.
-Local socket pairs are available to libraries. Shell changes to writable
-mounts are immediate, even when a script later fails.
+blocks socket creation, io_uring setup, and nested user namespaces (`unshare`,
+`clone` with `CLONE_NEWUSER`, and `clone3` via `ENOSYS` fallback), including in
+child processes. Local socket pairs are available to libraries. Shell changes
+to writable mounts are immediate, even when a script later fails.
 
 ## Windows
 

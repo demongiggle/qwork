@@ -18,8 +18,12 @@ import (
 const shellCommandDescription = "Command string in sh syntax. Use /workspace, /tmp and read-only /tools."
 
 // A private network namespace isolates even loopback. Also refuse socket()
-// (including filesystem Unix sockets) and io_uring, which can create sockets
-// without the socket syscall. socketpair remains available for local IPC.
+// (including filesystem Unix sockets), io_uring (which can create sockets
+// without the socket syscall), and nested user namespaces (unshare, clone with
+// CLONE_NEWUSER, and clone3 with ENOSYS so libc falls back to clone).
+// Enforcing the userns block in our own seccomp filter provides the same
+// protection as bwrap --disable-userns while working on older Bubblewrap releases
+// such as 0.6.1. socketpair remains available for local IPC.
 func shellFilter() (*os.File, error) {
 	arch := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
 	if arch == 0 {
@@ -28,17 +32,24 @@ func shellFilter() (*os.File, error) {
 	const (
 		load  = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 		equal = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
+		jset  = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
 		ret   = unix.BPF_RET | unix.BPF_K
 	)
 	filter := []unix.SockFilter{
-		{Code: load, K: 4}, // seccomp_data.arch
-		{Code: equal, K: arch, Jf: 5},
-		{Code: load, K: 0}, // seccomp_data.nr
-		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xbfffffff}, // mask x32 bit
-		{Code: equal, K: unix.SYS_SOCKET, Jt: 2},
-		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 1},
-		{Code: ret, K: unix.SECCOMP_RET_ALLOW},
-		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+		{Code: load, K: 4},                                                     // seccomp_data.arch
+		{Code: equal, K: arch, Jf: 10},                                         // wrong arch -> EPERM
+		{Code: load, K: 0},                                                     // seccomp_data.nr
+		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xbfffffff},        // mask x32 bit
+		{Code: equal, K: unix.SYS_SOCKET, Jt: 7},                               // socket -> EPERM
+		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 6},                       // io_uring_setup -> EPERM
+		{Code: equal, K: unix.SYS_UNSHARE, Jt: 5},                              // unshare -> EPERM
+		{Code: equal, K: unix.SYS_CLONE3, Jt: 5},                               // clone3 -> ENOSYS (fallback to clone)
+		{Code: equal, K: unix.SYS_CLONE, Jf: 2},                                // non-clone -> ALLOW
+		{Code: load, K: 16},                                                    // seccomp_data.args[0] low 32 bits (LE)
+		{Code: jset, K: unix.CLONE_NEWUSER, Jt: 1},                             // clone(CLONE_NEWUSER) -> EPERM
+		{Code: ret, K: unix.SECCOMP_RET_ALLOW},                                 // ALLOW
+		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},            // EPERM
+		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},           // ENOSYS
 	}
 	fd, err := unix.MemfdCreate("qwork-seccomp", unix.MFD_CLOEXEC)
 	if err != nil {
@@ -96,7 +107,7 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 		return fmt.Errorf("%w: seccomp: %v", errNoIsolation, err)
 	}
 	defer filter.Close()
-	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--seccomp", "3", "--proc", "/proc", "--dev", "/dev"}
+	args := []string{"--unshare-all", "--unshare-user", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--seccomp", "3", "--proc", "/proc", "--dev", "/dev"}
 	for _, path := range []string{"/bin", "/lib", "/lib64", "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/fonts", "/usr/share/fontconfig", "/usr/share/locale", "/usr/share/zoneinfo", "/etc/ld.so.cache", "/etc/fonts", "/etc/localtime"} {
 		args = append(args, "--ro-bind-try", path, path)
 	}
