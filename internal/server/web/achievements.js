@@ -55,6 +55,37 @@
       node("small", xp + (next ? " / " + next : "") + " XP"), meter(xp - start, next - start));
     return [medal(level, id), details];
   }
+  function levelRing({level, xp, next}) {
+    const [light, , path] = marks[level - 1] || marks[0];
+    const ring = node("span", "", "xp-medal");
+    ring.innerHTML = `<svg viewBox="0 0 44 44" aria-hidden="true" style="--xp-glow:${light}">
+      <g fill="none" stroke-width="3">
+        <circle cx="22" cy="22" r="20" stroke="currentColor" opacity=".18"/>
+        <circle cx="22" cy="22" r="20" pathLength="100" transform="rotate(-90 22 22)"
+          stroke="var(--xp-glow)" stroke-linecap="round"/>
+      </g>
+      <circle cx="22" cy="22" r="15.5" class="xp-center"/>
+      <path transform="translate(6 6)" d="${path}" fill="none" stroke="white"
+        stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>`;
+    const percent = next ? Math.min(100, 100 * xp / next) : 100;
+    ring.querySelector("[pathLength]").style.strokeDasharray = percent + " 100";
+    return ring;
+  }
+  function sidebarPreview({level, title, xp, next}) {
+    const preview = node("span", "", "xp-preview");
+    const row = node("span", "Experience", "xp-experience");
+    row.append(node("small", xp + (next ? " / " + next : "") + " XP"));
+    preview.append(node("strong", "Lv. " + level + " · " + title), row, meter(xp, next),
+      node("span", next ? (next - xp) + " XP to next level" : "Highest level reached"));
+    return preview;
+  }
+  badge.onmouseenter = badge.onfocus = () => badge.classList.remove("xp-dismissed");
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && badge.matches(":hover, :focus-visible")) {
+      badge.classList.add("xp-dismissed");
+    }
+  });
   function hint() {
     const {next, nextTitle, xp} = current;
     return next ? (next - xp) + " XP to " + nextTitle : "Highest level reached";
@@ -62,11 +93,13 @@
   function showBadge() {
     badge.hidden = mini.hidden = !enabled || !current;
     if (badge.hidden) return;
-    badge.replaceChildren(...rank("xp-side"));
+    badge.style.setProperty("--xp-glow", (marks[current.level - 1] || marks[0])[0]);
+    badge.replaceChildren(levelRing(current), node("span", "Lv. " + current.level, "xp-level"), sidebarPreview(current));
     mini.replaceChildren(medal(current.level, "xp-header"));
-    badge.title = mini.title = "Achievements · " + hint();
+    mini.title = "Achievements · " + hint();
     const label = "Achievements, level " + current.level + ", " + current.title + ", " + current.xp + " XP";
-    for (const button of [badge, mini]) button.setAttribute("aria-label", label);
+    badge.setAttribute("aria-label", label + ", " + hint());
+    mini.setAttribute("aria-label", label);
   }
 
   function renderCards() {
@@ -100,19 +133,21 @@
     button.onclick = () => { filter = name; renderCards(); };
     get("xp-filters").append(button);
   }
-  badge.onclick = mini.onclick = () => {
+  badge.onclick = mini.onclick = event => {
+    if (event.target.closest(".xp-preview")) return;
     showPanel();
     dialog.showModal();
     dialog.querySelector(".xp-body").scrollTop = 0;
     globalThis.qworkActivity?.("refresh");
   };
 
-  function animateLevelUp(button, previousLevel) {
+  function animateLevelUp(button, previous) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // The current medal stays in flow. Redrawing it also discards any
     // unfinished transition, so no timer can restore an outdated level.
     const icon = (dialog.open ? get("xp-summary") : button).querySelector(".xp-medal");
-    const old = medal(previousLevel, "xp-previous").firstElementChild;
+    const old = (button === badge && !dialog.open
+      ? levelRing(previous) : medal(previous.level, "xp-previous")).firstElementChild;
     old.classList.add("xp-previous");
     icon.append(old);
     icon.classList.add("xp-level-up");
@@ -158,7 +193,7 @@
     const added = current.cards.filter(c => c.unlocked && !earned.has(c.id));
     const messages = [];
     if (current.level > previous.level) {
-      animateLevelUp(button, previous.level);
+      animateLevelUp(button, previous);
       messages.push("Level " + current.level + " · " + current.title);
     }
     if (added.length) messages.push("Unlocked " + added[0].title + (added.length > 1 ? " and " + (added.length - 1) + " more" : ""));

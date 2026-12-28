@@ -34,12 +34,15 @@
       <input id="search" type="search" placeholder="Search chats…" autocomplete="off">
     </div>
     <div id="session-list" aria-label="Chat list"></div>
-    <button id="xp-badge" aria-haspopup="dialog" aria-controls="achievements" hidden></button>
     <div class="side-foot">
-      <button id="btn-settings" aria-haspopup="dialog" aria-controls="settings-page">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
-        Settings
-      </button>
+      <div class="side-actions">
+        <button id="xp-badge" aria-haspopup="dialog" aria-controls="achievements" hidden></button>
+        <button id="btn-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="settings-page">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 5h7m4 0h5M4 12h2m4 0h10M4 19h10m4 0h2M13 3v4M8 10v4m8 3v4"/>
+          </svg>
+        </button>
+      </div>
       <span id="backend-info" title="Backend info">…</span>
     </div>
   </aside>

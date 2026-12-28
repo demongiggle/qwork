@@ -77,7 +77,13 @@ body {
 }
 .session-item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-item .m { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.side-foot { padding: 8px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+.side-foot { flex: none; border-top: 1px solid var(--border); }
+.side-actions { display: flex; align-items: center; height: 48px; padding: 0 6px; }
+#backend-info {
+  display: block; padding: 8px; font-size: 13px; color: var(--subtle);
+  background: color-mix(in srgb, var(--side) 90%, #000);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 #restart-notice {
   flex: none; padding: 10px 16px; background: var(--tool-bg);
   border-bottom: 1px solid var(--tool-border); overflow-wrap: anywhere;
@@ -614,11 +620,10 @@ qwork-widget:empty { height: min(340px, 65vh); }
 }
 
 #btn-settings {
-  display: flex; align-items: center; gap: 9px; width: 100%; margin: 0 0 5px;
-  background: transparent; color: var(--text); border: 0; border-radius: 8px;
-  padding: 9px 6px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  display: grid; place-items: center; margin-left: auto; width: 40px; height: 40px;
+  background: transparent; color: var(--subtle); border: 0; border-radius: 8px; cursor: pointer;
 }
-#btn-settings:hover { background: var(--hover); }
+#btn-settings:hover { background: var(--hover); color: var(--text); }
 #settings-page {
   width: min(600px, 96vw); max-width: none; max-height: none;
   padding: 0; border-radius: 16px; color: var(--text);
