@@ -214,9 +214,17 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 				// No further model round is available after this one.
 				a.steering.close()
 			}
-			a.applySteering(false)
+			if a.applySteering(false) {
+				guard.invalidCount = 0
+			}
 		}
 		req := a.buildRequest(&cache)
+		// Give the model one round to choose a different approach. Never
+		// disable the tool in the registry or alter a shared schema slice.
+		if guard.invalidCount >= maxIdenticalToolCalls {
+			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.Tool) bool { return t.Name == guard.invalidTool })
+			guard.invalidCount = 0
+		}
 		a.log.Agentf("step %d/%d msgs=%d tools=%d", step+1, maxSteps, len(req.Messages), len(req.Tools))
 		provStart := time.Now()
 		resp, err := a.provider.Complete(ctx, req, onText)

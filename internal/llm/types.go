@@ -138,12 +138,13 @@ type Response struct {
 
 // ToolResult is one tool execution result fed back to the model.
 type ToolResult struct {
-	Snapshot   string  `json:"-"`
-	ToolCallID string  `json:"tool_call_id"`
-	Name       string  `json:"name"`
-	Content    string  `json:"content"`
-	IsError    bool    `json:"is_error,omitempty"`
-	Images     []Image `json:"-"`
+	InvalidInput bool    `json:"-"` // Deterministic validation failure before any mutation.
+	Snapshot     string  `json:"-"`
+	ToolCallID   string  `json:"tool_call_id"`
+	Name         string  `json:"name"`
+	Content      string  `json:"content"`
+	IsError      bool    `json:"is_error,omitempty"`
+	Images       []Image `json:"-"`
 }
 
 // StreamCallback receives streamed text deltas (may be nil = ignore).

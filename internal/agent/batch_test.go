@@ -66,3 +66,28 @@ func TestParallelReadsPreserveOrderAndBarriers(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedValidationWithChangingMetadata(t *testing.T) {
+	p := &scriptProvider{}
+	tools := &stubToolset{schemas: []llm.Tool{testTool("generate_docx"), testTool("read")}}
+	for _, subtitle := range []string{"Today", "Tomorrow", "Yesterday"} {
+		call := llm.ToolCall{Name: "generate_docx", Arguments: []byte(`{"subtitle":"` + subtitle + `","blocks":[{"type":"heading"}]}`)}
+		p.resps = append(p.resps, llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{call}}})
+	}
+	tools.exec = func(_ context.Context, call llm.ToolCall) (llm.ToolResult, error) {
+		return llm.ToolResult{Name: call.Name, ToolCallID: call.ID, IsError: true, InvalidInput: true, Content: "block 1: heading requires text"}, nil
+	}
+	a := New(p, "test", tools, nil, 6, "")
+	if _, err := a.Run(t.Context(), "Write a report"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.last.Tools) != 1 || p.last.Tools[0].Name != "read" {
+		t.Fatalf("expected one recovery round, got %v", p.last.Tools)
+	}
+	if _, err := a.Run(t.Context(), "Try again"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.last.Tools) != 2 || p.last.Tools[0].Name != "generate_docx" {
+		t.Fatal("generator was not restored")
+	}
+}

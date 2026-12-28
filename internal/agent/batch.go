@@ -31,9 +31,25 @@ func (a *Agent) batchSize(calls []llm.ToolCall) int {
 }
 
 type toolGuard struct {
-	lastKey     string
-	consecutive int
-	denied      map[string]bool
+	lastKey                    string
+	consecutive                int
+	denied                     map[string]bool
+	invalidTool, invalidReason string
+	invalidCount               int
+}
+
+// A model can repeat the same invalid input while changing unrelated
+// metadata. Count only explicit validation failures, never transient errors.
+func (g *toolGuard) recordValidation(res llm.ToolResult) {
+	if !res.InvalidInput {
+		g.invalidCount = 0
+		return
+	}
+	if res.Name != g.invalidTool || res.Content != g.invalidReason {
+		g.invalidTool, g.invalidReason = res.Name, res.Content
+		g.invalidCount = 0
+	}
+	g.invalidCount++
 }
 
 type toolOutcome struct {
@@ -104,6 +120,7 @@ func (a *Agent) runBatch(ctx context.Context, calls []llm.ToolCall, g *toolGuard
 			}
 			res = llm.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: "error: " + job.err.Error(), IsError: true}
 		}
+		g.recordValidation(res)
 		a.log.Toolf("end name=%s id=%s ok=%t took=%s bytes=%d preview=%q", tc.Name, tc.ID, !res.IsError, job.took, len(res.Content), qlog.Preview(res.Content, 200))
 		if a.onToolEnd != nil {
 			a.onToolEnd(tc, res)

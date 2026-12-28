@@ -3,6 +3,7 @@ package tools
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"io"
 	"os"
@@ -134,5 +135,31 @@ func TestEditDOCXTool(t *testing.T) {
 	r.ToggleTool("edit_docx", false)
 	if _, err := r.ExecuteDetailed(context.Background(), call("edit_docx", args)); err == nil {
 		t.Fatal("disabled edit_docx executed")
+	}
+}
+
+func TestGenerateDOCXMissingBlockTextRecovery(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	mutations := 0
+	r.OnMutation = func(string) (string, error) { mutations++; return "snapshot", nil }
+	args := map[string]any{
+		"filename": "sample.docx", "title": "Sample Word Document", "subtitle": "A ready-to-edit example",
+		"blocks": []map[string]string{{"type": "heading"}, {"type": "paragraph"}},
+	}
+	res, err := r.ExecuteDetailed(t.Context(), call("generate_docx", args))
+	if err != nil || !res.IsError || !res.InvalidInput || !strings.Contains(res.Content, docxExampleBlocks) || mutations != 0 {
+		t.Fatalf("invalid document: %+v, err=%v mutations=%d", res, err, mutations)
+	}
+	if _, err := os.Stat(filepath.Join(r.WorkspaceDir(), "sample.docx")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected output: %v", err)
+	}
+	args["blocks"] = json.RawMessage(docxExampleBlocks)
+	res, err = r.ExecuteDetailed(t.Context(), call("generate_docx", args))
+	if err != nil || res.IsError || mutations != 1 {
+		t.Fatalf("corrected document: %+v, err=%v mutations=%d", res, err, mutations)
+	}
+	text, err := r.read(res.Content, 1, 200)
+	if err != nil || !strings.Contains(text, "Overview") || !strings.Contains(text, "quarterly sales") {
+		t.Fatalf("unexpected document content %q, %v", text, err)
 	}
 }

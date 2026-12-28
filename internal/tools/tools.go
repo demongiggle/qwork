@@ -24,6 +24,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -566,7 +567,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 		}
 	}
 	var snapshot string
-	if r.OnMutation != nil {
+	invalidInput := errors.Is(err, docx.ErrMissingText)
+	if r.OnMutation != nil && !invalidInput {
 		switch call.Name {
 		case "git_clone", "import_document", "copy_session_document", "download_file", "write", "edit", "shell", "generate_image", "generate_svg", "generate_docx", "edit_docx", "save_tool", "delete_tool":
 			var captureErr error
@@ -576,7 +578,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 			}
 		}
 	}
-	res := llm.ToolResult{Snapshot: snapshot, ToolCallID: call.ID, Name: call.Name, Content: content, Images: images}
+	res := llm.ToolResult{InvalidInput: invalidInput, Snapshot: snapshot, ToolCallID: call.ID, Name: call.Name, Content: content, Images: images}
 	if err != nil {
 		res.Content = "error: " + err.Error()
 		res.IsError = true

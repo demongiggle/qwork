@@ -95,7 +95,7 @@ Prompt cache: chat routes rely on implicit prefix caching only — no `prompt_ca
 
 ## Agent + tools
 
-Each prompt gets up to `max_steps` model calls (default 32). After three consecutive identical tool calls, qwork skips further repeats and gives the model a chance to recover. Missing tool IDs use `call_<step>_<idx>`. Up to four adjacent `read`, `list_directory`, `web_fetch` and `web_search` calls can run concurrently. Results retain proposal order. Other tools and approval requests run individually.
+Each prompt gets up to `max_steps` model calls (default 32). After three consecutive identical tool calls, qwork skips further repeats and gives the model a chance to recover. If three consecutive Word creation calls report the same missing block text, qwork omits the generator from the next model request even if the title or subtitle changed. Missing tool IDs use `call_<step>_<idx>`. Up to four adjacent `read`, `list_directory`, `web_fetch` and `web_search` calls can run concurrently. Results retain proposal order. Other tools and approval requests run individually.
 
 Within a turn, qwork reuses redacted copies of unchanged messages and tool arguments. The system prompt uses the stable `$QWORK_TOOLS_DIR/filename` alias for file tools. It resolves inside the current pinned tools directory, so its random path no longer changes the prompt prefix.
 

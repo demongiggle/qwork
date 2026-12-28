@@ -5,9 +5,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrMissingText = errors.New("requires text")
 
 type Document struct {
 	Title    string  `json:"title"`
@@ -77,7 +80,7 @@ func (d Document) Encode() ([]byte, error) {
 			body.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
 		case "heading", "subheading", "paragraph", "bullet", "number":
 			if strings.TrimSpace(b.Text) == "" {
-				return nil, fmt.Errorf("block %d: %s requires text", i+1, b.Type)
+				return nil, fmt.Errorf("block %d: %s %w", i+1, b.Type, ErrMissingText)
 			}
 			style, id := "Normal", 0
 			switch b.Type {
