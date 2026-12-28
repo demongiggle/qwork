@@ -46,3 +46,46 @@ test("restart banner tracks installed releases across failed polls and restart",
   assert.equal(banner.hidden, true);
   assert.equal(element("settings-version").textContent, "v1.2.0");
 });
+
+test("channel selector toggles beta channel and reverts on failure", async () => {
+  const source = readFileSync(join(__dirname, "../internal/server/web/app.js"), "utf8");
+  const elements = {};
+  const element = id => elements[id] ||= {};
+  const context = vm.createContext({
+    document: {getElementById: element},
+    window: {addEventListener() {}},
+    AbortSignal, clearTimeout() {},
+    setTimeout() {},
+  });
+  vm.runInContext(source.slice(source.indexOf("function setupUpdates(")), context);
+  const state = {current: "v1.0.0", channel: "Stable", beta: false, automatic: true, enabled: true};
+  let fail = false;
+  let lastBody;
+  context.setupUpdates(async (path, options) => {
+    if (fail) throw Error("busy");
+    if (path === "/api/update/channel") {
+      lastBody = JSON.parse(options.body);
+      state.beta = lastBody.channel === "beta";
+      state.channel = state.beta ? "Beta" : "Stable";
+      state.latest = "";
+    }
+    return {json: async () => ({...state})};
+  }, () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  const select = element("settings-channel-select");
+  const row = element("settings-channel-row");
+  assert.equal(select.value, "stable");
+  assert.equal(select.disabled, false);
+  assert.equal(row.hidden, true);
+  select.value = "beta";
+  await select.onchange();
+  assert.deepEqual(lastBody, {channel: "beta"});
+  assert.equal(select.value, "beta");
+  assert.equal(row.hidden, true);
+  assert.match(element("settings-update").textContent, /Update channel saved/);
+  fail = true;
+  select.value = "stable";
+  await select.onchange();
+  assert.equal(select.value, "beta");
+  assert.equal(element("settings-update").textContent, "busy");
+});

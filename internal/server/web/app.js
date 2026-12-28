@@ -1519,8 +1519,9 @@ function setupUpdates(api, onVersion) {
   const field = name => document.getElementById("settings-" + name);
   const banner = document.getElementById("restart-notice");
   const check = field("check"), install = field("install"), automatic = field("automatic");
+  const channelSelect = field("channel-select"), channelRow = field("channel-row");
   const message = field("update");
-  let writing = false, ticket = 0, timer, savedAutomatic = false;
+  let writing = false, ticket = 0, timer, savedAutomatic = false, savedChannel = "stable";
 
   async function refresh(action = "status") {
     if (writing) return;
@@ -1529,7 +1530,7 @@ function setupUpdates(api, onVersion) {
     clearTimeout(timer);
     let delay = 30000;
     if (action !== "status") {
-      check.disabled = install.disabled = automatic.disabled = true;
+      check.disabled = install.disabled = automatic.disabled = channelSelect.disabled = true;
       message.textContent = action === "install" ? "Downloading and verifying…" :
         action === "check" ? "Checking for updates…" : "Saving preference…";
     }
@@ -1538,6 +1539,9 @@ function setupUpdates(api, onVersion) {
       if (action === "automatic") {
         options.headers = {"Content-Type": "application/json"};
         options.body = JSON.stringify({automatic: automatic.checked});
+      } else if (action === "channel") {
+        options.headers = {"Content-Type": "application/json"};
+        options.body = JSON.stringify({channel: channelSelect.value});
       }
       const state = await (await api("/api/update/" + action, options)).json();
       if (request !== ticket) return;
@@ -1552,6 +1556,9 @@ function setupUpdates(api, onVersion) {
       field("latest").textContent = pending || state.latest || "—";
       automatic.checked = savedAutomatic = !!state.automatic;
       automatic.disabled = state.automatic == null || !!state.progress;
+      channelSelect.value = savedChannel = state.beta ? "beta" : "stable";
+      channelSelect.disabled = state.beta == null || !!state.progress;
+      channelRow.hidden = state.beta != null && (state.channel === "Stable" || state.channel === "Beta");
       check.disabled = !state.enabled || !!state.progress;
       install.disabled = !state.available || !!state.progress;
       if (state.progress) delay = 1000;
@@ -1559,12 +1566,14 @@ function setupUpdates(api, onVersion) {
         pending ? "Restart qwork manually to use " + pending + "." :
         !state.enabled ? "Updates require an official portable release." :
         state.available ? "A newer release is available." :
+        action === "channel" ? "Update channel saved. Check for updates to look for releases." :
         state.latest || action === "check" ? "No newer release is available." : "";
       if (message.textContent !== detail) message.textContent = detail;
     } catch (e) {
       if (request !== ticket) return;
       // Losing contact during a restart does not confirm the new version.
       automatic.checked = savedAutomatic;
+      channelSelect.value = savedChannel;
       message.textContent = e.message;
       if (action !== "status") delay = 5000;
     } finally {
@@ -1577,6 +1586,7 @@ function setupUpdates(api, onVersion) {
   check.onclick = () => refresh("check");
   install.onclick = () => refresh("install");
   automatic.onchange = () => refresh("automatic");
+  channelSelect.onchange = () => refresh("channel");
   window.addEventListener("focus", () => refresh());
   refresh();
   return refresh;

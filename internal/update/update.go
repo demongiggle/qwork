@@ -177,6 +177,7 @@ func get(ctx context.Context, client *http.Client, url, accept string) (*http.Re
 // Status describes the running executable and any upgrade staged for restart.
 type Status struct {
 	Automatic *bool  `json:"automatic,omitempty"` // absent on unsupported installations
+	Beta      *bool  `json:"beta,omitempty"`      // absent on unsupported installations
 	Current   string `json:"current"`
 	Channel   string `json:"channel"`
 	Latest    string `json:"latest"`
@@ -232,7 +233,15 @@ func (m *Manager) Status() (Status, error) {
 	if err != nil {
 		return s, err
 	}
+	beta, err := m.beta()
+	if err != nil {
+		return s, err
+	}
 	s.Automatic = &automatic
+	s.Beta = &beta
+	if beta {
+		s.Channel = "Beta"
+	}
 	if path != "" {
 		s.Pending = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "qwork-"), binarySuffix())
 		return s, nil
@@ -243,8 +252,11 @@ func (m *Manager) Status() (Status, error) {
 	return s, nil
 }
 
-// A marker shared by all workdirs and release slots disables scheduled installs.
-const manualOnly = ".manual-only"
+// Markers shared by all workdirs and release slots control update preferences.
+const (
+	manualOnly  = ".manual-only"
+	betaChannel = ".beta-channel"
+)
 
 func (m *Manager) automatic() (bool, error) {
 	dir, err := slotDir(m.bin, false)
@@ -255,6 +267,54 @@ func (m *Manager) automatic() (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (m *Manager) beta() (bool, error) {
+	dir, err := slotDir(m.bin, false)
+	if err == nil {
+		_, err = os.Lstat(filepath.Join(dir, betaChannel))
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (m *Manager) SetBeta(on bool) error {
+	if _, ok := version.Parse(m.tag); !ok || m.bin == "" {
+		return errors.New("update channel unavailable")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.progress != "" {
+		return ErrBusy
+	}
+	dir, err := slotDir(m.bin, on)
+	if errors.Is(err, os.ErrNotExist) && !on {
+		m.latest = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, betaChannel)
+	if on {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if f != nil {
+			if err := f.Close(); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	m.latest = ""
+	return nil
 }
 
 func (m *Manager) SetAutomatic(on bool) error {
@@ -365,7 +425,7 @@ func (m *Manager) perform(ctx context.Context, apply bool) error {
 		tag = s.Pending
 	}
 	current, _ := version.Parse(tag)
-	rel, err := discover(ctx, m.client, current)
+	rel, err := discover(ctx, m.client, current, s.Beta != nil && *s.Beta)
 	if err != nil {
 		return err
 	}
@@ -413,9 +473,9 @@ func metadata(ctx context.Context, client *http.Client, url string, target any) 
 	return nil
 }
 
-func discover(ctx context.Context, client *http.Client, current version.Version) (release, error) {
+func discover(ctx context.Context, client *http.Client, current version.Version, beta bool) (release, error) {
 	var best release
-	if current.RC == 0 {
+	if !beta && current.RC == 0 {
 		if err := metadata(ctx, client, releaseEndpoint, &best); err != nil {
 			return release{}, err
 		}
@@ -438,7 +498,7 @@ func discover(ctx context.Context, client *http.Client, current version.Version)
 			if !ok || rel.Draft || rel.Prerelease != (v.RC != 0) {
 				continue
 			}
-			if v.RC != 0 && v.Series != current.Series {
+			if !beta && v.RC != 0 && v.Series != current.Series {
 				continue
 			}
 			if v.Compare(current) >= 0 && (best.Tag == "" || v.Compare(highest) > 0) {

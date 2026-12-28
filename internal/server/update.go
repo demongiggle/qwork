@@ -59,6 +59,17 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		if err = s.updates.SetAutomatic(*body.Automatic); err == nil {
 			status, err = s.updates.Status()
 		}
+	} else if r.URL.Path == "/api/update/channel" {
+		var body struct {
+			Channel string `json:"channel"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body) != nil || (body.Channel != "stable" && body.Channel != "beta") {
+			writeErr(w, 400, errors.New("expected update channel (stable or beta)"))
+			return
+		}
+		if err = s.updates.SetBeta(body.Channel == "beta"); err == nil {
+			status, err = s.updates.Status()
+		}
 	} else {
 		status, err = s.updates.Execute(r.Context(), r.URL.Path == "/api/update/install")
 	}

@@ -27,6 +27,8 @@ func TestUpdateBoundary(t *testing.T) {
 		{"POST", "check", "127.0.0.1:42", "localhost", "http://localhost", "same-origin", 502},
 		{"POST", "automatic", "127.0.0.1:42", "localhost", "", "", 403},
 		{"POST", "automatic", "127.0.0.1:42", "localhost", "http://localhost", "same-origin", 400},
+		{"POST", "channel", "127.0.0.1:42", "localhost", "", "", 403},
+		{"POST", "channel", "127.0.0.1:42", "localhost", "http://localhost", "same-origin", 400},
 	} {
 		r := httptest.NewRequest(tc.method, "/api/update/"+tc.action, nil)
 		r.RemoteAddr, r.Host = tc.peer, tc.host
@@ -37,5 +39,26 @@ func TestUpdateBoundary(t *testing.T) {
 		if w.Code != tc.want || tc.want == 200 && !strings.Contains(w.Body.String(), `"enabled":false`) {
 			t.Errorf("%+v: %d %s", tc, w.Code, w.Body)
 		}
+	}
+	for _, body := range []string{`{}`, `{"channel":"nightly"}`} {
+		r := httptest.NewRequest("POST", "/api/update/channel", strings.NewReader(body))
+		r.RemoteAddr, r.Host = "127.0.0.1:42", "localhost"
+		r.Header.Set("Origin", "http://localhost")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Errorf("channel %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	// Valid channel request on a dev build fails cleanly via update manager.
+	r := httptest.NewRequest("POST", "/api/update/channel", strings.NewReader(`{"channel":"beta"}`))
+	r.RemoteAddr, r.Host = "127.0.0.1:42", "localhost"
+	r.Header.Set("Origin", "http://localhost")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, r)
+	if w.Code != 502 {
+		t.Errorf("dev beta channel: %d %s", w.Code, w.Body)
 	}
 }

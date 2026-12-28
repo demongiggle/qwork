@@ -672,6 +672,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #settings-form #theme-options label:has(:checked) { background: var(--user-bg); border-color: var(--accent); }
 #settings-form #settings-close { border: none; font-size: 22px; padding: 1px 7px; }
 #settings-form #settings-save { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+#settings-form :is(section,div,label,p)[hidden] { display: none; }
 #settings-form :disabled { cursor: default; opacity: .6; }
 @media (max-width: 530px) {
   #settings-form label { align-items: stretch; flex-direction: column; gap: 6px; }

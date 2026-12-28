@@ -183,3 +183,85 @@ func TestAutomaticUpdates(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestBetaChannel(t *testing.T) {
+	bin := t.TempDir()
+	blob := []byte("rc-binary")
+	assets := []asset{{Name: "platform", Size: int64(len(blob)), State: "uploaded", Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(blob))}}
+	latestStable := release{Tag: "v0.4.0", Assets: assets}
+	list := []release{
+		{Tag: "v0.5.0-rc.2", Prerelease: true, Assets: assets},
+		{Tag: "v0.5.0-rc.1", Prerelease: true, Assets: assets},
+		{Tag: "v0.6.0-rc.1", Draft: true, Prerelease: true, Assets: assets},
+		{Tag: "v0.6.0", Prerelease: true, Assets: assets}, // mismatched prerelease flag ignored
+		latestStable,
+	}
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		url := r.URL.String()
+		switch {
+		case url == releaseEndpoint:
+			b, _ := json.Marshal(latestStable)
+			return response(b), nil
+		case strings.HasPrefix(url, releasesEndpoint+"?"):
+			b, _ := json.Marshal(list)
+			return response(b), nil
+		case url == downloadBase+"v0.5.0-rc.2/platform" || url == downloadBase+"v0.5.0/platform":
+			return response(blob), nil
+		}
+		return nil, fmt.Errorf("unexpected request %s", url)
+	})}
+
+	dev := &Manager{tag: "dev", bin: bin, name: "platform", client: client}
+	if err := dev.SetBeta(true); err == nil {
+		t.Fatal("dev build should reject beta channel")
+	}
+
+	m := &Manager{tag: "v0.4.0", bin: bin, name: "platform", client: client}
+	ctx := context.Background()
+	// Default Stable channel ignores -rc.x releases.
+	s, err := m.Execute(ctx, false)
+	if err != nil || s.Available || s.Channel != "Stable" || s.Beta == nil || *s.Beta {
+		t.Fatalf("stable default: %+v %v", s, err)
+	}
+
+	// Enabling Beta clears cached latest and discovers v0.5.0-rc.2.
+	if err := m.SetBeta(true); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := m.Status(); err != nil || s.Channel != "Beta" || s.Beta == nil || !*s.Beta || s.Latest != "" {
+		t.Fatalf("after enable beta: %+v %v", s, err)
+	}
+	s, err = m.Execute(ctx, false)
+	if err != nil || !s.Available || s.Latest != "v0.5.0-rc.2" || s.Channel != "Beta" {
+		t.Fatalf("beta check: %+v %v", s, err)
+	}
+
+	// Switching back to Stable clears stale RC availability immediately.
+	if err := m.SetBeta(false); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := m.Status(); err != nil || s.Available || s.Latest != "" || s.Channel != "Stable" || *s.Beta {
+		t.Fatalf("after disable beta: %+v %v", s, err)
+	}
+
+	// Re-enable Beta and install v0.5.0-rc.2, then receive v0.5.0 when published.
+	if err := m.SetBeta(true); err != nil {
+		t.Fatal(err)
+	}
+	s, err = m.Execute(ctx, true)
+	if err != nil || s.Pending != "v0.5.0-rc.2" || s.Channel != "Beta" {
+		t.Fatalf("beta install: %+v %v", s, err)
+	}
+	m.tag = "v0.5.0-rc.2"
+	list = append(list, release{Tag: "v0.5.0", Assets: assets})
+	s, err = m.Execute(ctx, true)
+	if err != nil || s.Pending != "v0.5.0" || s.Channel != "Beta" {
+		t.Fatalf("beta to stable: %+v %v", s, err)
+	}
+
+	// New Manager reading the same bin dir remembers the beta preference.
+	m2 := &Manager{tag: "v0.5.0", bin: bin, name: "platform", client: client}
+	if s, err := m2.Status(); err != nil || s.Channel != "Beta" || s.Beta == nil || !*s.Beta {
+		t.Fatalf("persisted beta: %+v %v", s, err)
+	}
+}

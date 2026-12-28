@@ -53,12 +53,21 @@ on Linux. Leave data and installed update slots in place.
 
 ## Which release will I receive?
 
-- Stable installations use the latest stable release from
+- **Stable** (default): Stable installations use the latest stable release from
   [DemonGiggle/qwork](https://github.com/DemonGiggle/qwork/releases).
-- Candidates receive higher candidates for the same major, minor and patch.
-  For example, `v0.4.0-rc.2` can receive `v0.4.0-rc.10` and skips
-  `v0.5.0-rc.1`. A qualifying stable release takes precedence. Once running
-  stable, the installation follows stable releases only.
+  Release candidates installed directly (or remaining after switching back from
+  Beta) receive higher candidates for the same major, minor and patch (for
+  example, `v0.4.0-rc.2` can receive `v0.4.0-rc.10` and skips `v0.5.0-rc.1`),
+  with a qualifying stable release taking precedence; once running stable, the
+  installation follows stable releases only.
+- **Beta (-rc.x)**: Select **Beta (-rc.x)** under **Settings → Software Update**
+  on localhost to opt in. This creates `bin/.qwork-update/.beta-channel` and
+  applies to both automatic/manual web checks and `./run.sh update` / `run.bat update`
+  across all workspaces in this installation. On the Beta channel, qwork
+  installs the highest available release candidate (`-rc.x`) or stable release
+  (for example, `v0.4.0` can upgrade to `v0.5.0-rc.1`, then `v0.5.0-rc.2`, and
+  then `v0.5.0`). Switching back to **Stable** removes `.beta-channel` and
+  applies to future releases (upgrades only move forward).
 
 ## Verification and recovery
 
