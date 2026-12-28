@@ -21,6 +21,9 @@ func (c Config) RawProviders() []Provider {
 
 func (c Config) Resolve(p Provider) (Provider, error) {
 	err := resolveProviderKey(&p, filepath.Dir(c.Path))
+	if err == nil {
+		err = p.KeyError
+	}
 	return p, err
 }
 
@@ -121,7 +124,7 @@ func writeSection(out *strings.Builder, p *Provider, legacy bool) error {
 	fields := [][2]string{
 		{"type", p.Backend()}, {label, p.DisplayName},
 		{"base_url", p.BaseURL}, {"model", p.Model}, {"thinking_level", p.ThinkingLevel},
-		{"api_key_path", p.APIKeyPath},
+		{"api_key_path", p.APIKeyPath}, {"api_key_ref", p.APIKeyRef},
 	}
 	if p.NoAuth {
 		out.WriteString("auth = \"none\"\n")

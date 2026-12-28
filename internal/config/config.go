@@ -55,6 +55,8 @@ type Provider struct {
 	Model         string
 	APIKey        string `json:"-"`
 	APIKeyPath    string `json:"-"`
+	APIKeyRef     string `json:"-"`
+	KeyError      error  `json:"-"`
 	BaseURL       string
 	ThinkingLevel string
 }
@@ -176,6 +178,9 @@ func resolveChatKeys(cfg *Config, configDir string) error {
 }
 
 func resolveProviderKey(p *Provider, configDir string) error {
+	if p.APIKeyRef != "" {
+		return p.resolveStoredKey()
+	}
 	if p.Backend() == "chatgpt" && (p.APIKey != "" || p.APIKeyPath != "" || p.NoAuth || p.BaseURL != "") {
 		return fmt.Errorf("chatgpt uses Sign in with ChatGPT and a fixed endpoint; omit API keys and base_url")
 	}
@@ -614,6 +619,11 @@ func applyProviderKey(p *Provider, section, key, val string, line int) error {
 		p.BaseURL = value
 	case "api_key_path":
 		p.APIKeyPath = value
+	case "api_key_ref":
+		if value == "" {
+			return fmt.Errorf("line %d: empty credential reference", line)
+		}
+		p.APIKeyRef = value
 	case "thinking_level":
 		// Validate after the whole section, since type may follow this key.
 		p.ThinkingLevel = value

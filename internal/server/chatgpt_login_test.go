@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DemonGiggle/qwork/internal/chatgptoauth"
+	"github.com/DemonGiggle/qwork/internal/testutil"
 )
 
 // stateEchoReader answers the callback prompt by echoing back the state from
@@ -76,6 +78,7 @@ func assertAuthorizeURLOpened(t *testing.T, opened []string) {
 }
 
 func TestChatGPTLoginFlowSavesTokens(t *testing.T) {
+	testutil.FakeStore(t)
 	opened := stubBrowser(t)
 	oldExchange := loginExchange
 	oldVerify := loginVerify
@@ -139,6 +142,7 @@ func TestChatGPTLoginFlowSavesTokens(t *testing.T) {
 }
 
 func TestChatGPTLoginFlowRejectsDeniedCallback(t *testing.T) {
+	testutil.FakeStore(t)
 	opened := stubBrowser(t)
 	called := false
 	oldExchange := loginExchange
@@ -160,6 +164,7 @@ func TestChatGPTLoginFlowRejectsDeniedCallback(t *testing.T) {
 }
 
 func TestChatGPTLoginFlowRejectsMismatchedClient(t *testing.T) {
+	testutil.FakeStore(t)
 	opened := stubBrowser(t)
 	oldExchange := loginExchange
 	oldVerify := loginVerify
@@ -192,11 +197,17 @@ func TestChatGPTLoginFlowRejectsMismatchedClient(t *testing.T) {
 		t.Fatalf("err = %v, want client mismatch", err)
 	}
 	assertAuthorizeURLOpened(t, *opened)
+	for _, output := range []string{stdout.String(), (*opened)[0]} {
+		if strings.Contains(output, "old-idt") || strings.Contains(output, "login_hint") || strings.Contains(output, "id_token_hint") {
+			t.Fatal("returning login exposed saved credentials")
+		}
+	}
 }
 
 // Drive the real HTTP handler and loopback listener. Only the calls that
 // would send a code to OpenAI or fetch its keys are stubbed.
 func TestChatGPTBrowserLogin(t *testing.T) {
+	testutil.FakeStore(t)
 	t.Chdir(t.TempDir())
 	opened := stubBrowser(t)
 	oldExchange, oldVerify := loginExchange, loginVerify
@@ -289,4 +300,26 @@ func TestChatGPTBrowserLogin(t *testing.T) {
 	if len(*opened) != 0 {
 		t.Fatal("web login launched a browser on the server")
 	}
+	for _, approved := range []bool{false, true} {
+		req, _ := http.NewRequest("POST", ts.URL+"/api/chatgpt/logout", nil)
+		req.Header.Set("Origin", ts.URL)
+		want := 403
+		if approved {
+			req.Header.Set("X-Qwork-Approval", "1")
+			want = 200
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("logout response %d", resp.StatusCode)
+		}
+		_, err = chatgptoauth.Load("")
+		if approved != (errors.Is(err, os.ErrNotExist)) {
+			t.Fatal("unexpected login state", err)
+		}
+	}
+
 }

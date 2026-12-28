@@ -14,6 +14,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/secretstore"
 )
 
 type providerType struct {
@@ -83,6 +84,8 @@ func publicForm(p config.Provider) providerForm {
 	switch {
 	case p.Backend() == "chatgpt":
 		auth = "chatgpt"
+	case p.APIKeyRef != "":
+		auth = "store"
 	case p.APIKeyPath != "":
 		auth = "file"
 	case p.NoAuth || p.Backend() == "echo":
@@ -110,8 +113,8 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 			return p, errors.New("enter an HTTP or HTTPS base URL without credentials, query or fragment")
 		}
 	}
-	if f.Auth == "key" || f.Auth == "env" || f.Auth != "file" && f.Credential != "" {
-		return p, errors.New("use an API key file path")
+	if f.Auth == "key" || f.Auth == "env" || f.Auth != "file" && f.Auth != "store" && f.Credential != "" {
+		return p, errors.New("choose the OS credential store or an API key file")
 	}
 	if f.Type == "chatgpt" {
 		if p.BaseURL != "" || f.Credential != "" || (f.Auth != "default" && f.Auth != "chatgpt" && f.Auth != "keep") {
@@ -120,6 +123,9 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		return p, nil
 	}
 	if f.Type == "echo" {
+		if f.Credential != "" || f.Auth == "store" {
+			return p, errors.New("echo does not use credentials")
+		}
 		p.BaseURL = ""
 		return p, nil
 	}
@@ -132,7 +138,12 @@ func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 		if old == nil || old.Backend() != f.Type || old.BaseURL != p.BaseURL {
 			return p, errors.New("choose authentication again for the new endpoint")
 		}
-		p.APIKeyPath, p.NoAuth = old.APIKeyPath, old.NoAuth
+		p.APIKeyPath, p.NoAuth, p.APIKeyRef = old.APIKeyPath, old.NoAuth, old.APIKeyRef
+	case "store":
+		if value == "" || value == "-" || strings.ContainsAny(f.Credential, "\r\n\x00") {
+			return p, errors.New("enter a single-line API key")
+		}
+		p.APIKey = value
 	case "none":
 		if kind.Required {
 			return p, errors.New("this provider requires an API key")
@@ -234,6 +245,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var replacement *config.Provider
+	committed := false
 	if r.Method != "DELETE" {
 		p, err := f.provider(old)
 		if err != nil {
@@ -248,12 +260,33 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 			testConnection(w, r, cfg, p)
 			return
 		}
+		if f.Auth == "store" {
+			ref, err := p.StoreKey(p.APIKey)
+			if err != nil {
+				writeErr(w, 400, err)
+				return
+			}
+			p.APIKeyRef, p.APIKey = ref, ""
+			defer func() {
+				if !committed {
+					_ = p.DeleteKey()
+				}
+			}()
+		}
 		replacement = &p
 	}
 	next, err := cfg.EditProvider(id, replacement)
 	if err != nil {
 		writeErr(w, 400, errors.New("check the configuration, key file paths and file permissions"))
 		return
+	}
+	if replacement != nil && replacement.APIKeyRef != "" {
+		for _, p := range append([]config.Provider{next.Provider}, next.Providers...) {
+			if p.ID() == replacement.ID() && p.KeyError != nil {
+				writeErr(w, 400, p.KeyError)
+				return
+			}
+		}
 	}
 	if err := s.tools.CheckPrivatePaths(next); err != nil {
 		writeErr(w, 400, err)
@@ -272,6 +305,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	committed = true
 	// Purge removed selections so reusing an ID cannot revive an old account's model.
 	if replacement == nil {
 		if _, err := candidate.persist(candidate.state); err != nil {
@@ -284,12 +318,22 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	settings.catalogs = candidate.catalogs
 	settings.state = candidate.state
 	settings.mu.Unlock()
+	if old != nil && old.APIKeyRef != "" && (replacement == nil || replacement.APIKeyRef != old.APIKeyRef) {
+		if err := old.DeleteKey(); err != nil {
+			writeJSON(w, 200, map[string]any{"saved": true, "warning": "Changes saved. The previous key could not be removed from the OS credential store. Remove it manually."})
+			return
+		}
+	}
 	writeJSON(w, 200, map[string]bool{"saved": true})
 }
 
 func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p config.Provider) {
 	p, err := cfg.Resolve(p)
 	if err != nil {
+		if p.KeyError != nil {
+			writeErr(w, 400, p.KeyError)
+			return
+		}
 		writeErr(w, 400, errors.New("could not read the credential source. Check the key file path, owner and permissions"))
 		return
 	}
@@ -305,8 +349,8 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		ids, err = lister.ListModels(ctx)
 		if err != nil {
 			if p.Backend() == "chatgpt" {
-				if errors.Is(err, fs.ErrNotExist) {
-					writeErr(w, 400, errors.New("Sign in with ChatGPT before connecting."))
+				if message := chatGPTCredentialError(err); message != nil {
+					writeErr(w, 400, message)
 					return
 				}
 				writeErr(w, 502, errors.New("Could not load ChatGPT models. Check your connection and ChatGPT plan access, then try again."))
@@ -320,4 +364,17 @@ func testConnection(w http.ResponseWriter, r *http.Request, cfg config.Config, p
 		ids = []string{}
 	}
 	writeModels(w, r, client, ids)
+}
+
+// Surface only fixed, actionable authentication errors to the browser.
+func chatGPTCredentialError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("Sign in with ChatGPT before connecting.")
+	case errors.Is(err, secretstore.ErrUnavailable):
+		return secretstore.ErrUnavailable
+	case errors.Is(err, secretstore.ErrVerify):
+		return secretstore.ErrVerify
+	}
+	return nil
 }

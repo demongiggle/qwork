@@ -68,9 +68,11 @@ Think of the *model* as the brain: qwork provides the desk, the files, and the t
 | :-- | :-- | :-- |
 | `echo` | Offline smoke test | None |
 | `ollama` | Local models | None (default) |
-| `openai` | Any OpenAI-compatible API | `OPENAI_API_KEY` or a key file |
+| `openai` | Any OpenAI-compatible API | OS credential store, `OPENAI_API_KEY` or a key file |
 | `chatgpt` | Your ChatGPT plan | Sign in once |
-| `opencode-go` | OpenCode Go gateway | `OPENCODE_API_KEY` / `QWORK_API_KEY` or a key file |
+| `opencode-go` | OpenCode Go gateway | OS credential store, `OPENCODE_API_KEY` / `QWORK_API_KEY` or a key file |
+
+ChatGPT sign-in and API keys entered directly in **Manage providers** use Windows Credential Manager or Linux Secret Service. On a different machine, sign in or enter the keys again. See [OS credential store](docs/configuration.md#os-credential-store) for headless Linux and sign-out.
 
 Multiple connections can coexist — add them in `qwork.toml` or under **Settings → Chat → Manage providers**, no restart needed. Full setup (sign-in, key files, thinking levels): [Configuration: model providers](docs/configuration.md#model-providers).
 

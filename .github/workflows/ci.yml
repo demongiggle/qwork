@@ -22,5 +22,23 @@ jobs:
         run: node --test scripts/*.test.cjs
       - uses: ./.github/actions/shell-test-runtime
       - run: go vet ./...
+      - name: Test Linux Secret Service with an isolated keyring
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus
+          go test -c -o "$RUNNER_TEMP/store.test" ./internal/secretstore
+          export HOME="$(mktemp -d)" QWORK_TEST_CREDENTIAL_STORE=1
+          export XDG_RUNTIME_DIR="$HOME" XDG_DATA_HOME="$HOME/data" XDG_CONFIG_HOME="$HOME/config"
+          dbus-run-session -- bash -eu -c '
+            printf "%s" disposable | gnome-keyring-daemon --unlock --components=secrets
+            for i in {1..20}; do
+              dbus-send --session --print-reply --dest=org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service.ReadAlias string:default 2>/dev/null | grep -q /collection/ && break
+              sleep 0.5
+            done
+            "$RUNNER_TEMP/store.test" -test.v
+          '
       - run: go test ./... -count=1
+        env:
+          QWORK_TEST_CREDENTIAL_STORE: ${{ runner.os == 'Windows' && '1' || '0' }}
       - run: go build ./...

@@ -434,6 +434,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc(pattern, s.manageProviders)
 	}
 	s.mux.HandleFunc("POST /api/chatgpt/login", s.loginChatGPT)
+	s.mux.HandleFunc("POST /api/chatgpt/logout", s.logoutChatGPT)
 	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	// Prefix route for /api/sessions/{id}[...].
