@@ -118,7 +118,7 @@ Only four kinds of exceptions may step outside the working directory:
 4. Use Windows Credential Manager or Linux Secret Service for ChatGPT OAuth
    and keys entered directly in the provider manager. References follow the
    working directory across renames. Never silently fall back to plaintext.
-   Replace legacy OAuth records with references only after verifying the stored credentials.
+   Verify new credentials before saving their references.
 
 Official [releases](release.md) use Git tags and clean packages containing
 only launchers, the executable, example configuration and distribution notes.

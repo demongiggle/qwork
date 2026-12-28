@@ -18,70 +18,48 @@ type reference struct {
 	ID string `json:"credential_ref"`
 }
 
-func readRecord(full string) (reference, []byte, error) {
+func readReference(full string) (string, error) {
 	data, err := credentialfile.ReadFile(full, maxFileSize)
 	if err != nil {
-		return reference{}, nil, err
+		return "", err
 	}
 	var ref reference
-	if json.Unmarshal(data, &ref) != nil || ref.ID != "" && !secretstore.Valid(ref.ID) {
-		return reference{}, nil, errors.New("invalid ChatGPT credential record")
+	if json.Unmarshal(data, &ref) != nil {
+		return "", errors.New("invalid ChatGPT credential record")
 	}
-	return ref, data, nil
+	if ref.ID == "" {
+		return "", os.ErrNotExist
+	}
+	if !secretstore.Valid(ref.ID) {
+		return "", secretstore.ErrInvalid
+	}
+	return ref.ID, nil
 }
 
-// Load normally only reads a reference. For an old plaintext record, re-read
-// under the refresh lock before publishing a verified replacement in its place.
+// Load resolves the local reference and reads tokens only from the OS store.
 func Load(path string) (Tokens, error) {
 	full, err := ResolvePath(path)
 	if err != nil {
 		return Tokens{}, err
 	}
-	t, err := loadRecord(full, false)
+	id, err := readReference(full)
+	var data []byte
+	if err == nil {
+		data, err = secretstore.Read(oauthScope, id)
+		// A concurrent refresh can retire this credential after we read its reference.
+		if errors.Is(err, os.ErrNotExist) {
+			if current, readErr := readReference(full); readErr == nil && current != id {
+				data, err = secretstore.Read(oauthScope, current)
+			}
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return Tokens{}, fmt.Errorf("sign in with ChatGPT using qwork login chatgpt: %w", os.ErrNotExist)
 	}
-	return t, err
-}
-
-func loadRecord(full string, locked bool) (Tokens, error) {
-	ref, data, err := readRecord(full)
 	if err != nil {
 		return Tokens{}, err
 	}
-	if ref.ID == "" && !locked {
-		var t Tokens
-		err = withRefreshFileLock(full, func() error {
-			var e error
-			t, e = loadRecord(full, true)
-			return e
-		})
-		return t, err
-	}
-	if ref.ID != "" {
-		data, err = secretstore.Read(oauthScope, ref.ID)
-		// A concurrent refresh can retire the generation between reading
-		// its reference and asking the OS for its contents.
-		if !locked && errors.Is(err, os.ErrNotExist) {
-			if current, _, readErr := readRecord(full); readErr == nil && current.ID != "" && current.ID != ref.ID {
-				data, err = secretstore.Read(oauthScope, current.ID)
-			}
-		}
-		if err != nil {
-			return Tokens{}, err
-		}
-	}
-	t, err := decodeTokens(data)
-	if err != nil {
-		return Tokens{}, err
-	}
-	if ref.ID == "" {
-		// Preserve the original bytes, including fields from older clients.
-		if err := publish(full, data, ""); err != nil {
-			return Tokens{}, fmt.Errorf("ChatGPT migration failed, original retained: %w", err)
-		}
-	}
-	return t, nil
+	return decodeTokens(data)
 }
 
 func Save(path string, t Tokens) error {
@@ -96,7 +74,7 @@ func saveLocked(full string, t Tokens) error {
 	if t.AccessToken == "" {
 		return errors.New("missing ChatGPT access token")
 	}
-	old, _, err := readRecord(full)
+	previous, err := readReference(full)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -107,10 +85,6 @@ func saveLocked(full string, t Tokens) error {
 	if err != nil {
 		return err
 	}
-	return publish(full, data, old.ID)
-}
-
-func publish(full string, data []byte, previous string) error {
 	ref, err := secretstore.Create(oauthScope, data)
 	if err != nil {
 		return err
@@ -153,25 +127,22 @@ func writeReference(full, id string) error {
 	return os.Rename(tmp.Name(), full)
 }
 
-// Logout also handles an unmigrated login. A locked store leaves the
-// reference intact for retry. This removes local access, not the web session.
+// Logout removes the local login. A locked store leaves the reference intact for retry.
 func Logout(ctx context.Context, path string) error {
 	full, err := ResolvePath(path)
 	if err != nil {
 		return err
 	}
 	return withRefreshFileLockContext(ctx, full, func() error {
-		ref, _, err := readRecord(full)
+		id, err := readReference(full)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if ref.ID != "" {
-			if err := secretstore.Delete(oauthScope, ref.ID); err != nil {
-				return err
-			}
+		if err := secretstore.Delete(oauthScope, id); err != nil {
+			return err
 		}
 		return os.Remove(full)
 	})

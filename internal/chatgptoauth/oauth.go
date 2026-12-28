@@ -86,7 +86,7 @@ const (
 // long model call does not race expiry.
 const refreshMargin = 5 * time.Minute
 
-// maxFileSize bounds the OAuth JSON file; tokens are short.
+// maxFileSize bounds reads of the local OAuth reference file.
 const maxFileSize = 64 * 1024
 
 // Doer posts token HTTP requests. *http.Client satisfies it, as does the llm
@@ -733,7 +733,7 @@ func lockMutexContext(ctx context.Context, mu *sync.Mutex) error {
 }
 
 // withRefreshFileLock holds an exclusive advisory lock on path+".lock" while
-// fn runs. All updates must acquire this lock, including sign-out and migration.
+// fn runs. Sign-in, refresh and sign-out share this lock.
 func withRefreshFileLock(resolved string, fn func() error) error {
 	return withRefreshFileLockContext(context.Background(), resolved, fn)
 }
@@ -861,7 +861,7 @@ func GetValidTokensWithSecrets(ctx context.Context, do Doer, path string, regist
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, err := loadRecord(full, true)
+		t, err := Load(full)
 		if err != nil {
 			return err
 		}
@@ -942,7 +942,7 @@ func RefreshAndSaveWithStaleWithSecrets(ctx context.Context, do Doer, path, stal
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, err := loadRecord(full, true)
+		t, err := Load(full)
 		if err != nil {
 			return err
 		}

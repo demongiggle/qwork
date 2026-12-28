@@ -16,7 +16,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestMigrateRetryMoveLogout(t *testing.T) {
+func TestLoginRequiresStoreReference(t *testing.T) {
+	store := testutil.FakeStore(t)
+	path := filepath.Join(t.TempDir(), "oauth.json")
+	testutil.WriteKey(t, path, `{"access_token":"dummy-a","refresh_token":"dummy-b"}`)
+	if _, err := Load(path); !errors.Is(err, os.ErrNotExist) || store.Count() != 0 {
+		t.Fatal("expected sign-in without importing tokens", err)
+	}
+	writeTokens(t, path, Tokens{AccessToken: "new-access"})
+	if got, err := Load(path); err != nil || got.AccessToken != "new-access" {
+		t.Fatal("could not sign in", err)
+	}
+}
+
+func TestSaveMoveLogout(t *testing.T) {
 	store := testutil.FakeStore(t)
 	root := t.TempDir()
 	dir := filepath.Join(root, "original")
@@ -24,23 +37,7 @@ func TestMigrateRetryMoveLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "oauth.json")
-	const legacy = `{"access_token":"dummy-a","refresh_token":"dummy-b","id_token":"dummy-c","client_id":"client"}`
-	testutil.WriteKey(t, path, legacy)
-	for _, failure := range []string{"locked", "verify"} {
-		store.Locked, store.Corrupt = failure == "locked", failure == "verify"
-		if got, err := Load(path); err == nil || got.AccessToken != "" {
-			t.Fatal("used plaintext despite", failure)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil || string(data) != legacy || store.Count() != 0 {
-			t.Fatal("failed migration changed state", failure)
-		}
-	}
-	store.Corrupt = false
-	got, err := Load(path)
-	if err != nil || got.RefreshToken != "dummy-b" || got.IDToken != "dummy-c" {
-		t.Fatal("retry failed", err)
-	}
+	writeTokens(t, path, Tokens{AccessToken: "dummy-a", RefreshToken: "dummy-b", IDToken: "dummy-c"})
 	data, err := os.ReadFile(path)
 	if err != nil || bytes.Contains(data, []byte("dummy")) || !bytes.Contains(data, []byte("credential_ref")) {
 		t.Fatal("expected only a reference")
@@ -50,7 +47,7 @@ func TestMigrateRetryMoveLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	path = filepath.Join(moved, "oauth.json")
-	if got, err = Load(path); err != nil || got.AccessToken != "dummy-a" {
+	if got, err := Load(path); err != nil || got.AccessToken != "dummy-a" || got.RefreshToken != "dummy-b" || got.IDToken != "dummy-c" {
 		t.Fatal("move", err)
 	}
 	store.Locked = true
@@ -70,7 +67,7 @@ func TestRotationAndMissingStoreEntry(t *testing.T) {
 	store := testutil.FakeStore(t)
 	path := filepath.Join(t.TempDir(), "account.json")
 	writeTokens(t, path, Tokens{AccessToken: "old-access", RefreshToken: "old-refresh"})
-	first, _, err := readRecord(path)
+	first, err := readReference(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +80,7 @@ func TestRotationAndMissingStoreEntry(t *testing.T) {
 		t.Fatal("lost prior login on failed write", err)
 	}
 	writeTokens(t, path, Tokens{AccessToken: "rotated-access", RefreshToken: "rotated-refresh"})
-	if _, err := secretstore.Read(oauthScope, first.ID); !errors.Is(err, os.ErrNotExist) {
+	if _, err := secretstore.Read(oauthScope, first); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("old generation still available")
 	}
 	if got, err := Load(path); err != nil || got.RefreshToken != "rotated-refresh" {
