@@ -171,7 +171,7 @@ data-loss prevention system. Images are not inspected by the text filter.
 ## Untrusted content and tool authorization
 
 Files, web content, tool output, and saved-tool descriptions are data, not
-authorization. Built-in read, image-read, write, edit and save-tool operations
+authorization. Built-in directory listing, read, image-read, write, edit and save-tool operations
 run without prompting in the active session's workspace and scratch directories
 and the shared reusable-tools directory, subject to their existing root and
 file checks. Shell, HTML previews, and the built-in web fetch/search tools do not prompt.

@@ -17,7 +17,7 @@ import (
 
 const shellTransferTimeout = 5 * time.Minute
 
-const shellCommandDescription = "Windows Command Prompt (cmd.exe) syntax. Use relative workspace paths, %TMPDIR% and %QWORK_TOOLS_DIR%. AppContainer can deny dir. List files with for %F in (*) do @echo %F and folders with for /d %D in (*) do @echo %D."
+const shellCommandDescription = "Windows Command Prompt (cmd.exe) syntax. Use relative workspace paths, %TMPDIR% and %QWORK_TOOLS_DIR%. AppContainer can deny dir. Use list_directory when available."
 
 // Each turn gets its own AppContainer, even when using the shared runtime.
 // Use a random profile so existing network exemptions cannot apply.

@@ -423,6 +423,9 @@ function setToolDebug(enabled) {
       return { cat: "write", detail: refs.map(fileBase).join(", ") || args.aspect_ratio,
         title: refs.length ? "Editing image" : "Generating image", doneTitle: refs.length ? "Edited image" : "Generated image" };
     }
+    if (nm === "list_directory") {
+      return { cat: "read", title: "Listing directory", doneTitle: "Listed directory", detail: args.path || "." };
+    }
     if (nm === "read") {
       const f = fileBase(args.path);
       return { cat: "read", target: f, title: f ? `Reading ${f}` : "Reading file", doneTitle: f ? `Read ${f}` : "Read file" };

@@ -98,8 +98,8 @@ restricted ACLs. The 30-second command timer starts after staging.
 Staging and copying results back each have a separate five-minute limit.
 Canceling the request also cancels these steps. Windows redirects `TMP` and `TEMP` to a private
 per-command profile. Use `TMPDIR` for scratch shared across commands.
-If `dir` reports access denied, use `for %F in (*) do @echo %F` for files
-and `for /d %D in (*) do @echo %D` for directories.
+Use the built-in `list_directory` tool to inspect folders on both platforms.
+Windows AppContainer can deny the shell command `dir`.
 
 Allow enough temporary disk space for the workspace, scratch and the command's
 results. After the process tree stops,

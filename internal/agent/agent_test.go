@@ -502,3 +502,15 @@ func TestBuildRequestInjectsSavedToolsCatalog(t *testing.T) {
 		t.Fatalf("stored system message leaked runtime tools metadata:\n%s", storedSys)
 	}
 }
+
+func TestListDirectoryGuidanceTracksEnabledTools(t *testing.T) {
+	tools := &stubToolset{schemas: []llm.Tool{testTool("list_directory")}}
+	a := New(&scriptProvider{}, "test", tools, nil, 1, "")
+	for _, enabled := range []bool{true, false} {
+		req := a.buildRequest(&redactionCache{})
+		if strings.Contains(req.Messages[0].Content, "list_directory") != enabled {
+			t.Fatalf("unexpected directory guidance for enabled=%v", enabled)
+		}
+		tools.schemas = nil
+	}
+}

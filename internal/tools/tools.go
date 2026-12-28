@@ -2,6 +2,7 @@
 // qcode/internal/tools (commit a0ec122).
 //
 // Shipped tools:
+//   - list_directory(path=".", offset=1, limit=200) — list immediate entries
 //   - read:        read a file (path, offset, limit)
 //   - write:       create/overwrite a file (path, content)
 //   - edit:        replace matching text in an existing file
@@ -303,7 +304,7 @@ func (r *Registry) saveGeneratedFile(tool, name string, data []byte) (string, er
 
 // ToolNames lists all known tools (stable order).
 func (r *Registry) ToolNames() []string {
-	names := []string{"read", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
+	names := []string{"read", "list_directory", "write", "edit", "shell", "web_fetch", "web_search", "view_image", "generate_svg", "generate_docx", "edit_docx", "preview_html", "save_tool", "delete_tool"}
 	for _, spec := range accessSpecs {
 		names = append(names, spec.name)
 	}
@@ -354,6 +355,14 @@ func (r *Registry) Schemas() []llm.Tool {
 				"limit":  intParam("Max lines, default 200."),
 			},
 			"required": []string{"path"},
+		}},
+		{Name: "list_directory", Description: "List files and subdirectories by name, including hidden entries, one level at a time. Use this for directory listings instead of shell dir or ls.", Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":   strParam("Default . for the current workspace. Accepts workspace-relative paths, absolute workspace or scratch paths, and $QWORK_TOOLS_DIR or its subdirectories."),
+				"offset": intParam("1-based start entry, default 1."),
+				"limit":  intParam("Maximum entries to return, default and maximum 200."),
+			},
 		}},
 		{Name: "write", Description: "Create or overwrite a file.", Parameters: map[string]any{
 			"type": "object",
@@ -507,6 +516,8 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 	var images []llm.Image
 	var err error
 	switch call.Name {
+	case "list_directory":
+		content, err = r.listDirectory(str("path"), num("offset", 1), num("limit", 200))
 	case "read":
 		content, err = r.read(str("path"), num("offset", 1), num("limit", 200))
 	case "write":
@@ -783,7 +794,7 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 // even if they are added to the provider schemas before a policy is written.
 func (r *Registry) RequiresToolApproval(name string) bool {
 	switch name {
-	case "pip_install", "create_artifact", "save_artifact_version", "read", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
+	case "pip_install", "create_artifact", "save_artifact_version", "read", "list_directory", "view_image", "preview_html", "generate_svg", "generate_docx", "edit_docx", "write", "edit", "save_tool", "shell", "web_fetch", "web_search":
 		return false
 	default:
 		return true
@@ -815,7 +826,7 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 // ParallelRead lists operations safe to run together on a session registry.
 func (r *Registry) ParallelRead(name string) bool {
 	switch name {
-	case "read", "web_fetch", "web_search":
+	case "read", "list_directory", "web_fetch", "web_search":
 		return true
 	}
 	return false

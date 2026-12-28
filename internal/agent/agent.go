@@ -285,6 +285,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 }
 
 func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
+	schemas := a.tools.EnabledSchemas()
 	msgs := append([]llm.Message(nil), a.messages...)
 	for i := range msgs {
 		msgs[i].Usage = nil
@@ -296,6 +297,12 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	if len(msgs) > 0 && msgs[0].Role == "system" {
 		if guarded {
 			msgs[0].Content += "\n\n" + guardPolicy
+		}
+		for _, tool := range schemas {
+			if tool.Name == "list_directory" {
+				msgs[0].Content += "\nUse list_directory to inspect folders. Do not use shell dir or ls for directory listings."
+				break
+			}
 		}
 		wsDir := ""
 		tmpDir := ""
@@ -362,7 +369,7 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 		OnThinking:     a.onThinking,
 		PromptCacheKey: a.chatCacheKey(a.provider.Name(), a.model),
 		Messages:       msgs,
-		Tools:          a.tools.EnabledSchemas(),
+		Tools:          schemas,
 	}
 }
 

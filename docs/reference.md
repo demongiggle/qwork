@@ -95,12 +95,13 @@ Prompt cache: chat routes rely on implicit prefix caching only — no `prompt_ca
 
 ## Agent + tools
 
-Each prompt gets up to `max_steps` model calls (default 32). After three consecutive identical tool calls, qwork skips further repeats and gives the model a chance to recover. Missing tool IDs use `call_<step>_<idx>`. Up to four adjacent `read`, `web_fetch` and `web_search` calls can run concurrently. Results retain proposal order. Other tools and approval requests run individually.
+Each prompt gets up to `max_steps` model calls (default 32). After three consecutive identical tool calls, qwork skips further repeats and gives the model a chance to recover. Missing tool IDs use `call_<step>_<idx>`. Up to four adjacent `read`, `list_directory`, `web_fetch` and `web_search` calls can run concurrently. Results retain proposal order. Other tools and approval requests run individually.
 
 Within a turn, qwork reuses redacted copies of unchanged messages and tool arguments. The system prompt uses the stable `$QWORK_TOOLS_DIR/filename` alias for file tools. It resolves inside the current pinned tools directory, so its random path no longer changes the prompt prefix.
 
 Ollama streams show “Thinking…” only when the model sends a nonempty thinking field. The provider discards the reasoning text and sends only a status flag to the UI. Provider logs include `load`, `prompt_eval` and `generation` durations when Ollama reports them.
 
+- `list_directory(path=".", offset=1, limit=200)` — list one level of the current workspace, scratch directory or pinned tools without a shell. Use a relative workspace path, an absolute path inside an allowed directory, or `$QWORK_TOOLS_DIR`. Results include hidden names and entry types, sorted by name. Follow the returned 1-based offset for the next page. Each page is limited to 200 entries and 64 KiB.
 - `read(path, offset=1, limit=200)` — 64K truncation
 - `write(path, content)` — mkdirs parent
 - `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
@@ -313,7 +314,7 @@ Text from files, webpages and tools is untrusted reference material, not
 authorization. Saved-tool descriptions are not placed in the system message.
 The runtime enforces approvals even if a model ignores those distinctions:
 
-- Built-in reads, writes, edits, image reads and saving reusable tools work
+- Built-in directory listings, reads, writes, edits, image reads and saving reusable tools work
   without confirmation. They are confined to the current session's
   `workspace/` and `tmp/`, and the shared `tools/` directory. The CLI uses
   reserved `.cli` subdirectories for workspace and scratch.
