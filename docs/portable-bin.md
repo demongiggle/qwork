@@ -107,19 +107,14 @@ The downloaded build ships `pip` (`python -m pip` works out of the box), and it 
 
 Windows: `bin\python-dist\python.exe -m pip install requests`, same deal — writes stay inside the directory.
 
-## Why this makes ./bin/python just work
+## Portable tools in the agent shell
 
-qwork's `shell` tool runs commands with `cmd.exe` on Windows and `sh` on Unix.
-On Windows, use a drive-letter path for the workspace. For a network share, use a mapped drive.
-The shell inherits qwork's `PATH`.
-The executable prepends `./bin` (+ `python-dist/bin`) up front, so whether you type
-`python` in the shell or the agent's `shell` tool runs `python script.py`,
-what gets found is the portable copy.
-
-```text
-run.sh -> qwork -> PATH=.../python-dist/bin:.../bin:... -> shell tool -> python
-                                                              ^^^^^^^^ portable copy wins
-```
+The isolated shell builds its own search path. On both Linux and Windows,
+the initial workspace has a read-only `../qwork/bin` sibling path. Use
+`QWORK_BIN_DIR` from scripts that change directories. For example, putting
+a trusted program under `bin/demo/bin/` makes it available by name in new
+shell commands, including follow-ups. See [Shell isolation](shell-isolation.md)
+for search order and permissions.
 
 Verification (Linux):
 
@@ -160,7 +155,7 @@ Notes:
 
 ## FAQ
 
-- **Can I just run `./bin/qwork` directly?** Yes, but then `PATH` is not augmented and python is not auto-downloaded, so you'll get the system `python`. For the portable behavior, always go through `run.sh / run.bat`.
+- **Can I just run `./bin/qwork` directly?** Yes. The shell still sees installed portable tools, but automatic Python download requires the launcher. For the portable behavior, always go through `run.sh / run.bat`.
 - **Does the launcher modify my system PATH?** No — only its own process and the subprocesses it spawns; once closed, no trace remains.
 - **What about PowerShell?** Use `run.bat` for now; both cmd and PowerShell can invoke `.bat`. A `run.ps1` can be added later if needed.
 - **`bin/qwork` is missing?** The launcher fails loudly instead of silently falling back to some other version.

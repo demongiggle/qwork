@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,7 @@ type Registry struct {
 	historyImages map[string]os.FileInfo
 	preparedImage imageInput
 	sessionID     string
+	binDir        string
 	runtimeDir    string
 	workspace     toolDirectory
 	tmp           toolDirectory
@@ -133,8 +135,10 @@ func New(root string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
+	bin, dist := portablePaths()
 	return &Registry{
-		runtimeDir: portableRuntime(),
+		binDir:     bin,
+		runtimeDir: dist,
 		chats:      workspace,
 		workspace:  workspace,
 		tmp:        tmp,
@@ -188,6 +192,7 @@ func (r *Registry) scoped(sessionID string) (*Registry, error) {
 
 	return &Registry{
 		sessionID:     sessionID,
+		binDir:        r.binDir,
 		runtimeDir:    r.runtimeDir,
 		chats:         r.chats,
 		CheckDocument: r.CheckDocument,
@@ -368,7 +373,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
+		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Portable programs are under ../qwork/bin (QWORK_BIN_DIR) when available. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -756,8 +761,12 @@ func (r *Registry) shell(ctx context.Context, command string) (string, error) {
 	if packages, ok := pipCommand(command); ok {
 		return r.installPackages(ctx, packages)
 	}
-	ctx, cancel := context.WithTimeout(ctx, shellTimeout)
-	defer cancel()
+	// Windows starts the command timer after staging the AppContainer.
+	if runtime.GOOS != "windows" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, shellTimeout)
+		defer cancel()
+	}
 	var output shellOutput
 	err := r.runShell(ctx, command, &output)
 	if ctx.Err() != nil {
@@ -790,6 +799,7 @@ func (r *Registry) Branch(parent, id string) (*Registry, error) {
 	}
 	dirs.tools = r.tools
 	dirs.chats, dirs.CheckDocument = r.chats, r.CheckDocument
+	dirs.binDir = r.binDir
 	dirs.runtimeDir = r.runtimeDir
 	dirs.fileMu = r.fileMu
 	dirs.generator = r.generator

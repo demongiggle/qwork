@@ -21,9 +21,8 @@ import (
 // Each path maps to its digest, or the empty string for a directory.
 type shellTree map[string]string
 
-func scanShellTree(ctx context.Context, root, copyTo *os.Root) (shellTree, error) {
-	tree := shellTree{}
-	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+func walkShellTree(ctx context.Context, root *os.Root, visit func(string, bool) error) error {
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -44,7 +43,14 @@ func scanShellTree(ctx context.Context, root, copyTo *os.Root) (shellTree, error
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		return visit(name, info.IsDir())
+	})
+}
+
+func scanShellTree(ctx context.Context, root, copyTo *os.Root) (shellTree, error) {
+	tree := shellTree{}
+	err := walkShellTree(ctx, root, func(name string, dir bool) error {
+		if dir {
 			tree[name] = ""
 			if copyTo != nil {
 				return copyTo.Mkdir(name, 0700)

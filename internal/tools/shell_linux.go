@@ -100,15 +100,23 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 	for _, path := range []string{"/bin", "/lib", "/lib64", "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/fonts", "/usr/share/fontconfig", "/usr/share/locale", "/usr/share/zoneinfo", "/etc/ld.so.cache", "/etc/fonts", "/etc/localtime"} {
 		args = append(args, "--ro-bind-try", path, path)
 	}
-	path := "/usr/bin:/bin"
+	const bin = "/qwork/bin"
+	if r.binDir != "" {
+		args = append(args, "--ro-bind", r.binDir, bin)
+	}
+	var paths []string
 	if dist != "" {
 		args = append(args, "--ro-bind", dist, "/runtime")
-		path = "/runtime/bin:" + path
+		paths = append(paths, "/runtime/bin")
 	}
 	args = append(args, "--bind", r.workspace.path, "/workspace", "--bind", r.tmp.path, "/tmp", "--ro-bind", r.tools.path, "/tools",
 		"--remount-ro", "/", "--chdir", "/workspace", "--", "/bin/sh", "-c", command)
 	cmd := exec.CommandContext(ctx, bwrap, args...)
-	cmd.Env = []string{"PATH=" + path, "HOME=/tmp", "TMPDIR=/tmp", "TMP=/tmp", "TEMP=/tmp", "QWORK_TOOLS_DIR=/tools", "LANG=C.UTF-8", "PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1", "PIP_DISABLE_PIP_VERSION_CHECK=1"}
+	env, err := r.portableEnv(bin, paths, "/usr/bin", "/bin")
+	if err != nil {
+		return err
+	}
+	cmd.Env = append(env, "HOME=/tmp", "TMPDIR=/tmp", "TMP=/tmp", "TEMP=/tmp", "QWORK_TOOLS_DIR=/tools", "LANG=C.UTF-8", "PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1", "PIP_DISABLE_PIP_VERSION_CHECK=1")
 	if output.pip != nil {
 		output.pip.dir = r.workspace.path
 	} else if dist != "" {

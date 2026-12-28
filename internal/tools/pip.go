@@ -197,6 +197,7 @@ func (r *Registry) installPackages(ctx context.Context, packages []string) (stri
 	if err != nil {
 		return "", err
 	}
+	installer.binDir = "" // The installer needs only Python.
 	installer.runtimeDir = dist
 	args, _ := json.Marshal(packages)
 	for path, data := range map[string][]byte{"install.py": pipRunner, "packages.json": args} {
@@ -212,7 +213,7 @@ func (r *Registry) installPackages(ctx context.Context, packages []string) (stri
 	output := &shellOutput{pip: broker}
 	cmd := "/runtime/bin/python3 -I install.py"
 	if runtime.GOOS == "windows" {
-		cmd = `"..\runtime\python.exe" -I install.py`
+		cmd = `"%QWORK_INSTALL_PYTHON%" -I install.py`
 	}
 	err = installer.runShell(ctx, cmd, output)
 	if broker.err != nil {

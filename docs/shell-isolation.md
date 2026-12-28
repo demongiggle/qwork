@@ -19,7 +19,7 @@ outside the sandbox.
 | Current workspace | Read and write using relative filenames |
 | Current scratch | Read and write using `TMPDIR` |
 | Current turn's saved scripts | Read and execute using `QWORK_TOOLS_DIR` |
-| Standalone Python and required OS runtime | Read and execute |
+| Portable `bin/` and required OS runtime | Read and execute |
 | Other sessions, host home, qwork settings and credentials | No grants, subject to the Windows limitation below |
 
 The CLI now uses `workspace/.cli/` and `tmp/.cli/`. The parent directories also
@@ -39,7 +39,17 @@ The shell gets a small environment with no inherited provider credentials,
 custom PATH entries, proxy settings or agent sockets. For portable Python,
 use a trusted installation under `bin/python-dist/` beside qwork. [PyPI installation](reference.md#python-package-installation) uses a separate
 sandbox and publishes packages to a shared subdirectory without confirmation.
-Normal shells see a read-only runtime.
+Normal shells see the entire portable `bin/` tree read-only, including qwork
+and any update slots. Keep this directory dedicated to trusted software.
+Keep the work root, settings and key files outside it.
+
+From the initial workspace, scripts on both platforms can use `../qwork/bin`
+or read `QWORK_BIN_DIR` for an absolute path valid inside the current shell.
+Use the environment variable after changing directories. The same layout
+applies to CLI sessions, chats and follow-ups. The shell searches portable
+Python first, then the portable bin directory, then each visible package
+directory in name order (its `bin` child first), then system commands.
+Dot-prefixed directories stay off the search path.
 
 ## Linux
 
@@ -53,7 +63,9 @@ policies to make a command work.
 Bubblewrap builds a private mount, PID and network namespace with a minimal
 device tree, private procfs, read-only system binaries, libraries, fonts,
 locale and timezone data. `/workspace` and `/tmp` are the active writable
-mounts. `/tools` and the optional `/runtime` are read-only. A seccomp filter
+mounts. The portable directory appears at `/qwork/bin`. The `/runtime`
+alias for standalone Python remains available. Both are read-only, as is
+`/tools`. A seccomp filter
 blocks socket creation and io_uring setup, including in child processes.
 Local socket pairs are available to libraries. Shell changes to writable
 mounts are immediate, even when a script later fails.
@@ -67,12 +79,30 @@ profile with no network capabilities. It checks the shell token and assigns
 the suspended shell to a kill-on-close job before letting it execute. Only
 the output pipe and null input handles are inherited.
 
-qwork stages regular files in fresh directories with restricted ACLs instead
-of editing permissions on the originals. The runtime copy can be reused for
-the duration of a turn. Windows redirects `TMP` and `TEMP` to a private
+On first shell use, qwork checks the trusted `bin` directory for
+links and adds an inheritable read and execute permission for a Windows
+capability specific to that directory. This requires permission to update the
+directory ACL and may take a few seconds on a large installation. Keep only
+trusted runtime files here. New files inherit this permission. The setup
+does not grant access to all application packages. Each turn uses a private
+directory junction at `..\qwork\bin` pointing to the same installation.
+The separate package installer uses a grant limited to `bin/python-dist`.
+
+All sessions and subsequent launches use Python directly from this directory.
+The permission persists until removed or the directory is deleted. Moving or
+replacing the directory can trigger setup again. Keep the runtime on a local
+ACL-capable volume and allow package changes through the installer.
+
+qwork still stages workspace, scratch and saved tools in fresh directories with
+restricted ACLs. The 30-second command timer starts after staging.
+Staging and copying results back each have a separate five-minute limit.
+Canceling the request also cancels these steps. Windows redirects `TMP` and `TEMP` to a private
 per-command profile. Use `TMPDIR` for scratch shared across commands.
-Allow enough temporary disk space for Python, the
-workspace, scratch and the command's results. After the process tree stops,
+If `dir` reports access denied, use `for %F in (*) do @echo %F` for files
+and `for /d %D in (*) do @echo %D` for directories.
+
+Allow enough temporary disk space for the workspace, scratch and the command's
+results. After the process tree stops,
 qwork checks for conflicting host changes and copies changes back, including
 deletions and output from commands that returned a nonzero exit code. An
 interrupted or timed-out command may lose staged changes. Commits are per

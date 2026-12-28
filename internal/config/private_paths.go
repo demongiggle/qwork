@@ -18,7 +18,7 @@ func (c Config) CheckPrivatePaths(dirs ...string) error {
 	for _, p := range c.ImageGen.Providers {
 		paths = append(paths, p.APIKeyPath)
 	}
-	const message = "keep the configuration and API key files outside workspace, tmp, tools, follow-up directories and python-dist"
+	const message = "keep the configuration and API key files outside workspace, tmp, tools, follow-up directories and the portable bin directory"
 	for i, path := range paths {
 		if strings.TrimSpace(path) == "" {
 			continue

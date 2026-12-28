@@ -42,7 +42,7 @@ func createShellProfile(name string) (*windows.SID, func() error, error) {
 }
 
 // Set protected ACLs only on empty, freshly created staging directories.
-// The original runtime, host settings and user files are never re-permissioned.
+// Host settings and user files are never re-permissioned.
 func restrictStage(path, owner, grants string, writable bool) error {
 	sddl := "D:P(A;OICI;FA;;;" + owner + ")" + grants
 	flags := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
@@ -68,14 +68,14 @@ func restrictStage(path, owner, grants string, writable bool) error {
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, flags, nil, nil, dacl, label)
 }
 
-// Windows SDK SECURITY_CAPABILITIES. The capability list is always empty.
+// Windows SDK SECURITY_CAPABILITIES. Only the optional runtime read capability is used.
 type securityCapabilities struct {
 	sid             *windows.SID
 	capabilities    *windows.SIDAndAttributes
 	count, reserved uint32
 }
 
-func runAppContainer(ctx context.Context, dir, executable, command string, env []string, sid *windows.SID, output *shellOutput) (uint32, error) {
+func runAppContainer(ctx context.Context, dir, executable, command string, env []string, sid, capability *windows.SID, output *shellOutput) (uint32, error) {
 	const securityCaps = 0x20009 // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
 	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
@@ -83,6 +83,11 @@ func runAppContainer(ctx context.Context, dir, executable, command string, env [
 	}
 	defer attrs.Delete()
 	caps := securityCapabilities{sid: sid}
+	if capability != nil {
+		caps.capabilities = &windows.SIDAndAttributes{Sid: capability, Attributes: windows.SE_GROUP_ENABLED}
+		caps.count = 1
+	}
+	defer runtime.KeepAlive(&caps)
 	if err := attrs.Update(securityCaps, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
 		return 0, fmt.Errorf("security capabilities: %w", err)
 	}

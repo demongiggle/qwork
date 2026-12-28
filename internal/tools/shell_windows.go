@@ -8,23 +8,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-const shellCommandDescription = "Windows Command Prompt (cmd.exe) syntax. Use relative workspace paths, %TMPDIR% and %QWORK_TOOLS_DIR%."
+const shellTransferTimeout = 5 * time.Minute
 
-// Share the read-only runtime within a pinned turn, never across sessions.
+const shellCommandDescription = "Windows Command Prompt (cmd.exe) syntax. Use relative workspace paths, %TMPDIR% and %QWORK_TOOLS_DIR%. AppContainer can deny dir. List files with for %F in (*) do @echo %F and folders with for /d %D in (*) do @echo %D."
+
+// Each turn gets its own AppContainer, even when using the shared runtime.
 // Use a random profile so existing network exemptions cannot apply.
 type shellTurn struct {
 	sync.Mutex
 	dir, owner, profile string
 	sid                 *windows.SID
 	remove              func() error
-	packages            os.FileInfo
+	bin, dist           string
+	capability          *windows.SID
 }
 
 func (t *shellTurn) close() {
@@ -64,19 +67,9 @@ func (t *shellTurn) mkdir(name string, writable bool) (string, error) {
 }
 
 func (t *shellTurn) setup(ctx context.Context, r *Registry) (err error) {
-	var current os.FileInfo
-	if r.runtimeDir != "" {
-		current, _ = os.Stat(filepath.Join(r.runtimeDir, "qwork-packages"))
-	}
 	if t.remove != nil {
-		if current == nil && t.packages == nil || current != nil && t.packages != nil && os.SameFile(current, t.packages) {
-			return nil
-		}
-		t.remove()
-		t.remove = nil
-		os.RemoveAll(t.dir)
+		return nil
 	}
-	t.packages = current
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
@@ -112,28 +105,36 @@ func (t *shellTurn) setup(ctx context.Context, r *Registry) (err error) {
 		return err
 	}
 	dist, err := r.runtimePath()
-	if err != nil || dist == "" {
-		return err
-	}
-	if rel, e := filepath.Rel(dist, t.dir); e == nil && filepath.IsLocal(rel) {
-		return errors.New("temporary directory nested in Python runtime")
-	}
-	target, err := t.mkdir("runtime", false)
 	if err != nil {
 		return err
 	}
-	from, err := os.OpenRoot(dist)
+	t.dist = dist
+	shared := r.binDir
+	if shared == "" {
+		shared = dist // Standalone installer and runtime-only fixtures.
+	}
+	if shared == "" {
+		return nil
+	}
+	if rel, e := filepath.Rel(shared, t.dir); e == nil && filepath.IsLocal(rel) {
+		return errors.New("temporary directory nested in portable runtime")
+	}
+	t.capability, err = runtimeCapability(ctx, shared)
+	if err != nil || r.binDir == "" {
+		return err
+	}
+	parent, err := t.mkdir("qwork", false)
 	if err != nil {
 		return err
 	}
-	defer from.Close()
-	to, err := os.OpenRoot(target)
-	if err != nil {
-		return err
+	t.bin = filepath.Join(parent, "bin")
+	if err := linkPortableBin(t.bin, shared); err != nil {
+		return fmt.Errorf("link portable bin: %w", err)
 	}
-	defer to.Close()
-	_, err = scanShellTree(ctx, from, to)
-	return err
+	if dist != "" {
+		t.dist = filepath.Join(t.bin, "python-dist")
+	}
+	return nil
 }
 
 func (r *Registry) runShell(ctx context.Context, command string, output *shellOutput) (err error) {
@@ -144,12 +145,14 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 	}
 	t.Lock()
 	defer t.Unlock()
-	if err := t.setup(ctx, r); err != nil {
-		return fmt.Errorf("%w: Windows AppContainer setup: %v", errNoIsolation, err)
+	stageCtx, cancelStage := context.WithTimeout(ctx, shellTransferTimeout)
+	defer cancelStage()
+	if err := t.setup(stageCtx, r); err != nil {
+		return fmt.Errorf("%w: Windows AppContainer setup: %w", errNoIsolation, err)
 	}
-	// Only staging directories get package ACEs. Validate all session roots
-	// before copying. Never grant access to the launcher, config or host PATH.
-	var publish []func() error
+	// Only staging directories get per-turn package ACEs. The shared bin
+	// capability never grants access to the application root or session data.
+	var publish []func(context.Context) error
 	for _, entry := range []struct {
 		name     string
 		dir      toolDirectory
@@ -175,12 +178,12 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 			return e
 		}
 		defer stage.Close()
-		before, e := scanShellTree(ctx, host, stage)
+		before, e := scanShellTree(stageCtx, host, stage)
 		if e != nil {
-			return fmt.Errorf("%w: staging %s: %v", errNoIsolation, entry.name, e)
+			return fmt.Errorf("%w: staging %s: %w", errNoIsolation, entry.name, e)
 		}
 		if entry.writable {
-			publish = append(publish, func() error { return before.publish(ctx, host, stage) })
+			publish = append(publish, func(ctx context.Context) error { return before.publish(ctx, host, stage) })
 		}
 	}
 	// Windows redirects TMP and TEMP below LOCALAPPDATA for AppContainers.
@@ -203,25 +206,48 @@ func (r *Registry) runShell(ctx context.Context, command string, output *shellOu
 	}
 	shell := filepath.Join(system, "cmd.exe")
 	temp := filepath.Join(t.dir, "tmp")
-	dist := filepath.Join(t.dir, "runtime")
-	path := strings.Join([]string{dist, filepath.Join(dist, "Scripts"), system, win}, ";")
-	env := []string{
-		"APPDATA=" + temp, "COMSPEC=" + shell, "HOME=" + temp, "LOCALAPPDATA=" + profile, "MPLCONFIGDIR=" + temp,
-		"PATH=" + path, "PATHEXT=.COM;.EXE;.BAT;.CMD", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONIOENCODING=utf-8",
-		"PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "QWORK_TOOLS_DIR=" + filepath.Join(t.dir, "tools"),
-		"SystemRoot=" + win, "TEMP=" + temp, "TMP=" + temp, "TMPDIR=" + temp, "USERPROFILE=" + temp, "WINDIR=" + win,
+	var paths []string
+	if t.dist != "" {
+		paths = append(paths, t.dist, filepath.Join(t.dist, "Scripts"))
 	}
+	env, err := r.portableEnv(t.bin, paths, system, win)
+	if err != nil {
+		return err
+	}
+	env = append(env,
+		"APPDATA="+temp, "COMSPEC="+shell, "HOME="+temp, "LOCALAPPDATA="+profile, "MPLCONFIGDIR="+temp,
+		"PATHEXT=.COM;.EXE;.BAT;.CMD", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONIOENCODING=utf-8",
+		"PYTHONNOUSERSITE=1", "PYTHONUTF8=1", "QWORK_TOOLS_DIR="+filepath.Join(t.dir, "tools"),
+		"SystemRoot="+win, "TEMP="+temp, "TMP="+temp, "TMPDIR="+temp, "USERPROFILE="+temp, "WINDIR="+win,
+	)
 	if output.pip != nil {
 		output.pip.dir = filepath.Join(t.dir, "workspace")
-	} else {
-		env = append(env, "PYTHONPATH="+filepath.Join(dist, "qwork-packages"))
+		env = append(env, "QWORK_INSTALL_PYTHON="+filepath.Join(t.dist, "python.exe"))
+	} else if t.dist != "" {
+		env = append(env, "PYTHONPATH="+filepath.Join(t.dist, "qwork-packages"))
 	}
-	code, err := runAppContainer(ctx, filepath.Join(t.dir, "workspace"), shell, command, env, t.sid, output)
+	if err := stageCtx.Err(); err != nil {
+		return fmt.Errorf("Windows shell staging: %w", err)
+	}
+	cancelStage()
+	// The package installer already supplies its own end-to-end deadline.
+	commandCtx := ctx
+	if output.pip == nil {
+		var cancel context.CancelFunc
+		commandCtx, cancel = context.WithTimeout(ctx, shellTimeout)
+		defer cancel()
+	}
+	code, err := runAppContainer(commandCtx, filepath.Join(t.dir, "workspace"), shell, command, env, t.sid, t.capability, output)
+	if commandCtx.Err() != nil {
+		return fmt.Errorf("Windows shell command: %w", commandCtx.Err())
+	}
 	if err != nil {
 		return fmt.Errorf("%w: Windows AppContainer: %v", errNoIsolation, err)
 	}
+	publishCtx, cancelPublish := context.WithTimeout(ctx, shellTransferTimeout)
+	defer cancelPublish()
 	for _, commit := range publish {
-		if err := commit(); err != nil {
+		if err := commit(publishCtx); err != nil {
 			return fmt.Errorf("publishing shell changes: %w", err)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/secretstore"
 	"github.com/DemonGiggle/qwork/internal/vault"
 )
@@ -295,5 +296,53 @@ print(role)
 	udp.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	if _, _, err := udp.ReadFrom(make([]byte, 16)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal("unexpected host UDP delivery", err)
+	}
+}
+
+func TestShellPortableBin(t *testing.T) {
+	base, root := newTestRegistry(t)
+	base.binDir = filepath.Join(root, "installation with spaces", "bin")
+	base.runtimeDir = filepath.Join(base.binDir, "python-dist")
+	if err := base.CheckPrivatePaths(config.Config{Path: filepath.Join(base.binDir, "secret.toml")}); err == nil {
+		t.Fatal("allowed private configuration under bin")
+	}
+	pkg := filepath.Join(base.binDir, "demo", "bin")
+	if err := os.MkdirAll(pkg, 0755); err != nil {
+		t.Fatal(err)
+	}
+	name, script := "portable-probe", "#!/bin/sh\necho found\n"
+	cmd := `cat ../qwork/bin/sample.txt && cat "$QWORK_BIN_DIR/sample.txt" && portable-probe`
+	write := `echo changed > ../qwork/bin/sample.txt`
+	if runtime.GOOS == "windows" {
+		name, script = "portable-probe.cmd", "@echo found\r\n"
+		cmd = `type ..\qwork\bin\sample.txt && type "%QWORK_BIN_DIR%\sample.txt" && portable-probe`
+		write = `echo changed > ..\qwork\bin\sample.txt`
+	}
+	if err := os.WriteFile(filepath.Join(pkg, name), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(base.binDir, "sample.txt")
+	if err := os.WriteFile(file, []byte("shared\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	main, err := base.ForSession("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, err := base.Branch(filepath.Join(root, ".qwork", "branches", "main"), "follow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Registry{main, branch} {
+		out, err := r.shell(t.Context(), cmd)
+		if err != nil || strings.Join(strings.Fields(out), " ") != "shared shared found" {
+			t.Fatalf("portable bin: %q %v", out, err)
+		}
+		if _, err := r.shell(t.Context(), write); err == nil {
+			t.Fatal("portable bin writable")
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != "shared\n" {
+			t.Fatalf("host file changed: %q %v", got, err)
+		}
 	}
 }
