@@ -306,11 +306,20 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 		if guarded {
 			msgs[0].Content += "\n\n" + guardPolicy
 		}
+		var hasListDir, hasPipInstall bool
 		for _, tool := range schemas {
-			if tool.Name == "list_directory" {
-				msgs[0].Content += "\nUse list_directory to inspect folders. Do not use shell dir or ls for directory listings."
-				break
+			switch tool.Name {
+			case "list_directory":
+				hasListDir = true
+			case "pip_install":
+				hasPipInstall = true
 			}
+		}
+		if hasListDir {
+			msgs[0].Content += "\nUse list_directory to inspect folders. Do not use shell dir or ls for directory listings."
+		}
+		if hasPipInstall {
+			msgs[0].Content += "\nThe shell is offline; when Python needs a missing third-party package, call pip_install to install it from PyPI (runs automatically without approval) instead of giving up or running pip in shell."
 		}
 		wsDir := ""
 		tmpDir := ""

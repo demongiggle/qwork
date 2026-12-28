@@ -248,15 +248,50 @@ func syntheticWheel(t *testing.T, name, source, requires string) []byte {
 
 func TestPipInput(t *testing.T) {
 	r := shellRegistry(t)
-	for _, s := range []string{"-r", "--index-url", "file:///tmp/a", "../repo", "abc;pwd", "git+https://example.org/repo"} {
-		if _, err := r.installPackages(t.Context(), []string{s}); err == nil || !strings.Contains(err.Error(), "without paths") {
+	for _, s := range []string{"-r", "--index-url", "file:///tmp/a", "../repo", "abc;pwd", "git+https://example.org/repo", "&&", ""} {
+		if _, err := r.installPackages(t.Context(), []string{s}); err == nil || !strings.Contains(err.Error(), "without paths") || !strings.Contains(err.Error(), "pip_install") {
 			t.Fatal(s, err)
 		}
 	}
-	for _, cmd := range []string{"pip install pandas requests>=2", "python -m pip install -U pandas requests>=2", "pip3 install pandas requests>=2"} {
+	for _, cmd := range []string{
+		"pip install pandas requests>=2",
+		"python -m pip install -U pandas requests>=2",
+		"pip3 install pandas requests>=2",
+		`python3 -m pip install -q --no-cache-dir "pandas" 'requests>=2'`,
+		`/runtime/bin/python3 -m pip --disable-pip-version-check install --break-system-packages --user pandas requests>=2 -U`,
+		"python3.12 -m pip install -qU pandas requests>=2",
+		"pip3.12 install pandas requests>=2",
+		"python.exe -m pip install pandas requests>=2",
+		"/runtime/bin/pip3 install pandas requests>=2",
+	} {
 		if args, ok := pipCommand(cmd); !ok || strings.Join(args, " ") != "pandas requests>=2" {
-			t.Fatal(cmd)
+			t.Fatalf("%q -> %q %v", cmd, args, ok)
 		}
+	}
+	for _, cmd := range []string{
+		"pip list",
+		"python3 -m pip freeze",
+		"./pip install pandas",
+		"./python3 -m pip install pandas",
+		"python3 -c 'import pandas'",
+	} {
+		if args, ok := pipCommand(cmd); ok {
+			t.Fatalf("%q should not match pipCommand, got %q", cmd, args)
+		}
+	}
+	// Chained commands and unsupported flags still route into installPackages so the model gets a pip_install hint.
+	for _, cmd := range []string{
+		"pip install pandas && python3 script.py",
+		"pip install -r requirements.txt",
+		"pip install --index-url https://example.org/simple pandas",
+	} {
+		if _, err := r.shell(t.Context(), cmd); err == nil || !strings.Contains(err.Error(), "pip_install") {
+			t.Fatalf("%q: expected pip_install hint, got %v", cmd, err)
+		}
+	}
+	r.ToggleTool("pip_install", false)
+	if _, err := r.shell(t.Context(), "pip install pandas"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("expected disabled error, got %v", err)
 	}
 }
 

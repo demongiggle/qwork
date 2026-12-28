@@ -30,17 +30,86 @@ var indexURL = regexp.MustCompile(`^https://pypi\.org/simple/[a-z0-9][a-z0-9-]*/
 
 func pipCommand(command string) ([]string, bool) {
 	args := strings.Fields(command)
-	if len(args) >= 3 && (args[0] == "python" || args[0] == "python3") && args[1] == "-m" {
+	if len(args) >= 3 && isPythonBin(args[0]) && args[1] == "-m" {
 		args = args[2:]
 	}
-	if len(args) < 2 || (args[0] != "pip" && args[0] != "pip3") || args[1] != "install" {
+	if len(args) == 0 || !isPipBin(args[0]) {
 		return nil, false
 	}
-	args = args[2:]
-	if len(args) > 0 && (args[0] == "-U" || args[0] == "--upgrade") {
+	args = args[1:]
+	for len(args) > 0 && isHarmlessPipGlobalFlag(args[0]) {
 		args = args[1:]
 	}
-	return args, true
+	if len(args) == 0 || args[0] != "install" {
+		return nil, false
+	}
+	var packages []string
+	for _, arg := range args[1:] {
+		if isHarmlessPipInstallFlag(arg) {
+			continue
+		}
+		packages = append(packages, unquotePipArg(arg))
+	}
+	return packages, true
+}
+
+func isPythonBin(arg string) bool {
+	name := stripRuntimeBin(arg)
+	return name == "python" || name == "python3" || isVersionedBin(name, "python3.")
+}
+
+func isPipBin(arg string) bool {
+	name := stripRuntimeBin(arg)
+	return name == "pip" || name == "pip3" || isVersionedBin(name, "pip3.")
+}
+
+func stripRuntimeBin(arg string) string {
+	arg = strings.TrimPrefix(arg, "/runtime/bin/")
+	if strings.ContainsAny(arg, `/\`) {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(arg), ".exe")
+}
+
+func isVersionedBin(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isHarmlessPipGlobalFlag(arg string) bool {
+	switch arg {
+	case "-q", "-qq", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--isolated":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHarmlessPipInstallFlag(arg string) bool {
+	if isHarmlessPipGlobalFlag(arg) {
+		return true
+	}
+	switch arg {
+	case "-U", "--upgrade", "-qU", "-Uq", "--break-system-packages", "--user":
+		return true
+	default:
+		return false
+	}
+}
+
+func unquotePipArg(arg string) string {
+	if len(arg) >= 2 && ((arg[0] == '"' && arg[len(arg)-1] == '"') || (arg[0] == '\'' && arg[len(arg)-1] == '\'')) {
+		return arg[1 : len(arg)-1]
+	}
+	return arg
 }
 
 // The installer runs in an empty sandbox. Requests travel over its output
@@ -164,12 +233,15 @@ func (b *pipBroker) register(data []byte) error {
 }
 
 func (r *Registry) installPackages(ctx context.Context, packages []string) (string, error) {
-	if r.sessionID == "" || !r.ToolEnabled("pip_install") || len(packages) == 0 {
+	if !r.ToolEnabled("pip_install") {
+		return "", errors.New("pip_install is disabled")
+	}
+	if r.sessionID == "" || len(packages) == 0 {
 		return "", errors.New("pip_install requires a session and PyPI package names")
 	}
 	for _, s := range packages {
 		if len(s) > 256 || !requirement.MatchString(s) || strings.Contains(s, "..") {
-			return "", errors.New("use PyPI names with optional version constraints, without paths, URLs or pip flags")
+			return "", errors.New("use the pip_install tool with PyPI names and optional version constraints, without paths, URLs, shell syntax or unsupported pip flags")
 		}
 	}
 	dist, err := r.runtimePath()

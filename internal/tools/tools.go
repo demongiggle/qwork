@@ -383,7 +383,7 @@ func (r *Registry) Schemas() []llm.Tool {
 			},
 			"required": []string{"path", "old_text", "new_text"},
 		}},
-		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Portable programs are under ../qwork/bin (QWORK_BIN_DIR) when available. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
+		{Name: "shell", Description: "Run offline in the isolated workspace. Use relative paths, TMPDIR and read-only QWORK_TOOLS_DIR. Portable programs are under ../qwork/bin (QWORK_BIN_DIR) when available. Use pip_install when available to install missing Python packages from PyPI. Do not use host paths. Returns truncated combined output.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command": strParam(shellCommandDescription),
@@ -439,7 +439,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		}},
 	}
 	schemas = append(schemas, accessSchemas()...)
-	schemas = append(schemas, llm.Tool{Name: "pip_install", Description: "Install PyPI packages and dependencies in the shared portable Python runtime across all sessions. Use for user-requested tasks only. No approval prompt.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"packages": strArrayParam("One or more PyPI package names, optionally with extras and version constraints, e.g. pandas, requests>=2, openpyxl==3.1.5.")}, "required": []string{"packages"}, "additionalProperties": false}})
+	schemas = append(schemas, llm.Tool{Name: "pip_install", Description: "Install missing Python packages and dependencies from PyPI into the shared portable Python runtime across all sessions. Use whenever a user task needs a third-party Python library (for example after ModuleNotFoundError), because shell is offline. Runs automatically with no approval prompt.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"packages": strArrayParam("One or more PyPI package names, optionally with extras and version constraints, e.g. pandas, requests>=2, openpyxl==3.1.5.")}, "required": []string{"packages"}, "additionalProperties": false}})
 	// Local generators need no provider configuration. Each has its own toggle.
 	schemas = append(schemas, svgToolSchema(), docxToolSchema(), editDOCXSchema())
 	if r.artifacts != nil {

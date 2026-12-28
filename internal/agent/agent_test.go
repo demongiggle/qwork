@@ -514,3 +514,15 @@ func TestListDirectoryGuidanceTracksEnabledTools(t *testing.T) {
 		tools.schemas = nil
 	}
 }
+
+func TestPipInstallGuidanceTracksEnabledTools(t *testing.T) {
+	tools := &stubToolset{schemas: []llm.Tool{testTool("pip_install")}}
+	a := New(&scriptProvider{}, "test", tools, nil, 1, "")
+	for _, enabled := range []bool{true, false} {
+		req := a.buildRequest(&redactionCache{})
+		if strings.Contains(req.Messages[0].Content, "pip_install") != enabled {
+			t.Fatalf("unexpected pip_install guidance for enabled=%v", enabled)
+		}
+		tools.schemas = nil
+	}
+}
