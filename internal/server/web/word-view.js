@@ -1,11 +1,130 @@
 // Mammoth owns content, lists, links and images. Apply a narrow subset of
 // WordprocessingML formatting to matching sanitized text, never raw XML/CSS.
 const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const relNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const wpNS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const aNS = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const svgBlipNS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+const mcNS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const svgNS = "http://www.w3.org/2000/svg";
+const rasterDataURI = /^data:image\/(png|jpeg|gif|webp|bmp);base64,/i;
+const svgDataURI = /^data:image\/svg\+xml;base64,([a-z0-9+/=\s]+)$/i;
+const svgBlockedTags = new Set([
+  "script", "foreignobject", "handler", "listener", "iframe", "embed",
+  "object", "applet", "frame", "frameset", "link", "base", "meta", "audio", "video"
+]);
+const svgBlockedAttrs = new Set(["src", "action", "formaction", "poster", "data", "cite", "background"]);
+const svgAnimTags = new Set(["animate", "set", "animatetransform", "animatemotion"]);
 const child = (node, tag) => Array.from(node?.children || []).find(e => e.namespaceURI === ns && e.localName === tag);
 const attr = (node, key = "val") => node?.getAttributeNS(ns, key);
 const val = (node, tag) => attr(child(node, tag));
 const hex = value => /^[a-f0-9]{6}$/i.test(value) ? "#" + value : "";
 const blocks = "p,h1,h2,h3,h4,h5,h6,li,blockquote,pre";
+
+function toBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function fromBase64(str) {
+  const bin = atob(str.replace(/\s+/g, ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function safeSVGStyle(css) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/@import|expression\s*\(|javascript:|vbscript:|-moz-binding|behavior:|\\/i.test(clean)) return false;
+  const opens = (clean.match(/url\s*\(/gi) || []).length;
+  let closed = 0;
+  for (const [, raw] of clean.matchAll(/url\s*\(([^)]*)\)/gi)) {
+    closed++;
+    const ref = raw.trim().replace(/^["']|["']$/g, "").trim();
+    if (!/^#[^\s]+$/.test(ref)) return false;
+  }
+  return opens === closed;
+}
+
+function sanitizeSVG(source) {
+  if (typeof source !== "string" || !source || source.length > 4 * 1024 * 1024) return "";
+  let text = source.replace(/^\ufeff/, "").trim();
+  if (!text || /<!ENTITY\b/i.test(text) || /<\?xml-stylesheet\b/i.test(text)) return "";
+  text = text.replace(/<!DOCTYPE\s+svg\b[^>[\]]*>/i, "");
+  if (/<!DOCTYPE\b/i.test(text)) return "";
+  const parser = new DOMParser();
+  let doc = parser.parseFromString(text, "image/svg+xml");
+  if (doc.documentElement?.localName === "svg" && !doc.documentElement.namespaceURI) {
+    doc = parser.parseFromString(text.replace(/<svg\b/, `<svg xmlns="${svgNS}"`), "image/svg+xml");
+  }
+  const root = doc.documentElement;
+  if (!root || root.namespaceURI !== svgNS || root.localName !== "svg" ||
+    doc.getElementsByTagNameNS("*", "parsererror").length) return "";
+  let count = 0;
+  const stack = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (++count > 50000) return "";
+    for (const childNode of Array.from(node.childNodes || [])) {
+      if (childNode.nodeType === 7 || childNode.nodeType === 8) {
+        childNode.remove();
+        continue;
+      }
+      if (childNode.nodeType !== 1) continue;
+      const tag = childNode.localName.toLowerCase();
+      if (svgBlockedTags.has(tag)) {
+        childNode.remove();
+        continue;
+      }
+      if (svgAnimTags.has(tag)) {
+        const target = (childNode.getAttribute("attributeName") || "").replace(/\s+/g, "");
+        const vals = ["values", "to", "from", "by"].map(k => childNode.getAttribute(k) || "").join(" ");
+        if (/^(?:xlink:)?href$|^on/i.test(target) || /(?:javascript|vbscript|data):/i.test(vals)) {
+          childNode.remove();
+          continue;
+        }
+      }
+      stack.push(childNode);
+    }
+    const tag = node.localName.toLowerCase();
+    for (const a of Array.from(node.attributes || [])) {
+      const name = a.localName.toLowerCase();
+      const value = a.value.trim();
+      if (name.startsWith("on") || svgBlockedAttrs.has(name)) {
+        node.removeAttributeNode(a);
+      } else if (name === "href") {
+        const ok = /^#[^\s]+$/.test(value) ||
+          (tag === "image" && rasterDataURI.test(value) && /^data:image\/[a-z]+;base64,[a-z0-9+/=\s]+$/i.test(value));
+        if (!ok) node.removeAttributeNode(a);
+      } else if (name === "style" || /url\s*\(/i.test(value)) {
+        if (!safeSVGStyle(value)) node.removeAttributeNode(a);
+      }
+    }
+    if (tag === "style" && !safeSVGStyle(node.textContent || "")) {
+      node.remove();
+    }
+  }
+  if (!root.prefix && !root.getAttribute("xmlns")) root.setAttribute("xmlns", svgNS);
+  const vb = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const hasVB = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0;
+  const absLen = v => /^\s*\d+(?:\.\d+)?(?:px|pt|pc|in|cm|mm)?\s*$/i.test(v || "") && parseFloat(v) > 0;
+  const pxLen = v => {
+    const m = (v || "").trim().match(/^(\d+(?:\.\d+)?)(?:px)?$/i);
+    return m && Number(m[1]) > 0 ? Number(m[1]) : 0;
+  };
+  if (hasVB) {
+    if (!absLen(root.getAttribute("width"))) root.setAttribute("width", String(vb[2]));
+    if (!absLen(root.getAttribute("height"))) root.setAttribute("height", String(vb[3]));
+  } else {
+    const w = pxLen(root.getAttribute("width")), h = pxLen(root.getAttribute("height"));
+    if (w && h) root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  }
+  const xml = new XMLSerializer().serializeToString(root);
+  return "data:image/svg+xml;base64," + toBase64(new TextEncoder().encode(xml));
+}
 
 function parse(xml) {
   if (!xml || /<!DOCTYPE/i.test(xml)) return;
@@ -81,9 +200,62 @@ function formatRuns(nodes, paragraph, styles) {
   }
 }
 
-function applyLayout(fragment, layout, page) {
+function choiceState(node, stop) {
+  for (let cur = node.parentElement; cur && cur !== stop; cur = cur.parentElement) {
+    if (cur.namespaceURI === mcNS && cur.localName === "Choice") {
+      const alt = cur.parentElement;
+      if (alt?.namespaceURI === mcNS && alt.localName === "AlternateContent") {
+        const fallback = Array.from(alt.children || []).find(e => e.namespaceURI === mcNS && e.localName === "Fallback");
+        return fallback && fallback.getElementsByTagNameNS("*", "imagedata").length ? "skip" : "choice";
+      }
+    }
+  }
+  return "";
+}
+
+function applyDrawings(el, p, svgs, svgCache, sanitized) {
+  const imgs = Array.from(el.querySelectorAll("img"));
+  let imgIndex = 0;
+  const resolveSVG = id => {
+    if (!id || !svgs?.[id]) return "";
+    if (!svgCache.has(id)) {
+      const clean = sanitizeSVG(svgs[id]);
+      svgCache.set(id, clean);
+      if (clean) sanitized.add(clean);
+    }
+    return svgCache.get(id);
+  };
+  for (const drawing of p.getElementsByTagNameNS(ns, "drawing")) {
+    const state = choiceState(drawing, p);
+    if (state === "skip") continue;
+    const extent = drawing.getElementsByTagNameNS(wpNS, "extent")[0];
+    const docPr = drawing.getElementsByTagNameNS(wpNS, "docPr")[0];
+    const width = Number(extent?.getAttribute("cx")) / 9525;
+    for (const blip of drawing.getElementsByTagNameNS(aNS, "blip")) {
+      const hasMain = Boolean(blip.getAttributeNS(relNS, "embed") || blip.getAttributeNS(relNS, "link"));
+      const svgBlip = blip.getElementsByTagNameNS(svgBlipNS, "svgBlip")[0];
+      const svgSrc = resolveSVG(svgBlip?.getAttributeNS(relNS, "embed"));
+      let img;
+      if (hasMain && state !== "choice" && imgs[imgIndex]) {
+        img = imgs[imgIndex++];
+        if (svgSrc) img.setAttribute("src", svgSrc);
+      } else if (svgSrc) {
+        img = document.createElement("img");
+        img.setAttribute("src", svgSrc);
+        const alt = docPr?.getAttribute("descr") || docPr?.getAttribute("title") || "";
+        if (alt) img.setAttribute("alt", alt);
+        if (imgs[imgIndex]) imgs[imgIndex].before(img);
+        else el.append(img);
+      }
+      if (img && width > 0 && width <= 8000) img.style.width = width + "px";
+    }
+  }
+}
+
+function applyLayout(fragment, layout, page, sanitized = new Set()) {
   const doc = parse(layout?.document);
   if (!doc) return;
+  const svgCache = new Map();
   const styles = new Map();
   const defs = parse(layout.styles);
   let normal;
@@ -146,11 +318,7 @@ function applyLayout(fragment, layout, page) {
       }
       if (n > 0 && n <= 5000 && attr(width, "type") === "pct") cell.style.width = n / 50 + "%";
     }
-    const extents = p.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "extent");
-    el.querySelectorAll("img").forEach((img, i) => {
-      const width = Number(extents[i]?.getAttribute("cx")) / 9525;
-      if (width > 0 && width <= 8000) img.style.width = width + "px";
-    });
+    applyDrawings(el, p, layout.svgs, svgCache, sanitized);
   }
 }
 
@@ -263,12 +431,25 @@ export async function wordView(stage, {html, layout}) {
   for (const el of content.querySelectorAll("[class]")) {
     if (!/^(word-title|word-subtitle|word-break)$/.test(el.className)) el.removeAttribute("class");
   }
-  for (const img of content.querySelectorAll("img")) {
-    if (!/^data:image\/(png|jpeg|gif|webp);base64,/i.test(img.getAttribute("src"))) img.remove();
-  }
+  const sanitized = new Set();
   const article = document.createElement("article");
   const page = {width:794, height:1123, padding:"72px"};
-  applyLayout(content, layout, page);
+  applyLayout(content, layout, page, sanitized);
+  for (const img of content.querySelectorAll("img")) {
+    const src = img.getAttribute("src") || "";
+    if (rasterDataURI.test(src) || sanitized.has(src)) continue;
+    const m = src.match(svgDataURI);
+    if (m) {
+      let clean = "";
+      try { clean = sanitizeSVG(new TextDecoder().decode(fromBase64(m[1]))); } catch { /* Invalid base64/SVG. */ }
+      if (clean) {
+        img.setAttribute("src", clean);
+        sanitized.add(clean);
+        continue;
+      }
+    }
+    img.remove();
+  }
   paginate(article, content, page);
   await Promise.all(Array.from(article.querySelectorAll("img"), img => img.decode().catch(() => {})));
   stage.replaceChildren(article);

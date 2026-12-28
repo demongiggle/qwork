@@ -14,7 +14,8 @@ function checkArchive(buffer, word) {
     if (total > buffer.byteLength * 1000) throw Error();
     const name = new TextDecoder().decode(new Uint8Array(buffer, offset + 46, u16(offset + 28)));
     if (name === (word ? "word/document.xml" : "xl/workbook.xml")) found = true;
-    if (word && (name === "word/document.xml" || name === "word/styles.xml")) {
+    if (word && (name === "word/document.xml" || name === "word/styles.xml" ||
+      name === "word/_rels/document.xml.rels" || name.startsWith("word/media/") || /\.svg$/i.test(name))) {
       layout[name] = {offset:u32(offset + 42), compressed:u32(offset + 20), size:u32(offset + 24), method:u16(offset + 10)};
     }
     offset += 46 + u16(offset + 28) + u16(offset + 30) + u16(offset + 32);
@@ -51,7 +52,39 @@ async function wordLayout(buffer, entries) {
   }
   try {
     const document = await read(entries["word/document.xml"]);
-    if (document) return {document, styles:await read(entries["word/styles.xml"] || {})};
+    if (!document) return;
+    const layout = {document, styles:await read(entries["word/styles.xml"] || {})};
+    if (document.includes("svgBlip") && entries["word/_rels/document.xml.rels"]) {
+      const rels = await read(entries["word/_rels/document.xml.rels"]);
+      const targets = new Map();
+      for (const tag of rels?.match(/<(?:\w+:)?Relationship\s[^>]*>/g) || []) {
+        const id = attr(tag, "Id"), target = attr(tag, "Target");
+        if (!id || !target || attr(tag, "TargetMode") === "External" || /[:\\]|^\/\//.test(target)) continue;
+        const resolved = new URL(target, "https://archive.invalid/word/document.xml").pathname.slice(1);
+        targets.set(id, resolved);
+      }
+      const svgs = {};
+      let budget = 16 * 1024 * 1024;
+      for (const tag of document.match(/<(?:\w+:)?svgBlip\b[^>]*>/g) || []) {
+        const id = tag.match(/\s(?:\w+:)?embed=["']([^"']+)["']/)?.[1];
+        if (!id || svgs[id]) continue;
+        const raw = targets.get(id);
+        if (!raw) continue;
+        let path = raw;
+        if (!entries[path]) {
+          try { path = decodeURIComponent(raw); } catch { continue; }
+        }
+        const entry = entries[path];
+        if (!entry || entry.size > budget) continue;
+        const svg = await read(entry);
+        if (svg) {
+          svgs[id] = svg;
+          budget -= entry.size;
+        }
+      }
+      if (Object.keys(svgs).length) layout.svgs = svgs;
+    }
+    return layout;
   } catch { /* Layout is optional. */ }
 }
 
@@ -230,6 +263,35 @@ async function workbook(buffer) {
   return {sheets, parts};
 }
 
+function toBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function detectImageType(bytes, contentType) {
+  if (!bytes?.length) return "";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return "image/gif";
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return "image/bmp";
+  if (bytes.length <= 4 * 1024 * 1024) {
+    const head = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 1024)))
+      .replace(/^\ufeff/, "")
+      .replace(/^(?:\s|<!--[\s\S]*?-->|<\?xml\b[\s\S]*?\?>|<!DOCTYPE\s+svg\b[^>[\]]*>)+/i, "");
+    if (/^<(?:\w+:)?svg(?:\s|>|\/)/i.test(head) || (/^image\/svg\+xml$/i.test(contentType || "") && head.startsWith("<"))) {
+      return "image/svg+xml";
+    }
+  }
+  return "";
+}
+
 onmessage = async ({data:{buffer, word}}) => {
   try {
     const entries = checkArchive(buffer, word);
@@ -241,8 +303,11 @@ onmessage = async ({data:{buffer, word}}) => {
         "p[style-name='Title'] => h1.word-title:fresh", "p[style-name='Subtitle'] => p.word-subtitle:fresh",
         "u => u", "strike => s", "br[type='page'] => br.word-break"],
       convertImage:mammoth.images.imgElement(async image => {
-        if (!/^image\/(png|jpeg|gif|webp)$/.test(image.contentType)) return {};
-        return {src:"data:" + image.contentType + ";base64," + await image.readAsBase64String()};
+        const raw = await image.readAsArrayBuffer();
+        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+        const type = detectImageType(bytes, image.contentType);
+        if (!type) return {};
+        return {src:"data:" + type + ";base64," + toBase64(bytes)};
       })
     });
     postMessage({html:result.value, layout:await wordLayout(buffer, entries)});
