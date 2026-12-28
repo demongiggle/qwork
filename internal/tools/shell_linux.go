@@ -36,20 +36,20 @@ func shellFilter() (*os.File, error) {
 		ret   = unix.BPF_RET | unix.BPF_K
 	)
 	filter := []unix.SockFilter{
-		{Code: load, K: 4},                                                     // seccomp_data.arch
-		{Code: equal, K: arch, Jf: 10},                                         // wrong arch -> EPERM
-		{Code: load, K: 0},                                                     // seccomp_data.nr
-		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xbfffffff},        // mask x32 bit
-		{Code: equal, K: unix.SYS_SOCKET, Jt: 7},                               // socket -> EPERM
-		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 6},                       // io_uring_setup -> EPERM
-		{Code: equal, K: unix.SYS_UNSHARE, Jt: 5},                              // unshare -> EPERM
-		{Code: equal, K: unix.SYS_CLONE3, Jt: 5},                               // clone3 -> ENOSYS (fallback to clone)
-		{Code: equal, K: unix.SYS_CLONE, Jf: 2},                                // non-clone -> ALLOW
-		{Code: load, K: 16},                                                    // seccomp_data.args[0] low 32 bits (LE)
-		{Code: jset, K: unix.CLONE_NEWUSER, Jt: 1},                             // clone(CLONE_NEWUSER) -> EPERM
-		{Code: ret, K: unix.SECCOMP_RET_ALLOW},                                 // ALLOW
-		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},            // EPERM
-		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},           // ENOSYS
+		{Code: load, K: 4},             // seccomp_data.arch
+		{Code: equal, K: arch, Jf: 10}, // wrong arch -> EPERM
+		{Code: load, K: 0},             // seccomp_data.nr
+		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xbfffffff}, // mask x32 bit
+		{Code: equal, K: unix.SYS_SOCKET, Jt: 7},                        // socket -> EPERM
+		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 6},                // io_uring_setup -> EPERM
+		{Code: equal, K: unix.SYS_UNSHARE, Jt: 5},                       // unshare -> EPERM
+		{Code: equal, K: unix.SYS_CLONE3, Jt: 5},                        // clone3 -> ENOSYS (fallback to clone)
+		{Code: equal, K: unix.SYS_CLONE, Jf: 2},                         // non-clone -> ALLOW
+		{Code: load, K: 16},                                             // seccomp_data.args[0] low 32 bits (LE)
+		{Code: jset, K: unix.CLONE_NEWUSER, Jt: 1},                      // clone(CLONE_NEWUSER) -> EPERM
+		{Code: ret, K: unix.SECCOMP_RET_ALLOW},                          // ALLOW
+		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},     // EPERM
+		{Code: ret, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},    // ENOSYS
 	}
 	fd, err := unix.MemfdCreate("qwork-seccomp", unix.MFD_CLOEXEC)
 	if err != nil {
