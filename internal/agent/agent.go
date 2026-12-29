@@ -35,14 +35,15 @@ const maxIdenticalToolCalls = 3
 
 // Agent owns the conversation and the turn loop.
 type Agent struct {
-	provider       llm.Provider
-	model          string
-	thinkingLevel  string
-	secretReplacer *strings.Replacer
-	onThinking     func()
-	approveTool    ToolApprover
-	tools          Toolset
-	out            io.Writer
+	provider        llm.Provider
+	model           string
+	thinkingLevel   string
+	secretReplacer  *strings.Replacer
+	onToolArguments llm.ToolArgumentsCallback
+	onThinking      func()
+	approveTool     ToolApprover
+	tools           Toolset
+	out             io.Writer
 
 	system   string
 	messages []llm.Message
@@ -70,6 +71,8 @@ func (a *Agent) SetLogger(l *qlog.Logger) { a.log = l }
 
 // SetThinkingLevel sets the request hint for every model call made by this agent.
 func (a *Agent) SetThinkingLevel(level string) { a.thinkingLevel = level }
+
+func (a *Agent) SetToolArgumentsObserver(f llm.ToolArgumentsCallback) { a.onToolArguments = f }
 
 // SetThinkingObserver reports the first reasoning chunk of each model call.
 func (a *Agent) SetThinkingObserver(f func()) { a.onThinking = f }
@@ -381,12 +384,13 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 		}
 	}
 	return llm.Request{
-		Model:          a.model,
-		ThinkingLevel:  a.thinkingLevel,
-		OnThinking:     a.onThinking,
-		PromptCacheKey: a.chatCacheKey(a.provider.Name(), a.model),
-		Messages:       msgs,
-		Tools:          schemas,
+		Model:           a.model,
+		ThinkingLevel:   a.thinkingLevel,
+		OnThinking:      a.onThinking,
+		OnToolArguments: a.onToolArguments,
+		PromptCacheKey:  a.chatCacheKey(a.provider.Name(), a.model),
+		Messages:        msgs,
+		Tools:           schemas,
 	}
 }
 

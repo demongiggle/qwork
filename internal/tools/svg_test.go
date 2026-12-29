@@ -192,3 +192,18 @@ func TestGenerateSVGNeedsNoApprovalGate(t *testing.T) {
 		t.Fatal("generate_svg is local text output and must not enter the paid-image approval path")
 	}
 }
+
+func TestSVGPreview(t *testing.T) {
+	const prefix = `{"filename":"chart.svg","svg":"<svg xmlns=\"http://www.w3.org/2000/svg\"><g>`
+	const want = `<svg xmlns="http://www.w3.org/2000/svg"><g><rect/></g></svg>`
+	for _, suffix := range []string{`<rect/>`, `<rect/><path d=\"M10 20`, `<rect/><text><tspan>abc</tspan>`, `<rect/>\u00`, `\u003crect/\u003e\`, `<rect/></g></svg>","filename":"x.svg"}`} {
+		if got := SVGPreview(prefix + suffix); got != want {
+			t.Errorf("suffix %q: got %q", suffix, got)
+		}
+	}
+	for _, suffix := range []string{`<path d=\"M0`, `<script/>`, `<g onload=\"bad()\"><rect/>`, `<image href=\"https://example.com\"/>`, `<rect></circle>`, `<style>@import 'bad';</style>`} {
+		if got := SVGPreview(prefix + suffix); got != "" {
+			t.Errorf("unexpected preview %q", got)
+		}
+	}
+}

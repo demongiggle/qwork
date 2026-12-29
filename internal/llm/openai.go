@@ -202,7 +202,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request, onText Str
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 			defer resp.Body.Close()
-			return readOpenAIStream(resp.Body, onText)
+			return readOpenAIStream(resp.Body, onText, req.OnToolArguments)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))

@@ -128,3 +128,66 @@ func TestOllamaErrors(t *testing.T) {
 		t.Fatal("default baseURL not applied")
 	}
 }
+
+func TestOllamaSVGStream(t *testing.T) {
+	const start = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/>"
+	const end = "<circle/></svg>"
+	var emitted strings.Builder
+	var partial string
+	stream := ollamaSVGStream{text: func(d string) { emitted.WriteString(d) }, observe: func(id, name, args string) {
+		if id == "" || name != "generate_svg" {
+			t.Fatal(id, name)
+		}
+		partial = args
+	}}
+	chunks := []string{"\n``", "`qwork", "-svg test.svg\n", start, end, "\n```"}
+	for _, chunk := range chunks[:4] {
+		stream.write(chunk)
+	}
+	if !strings.Contains(partial, "rect") || strings.Contains(partial, "circle") || emitted.Len() != 0 {
+		t.Fatal(partial, emitted.String())
+	}
+	for _, chunk := range chunks[4:] {
+		stream.write(chunk)
+	}
+	msg := Message{Content: strings.Join(chunks, "")}
+	stream.finish(&msg)
+	if len(msg.ToolCalls) != 1 || msg.Content != "" || emitted.Len() != 0 {
+		t.Fatal(msg)
+	}
+	var args map[string]string
+	if json.Unmarshal(msg.ToolCalls[0].Arguments, &args) != nil || args["svg"] != start+end || args["filename"] != "test.svg" {
+		t.Fatal(args)
+	}
+	for _, content := range []string{"```svg\n<svg/>\n```", "hello", "``", ollamaSVGMarker + " test.svg\n<svg/>"} {
+		emitted.Reset()
+		s := ollamaSVGStream{text: stream.text, observe: stream.observe}
+		for _, r := range content {
+			s.write(string(r))
+		}
+		m := Message{Content: content}
+		s.finish(&m)
+		if len(m.ToolCalls) != 0 || emitted.String() != content {
+			t.Fatal(content, emitted.String())
+		}
+	}
+}
+
+func TestOllamaSVGWebRequest(t *testing.T) {
+	const content = ollamaSVGMarker + " diagram.svg\n<svg><rect/></svg>\n```"
+	data, _ := json.Marshal(map[string]any{"message": map[string]string{"content": content}, "done": true})
+	srv := ollamaServer(t, string(data), 200, func(t *testing.T, r *http.Request, body map[string]any) {
+		messages := body["messages"].([]any)
+		system := messages[0].(map[string]any)["content"].(string)
+		if !strings.Contains(system, ollamaSVGMarker) || body["tools"] != nil {
+			t.Errorf("unexpected SVG request: %v", body)
+		}
+	})
+	defer srv.Close()
+	var observed bool
+	req := Request{Model: "test", Messages: []Message{{Role: "system", Content: "test"}}, Tools: []Tool{{Name: "generate_svg"}}, OnToolArguments: func(id, name, args string) { observed = strings.Contains(args, "rect") }}
+	resp, err := NewOllama(srv.URL).Complete(context.Background(), req, func(delta string) { t.Errorf("leaked markup %q", delta) })
+	if err != nil || !observed || len(resp.Message.ToolCalls) != 1 || resp.Message.ToolCalls[0].Name != "generate_svg" {
+		t.Fatalf("result %+v, err %v", resp, err)
+	}
+}

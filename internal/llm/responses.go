@@ -234,6 +234,7 @@ func (e *ResponsesFailedError) Error() string {
 }
 
 type responsesEventParser struct {
+	onArgs          ToolArgumentsCallback
 	onText          StreamCallback
 	result          Message
 	accumulated     *Usage
@@ -247,8 +248,9 @@ type responsesEventParser struct {
 	refusalBytes    map[responsesContentIndex]int
 }
 
-func newResponsesEventParser(onText StreamCallback) *responsesEventParser {
+func newResponsesEventParser(onText StreamCallback, onArgs ToolArgumentsCallback) *responsesEventParser {
 	return &responsesEventParser{
+		onArgs:       onArgs,
 		onText:       onText,
 		result:       Message{Role: "assistant"},
 		accumulated:  &Usage{},
@@ -457,6 +459,9 @@ func (p *responsesEventParser) feed(data []byte) (terminal bool, err error) {
 	case "response.function_call_arguments.delta":
 		part := p.partials.resolve(outputIndex, event.ItemID, event.CallID)
 		part.streamed += event.Delta
+		if p.onArgs != nil {
+			p.onArgs(part.id, part.name, part.streamed)
+		}
 	case "response.function_call_arguments.done":
 		args := event.Arguments
 		if args == "" {
@@ -506,8 +511,8 @@ func (p *responsesEventParser) finish() (Response, error) {
 	return resp, p.argumentsErr
 }
 
-func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, error) {
-	parser := newResponsesEventParser(onText)
+func parseResponsesStream(reader io.Reader, onText StreamCallback, onArgs ToolArgumentsCallback) (Response, error) {
+	parser := newResponsesEventParser(onText, onArgs)
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {

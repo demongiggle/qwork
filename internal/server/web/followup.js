@@ -421,6 +421,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     let live = null;
     let text = "";
     let frame = 0;
+    const svgPreviews = toolUI.createSVGPreviews?.(messages, waiting);
     const activeTools = [];
     let buffer = "";
 
@@ -492,6 +493,11 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;
           }
+          if (part.svg_preview) {
+            svgPreviews?.update(part.svg_preview);
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+            continue;
+          }
           if (part.tool_start) {
             globalThis.qworkActivity?.("tool_start", {run: turn, tool: part.tool_start});
             finishBubble();
@@ -513,6 +519,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           }
           if (part.tool_end) {
             globalThis.qworkActivity?.("tool_end", {run: turn, tool: part.tool_end});
+            svgPreviews?.finish(part.tool_end);
             stopTool(part.tool_end.ok ? "done" : "failed", part.tool_end);
             if (!activeTools.length) messages.append(waiting);
             if (pinned) messages.scrollTop = messages.scrollHeight;
@@ -559,6 +566,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       if (!input.value && !tab.steering?.hasPending()) input.value = prompt;
     } finally {
       cancelAnimationFrame(frame);
+      svgPreviews?.clear();
       stopTool("cancelled");
       tab.steering?.close();
       tab.steering = null;

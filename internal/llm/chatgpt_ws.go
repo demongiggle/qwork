@@ -358,7 +358,7 @@ func (t *chatGPTWSTransport) dialFresh(ctx context.Context, creds chatgptoauth.T
 // complete executes one Responses turn over the persistent WebSocket, planning
 // a delta continuation when the request strictly extends the lane's previous
 // turn on the same connection generation.
-func (t *chatGPTWSTransport) complete(ctx context.Context, creds chatgptoauth.Tokens, body map[string]any, laneKey string, onText StreamCallback) (Response, error) {
+func (t *chatGPTWSTransport) complete(ctx context.Context, creds chatgptoauth.Tokens, body map[string]any, laneKey string, onText StreamCallback, onArgs ToolArgumentsCallback) (Response, error) {
 	if err := t.acquire(ctx); err != nil {
 		return Response{}, err
 	}
@@ -411,7 +411,7 @@ func (t *chatGPTWSTransport) complete(ctx context.Context, creds chatgptoauth.To
 			return Response{}, errWSUnavailable
 		}
 
-		resp, parser, wsErr, outcome := t.readResponse(ctx, conn, onText)
+		resp, parser, wsErr, outcome := t.readResponse(ctx, conn, onText, onArgs)
 		switch outcome {
 		case wsOutcomeDone:
 			t.recordLane(resolvedKey, conn.generation, resp.ResponseID, model, toolsHash, configHash, itemHashes, parser.effectiveOutput())
@@ -521,8 +521,8 @@ func (e wsErrorEnvelope) toStatusError(raw []byte) *chatGPTStatusError {
 	}
 }
 
-func (t *chatGPTWSTransport) readResponse(ctx context.Context, conn *chatGPTWSConn, onText StreamCallback) (Response, *responsesEventParser, error, wsReadOutcome) {
-	parser := newResponsesEventParser(onText)
+func (t *chatGPTWSTransport) readResponse(ctx context.Context, conn *chatGPTWSConn, onText StreamCallback, onArgs ToolArgumentsCallback) (Response, *responsesEventParser, error, wsReadOutcome) {
+	parser := newResponsesEventParser(onText, onArgs)
 	receivedEvent := false
 
 	for {

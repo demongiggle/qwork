@@ -52,10 +52,11 @@ type Tool struct {
 
 // Request is what the agent sends to the model each turn.
 type Request struct {
-	OnThinking func() `json:"-"` // Status only, never reasoning text.
-	Model      string
-	Messages   []Message
-	Tools      []Tool
+	OnToolArguments ToolArgumentsCallback `json:"-"`
+	OnThinking      func()                `json:"-"` // Status only, never reasoning text.
+	Model           string
+	Messages        []Message
+	Tools           []Tool
 	// ThinkingLevel optionally overrides the provider default for this turn.
 	// Empty = use provider default. Values: off/minimal/low/medium/high/xhigh.
 	ThinkingLevel string
@@ -146,6 +147,10 @@ type ToolResult struct {
 	IsError      bool    `json:"is_error,omitempty"`
 	Images       []Image `json:"-"`
 }
+
+// ToolArgumentsCallback receives cumulative, possibly incomplete JSON during generation.
+// It must never be used to execute a tool.
+type ToolArgumentsCallback func(id, name, arguments string)
 
 // StreamCallback receives streamed text deltas (may be nil = ignore).
 type StreamCallback func(delta string)

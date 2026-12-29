@@ -247,20 +247,20 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 	var result Response
 	err := p.authorized(ctx, func(creds chatgptoauth.Tokens) error {
 		var sendErr error
-		result, sendErr = p.send(ctx, creds, body, input.PromptCacheKey, onText)
+		result, sendErr = p.send(ctx, creds, body, input.PromptCacheKey, onText, input.OnToolArguments)
 		var status *chatGPTStatusError
 		if body["prompt_cache_key"] != nil && errors.As(sendErr, &status) && isResponsesCacheFieldRejection(status.statusCode, status.body) {
 			delete(body, "prompt_cache_key")
-			result, sendErr = p.send(ctx, creds, body, input.PromptCacheKey, onText)
+			result, sendErr = p.send(ctx, creds, body, input.PromptCacheKey, onText, input.OnToolArguments)
 		}
 		return sendErr
 	})
 	return result, err
 }
 
-func (p *chatGPTProvider) send(ctx context.Context, creds chatgptoauth.Tokens, body map[string]any, key string, onText StreamCallback) (Response, error) {
+func (p *chatGPTProvider) send(ctx context.Context, creds chatgptoauth.Tokens, body map[string]any, key string, onText StreamCallback, onArgs ToolArgumentsCallback) (Response, error) {
 	if p.ws != nil {
-		resp, err := p.ws.complete(ctx, creds, body, key, onText)
+		resp, err := p.ws.complete(ctx, creds, body, key, onText, onArgs)
 		if !errors.Is(err, errWSUnavailable) {
 			return resp, err
 		}
@@ -274,5 +274,5 @@ func (p *chatGPTProvider) send(ctx context.Context, creds chatgptoauth.Tokens, b
 		return Response{}, err
 	}
 	defer r.Close()
-	return parseResponsesStream(r, onText)
+	return parseResponsesStream(r, onText, onArgs)
 }

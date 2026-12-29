@@ -31,6 +31,7 @@
 // the server replies with SSE events:
 //
 //	event: delta      {"delta":"..."}
+//	event: svg_preview {"id":"...","svg":"..."}
 //	event: tool_start {"name":"read","args":{...}}
 //	event: tool_end   {"name":"read","ok":true,"content":"..."}
 //	event: done       {"id":..,"title":..,"messages":[...]}
@@ -1094,6 +1095,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	defer stopPing()
 
 	userMessage := sess.Messages[len(sess.Messages)-1]
+	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { send("svg_preview", frame) }))
 	ag.SetThinkingObserver(func() { send("thinking", true) })
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {

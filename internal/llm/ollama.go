@@ -91,7 +91,13 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 		messages = append(messages, item)
 	}
 	tools := make([]map[string]any, 0, len(req.Tools))
+	streamSVG := false
 	for _, t := range req.Tools {
+		if t.Name == "generate_svg" && onText != nil && req.OnToolArguments != nil && len(messages) > 0 && messages[0]["role"] == "system" {
+			messages[0]["content"] = req.Messages[0].Content + ollamaSVGInstruction
+			streamSVG = true
+			continue
+		}
 		params := t.Parameters
 		if params == nil {
 			params = map[string]any{"type": "object"}
@@ -160,7 +166,16 @@ func (p *Ollama) Complete(ctx context.Context, req Request, onText StreamCallbac
 		}
 		// Some gateways return a single application/json reply even when asked to stream.
 		allowSingle := onText == nil || strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")
-		result, busy, err := readOllamaResponse(resp.Body, onText, allowSingle, req.OnThinking)
+		emit := onText
+		var svg ollamaSVGStream
+		if streamSVG {
+			svg = ollamaSVGStream{text: onText, observe: req.OnToolArguments}
+			emit = svg.write
+		}
+		result, busy, err := readOllamaResponse(resp.Body, emit, allowSingle, req.OnThinking)
+		if streamSVG && err == nil && busy == "" {
+			svg.finish(&result.Message)
+		}
 		resp.Body.Close()
 		if busy != "" {
 			lastErr = fmt.Errorf("ollama: %s", busy)

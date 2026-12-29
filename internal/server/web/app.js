@@ -41,7 +41,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
+  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
@@ -774,6 +774,46 @@ function setToolDebug(enabled) {
     }
   }
 
+  // Drafts are image resources only. Never insert model markup into the DOM.
+  function createSVGPreviews(view, waiting) {
+    const drafts = new Map();
+    function remove(id) {
+      drafts.get(id)?.card.remove();
+      drafts.delete(id);
+    }
+    return {
+      update({id, svg}) {
+        let draft = drafts.get(id);
+        if (!draft) {
+          const card = document.createElement("div");
+          card.className = "msg assistant";
+          const role = document.createElement("div");
+          role.className = "role";
+          role.textContent = "Generating SVG…";
+          const body = document.createElement("div");
+          body.className = "body";
+          const image = document.createElement("img");
+          image.alt = "SVG in progress";
+          body.append(image);
+          card.append(role, body);
+          waiting.remove();
+          view.append(card);
+          draft = {card, image};
+          drafts.set(id, draft);
+        }
+        draft.image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      },
+      finish(tool) {
+        if (tool.name !== "generate_svg") return;
+        remove(tool.id);
+        remove(""); // The agent assigns an ID if the provider omitted it.
+      },
+      clear() {
+        for (const id of drafts.keys()) remove(id);
+      }
+    };
+  }
+
   function showGeneratedImage(container, name, filename, sessionId, shownImages) {
     const isImage = name === "generate_image" && /^image-[A-Za-z0-9]+[.](png|jpg|webp)$/.test(filename);
     const isSVG = name === "generate_svg" && /^[A-Za-z0-9][A-Za-z0-9._-]*[.]svg$/i.test(filename) && !filename.includes("..");
@@ -960,6 +1000,7 @@ function setToolDebug(enabled) {
     let live = null;
     let text = "";
     let frame = 0;
+    const svgPreviews = createSVGPreviews(view, waiting);
     const activeTools = [];
     const shownImages = new Set();
     function stopActiveTool(state, payload = null) {
@@ -1072,6 +1113,9 @@ function setToolDebug(enabled) {
             scrollToLatest();
           } else if (ev === "delta") {
             appendDelta(payload.delta);
+          } else if (ev === "svg_preview") {
+            svgPreviews.update(payload);
+            scrollToLatest();
           } else if (ev === "tool_start") {
             finishBubble();
             waiting.textContent = "Waiting for a response…";
@@ -1087,6 +1131,7 @@ function setToolDebug(enabled) {
             }
           } else if (ev === "tool_end" && activeTools.length) {
             globalThis.qworkActivity?.("tool_end", {run, tool: payload});
+            svgPreviews.finish(payload);
             stopActiveTool(payload.ok ? "done" : "failed", payload);
             if (!activeTools.length) view.appendChild(waiting);
             scrollToLatest();
@@ -1183,6 +1228,7 @@ function setToolDebug(enabled) {
         scrollToLatest();
       }
     } finally {
+      svgPreviews.clear();
       stopActiveTool("cancelled");
     }
   }

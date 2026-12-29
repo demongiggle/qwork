@@ -111,3 +111,41 @@ func TestIncompleteStreams(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamingToolArguments(t *testing.T) {
+	for _, api := range []string{"chat", "responses"} {
+		t.Run(api, func(t *testing.T) {
+			var seen []string
+			observe := func(id, name, args string) {
+				if id != "a" || name != "generate_svg" {
+					t.Fatalf("call %q %q", id, name)
+				}
+				seen = append(seen, args)
+			}
+			if api == "chat" {
+				_, err := readOpenAIStream(strings.NewReader(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"generate_svg","arguments":"{\"svg\":\"<svg>"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"</svg>\"}"}}]},"finish_reason":"tool_calls"}]}
+
+`), nil, observe)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				parser := newResponsesEventParser(nil, observe)
+				for _, chunk := range []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"i","call_id":"a","name":"generate_svg"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"i","delta":"{\"svg\":\"<svg>"}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"i","delta":"</svg>\"}"}`,
+				} {
+					if _, err := parser.feed([]byte(chunk)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if len(seen) != 2 || seen[0] != `{"svg":"<svg>` || seen[1] != `{"svg":"<svg></svg>"}` {
+				t.Fatalf("snapshots: %q", seen)
+			}
+		})
+	}
+}

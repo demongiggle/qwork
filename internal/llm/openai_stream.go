@@ -51,7 +51,7 @@ func (w *openAIUsageWire) mergeInto(acc *Usage) {
 	}
 }
 
-func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
+func readOpenAIStream(r io.Reader, onText StreamCallback, onArgs ToolArgumentsCallback) (Response, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	var content strings.Builder
@@ -131,6 +131,9 @@ func readOpenAIStream(r io.Reader, onText StreamCallback) (Response, error) {
 				call.ID += fragment.ID
 				call.Function.Name += fragment.Function.Name
 				call.Function.Arguments += fragment.Function.Arguments
+				if onArgs != nil && call.Function.Arguments != "" {
+					onArgs(call.ID, call.Function.Name, call.Function.Arguments)
+				}
 			}
 		}
 	}

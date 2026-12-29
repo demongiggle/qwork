@@ -76,3 +76,51 @@ func TestGenerateSVGAvailableWithoutImageConfig(t *testing.T) {
 		t.Fatal("generate_svg should be available with no provider configured")
 	}
 }
+
+func TestSVGStreamsBeforeToolExecution(t *testing.T) {
+	for _, route := range []string{"chat", "follow-up"} {
+		t.Run(route, func(t *testing.T) {
+			s, err := New(testConfig(), t.TempDir(), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, err := s.store.Create("test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess.Messages = []llm.Message{{Role: "user", Content: "initial"}, {Role: "assistant", Content: "reply"}}
+			if err := s.store.Save(sess); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			s.settings.providers[0].client = &scriptedFollowUpProvider{step: func(_ context.Context, req llm.Request, emit llm.StreamCallback) (llm.Response, error) {
+				if req.Messages[len(req.Messages)-1].Role == "tool" {
+					emit("done")
+					return llm.Response{Message: llm.Message{Role: "assistant", Content: "done"}}, nil
+				}
+				if req.OnToolArguments == nil {
+					t.Fatal("missing observer")
+				}
+				const start = `{"svg":"<svg xmlns=\"http://www.w3.org/2000/svg\">`
+				req.OnToolArguments("other", "read", start+`<rect/>`)
+				req.OnToolArguments("bad", "generate_svg", start+`<script/>`)
+				if strings.Contains(w.Body.String(), "svg_preview") {
+					t.Fatal("unexpected draft")
+				}
+				req.OnToolArguments("chart", "generate_svg", start)
+				req.OnToolArguments("chart", "generate_svg", start+`<circle/><path d=\"unfinished`)
+				if !w.Flushed || !strings.Contains(w.Body.String(), "svg_preview") || !strings.Contains(w.Body.String(), "circle") || strings.Contains(w.Body.String(), "unfinished") {
+					t.Fatalf("preview before completion: %s", w.Body)
+				}
+				args, _ := json.Marshal(map[string]string{"svg": svgFixture, "filename": "chart.svg"})
+				return llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "chart", Name: "generate_svg", Arguments: args}}}}, nil
+			}}
+			r := httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/"+route, strings.NewReader(`{"index":1,"prompt":"draw"}`))
+			r.Header.Set("Accept", "text/event-stream")
+			s.Handler().ServeHTTP(w, r)
+			if !strings.Contains(w.Body.String(), "tool_end") || !strings.Contains(w.Body.String(), `"content":"chart.svg"`) {
+				t.Fatal(w.Body)
+			}
+		})
+	}
+}

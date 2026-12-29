@@ -232,6 +232,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	send("branch_id", branch.ID)
 
 	imageModel := sessionTools.ImageModel()
+	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { sendObj(map[string]any{"svg_preview": frame}) }))
 	ag.SetThinkingObserver(func() { sendObj(map[string]bool{"thinking": true}) })
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
