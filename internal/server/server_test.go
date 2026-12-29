@@ -87,8 +87,9 @@ func TestSidebarResizeHandleServed(t *testing.T) {
 			t.Fatalf("/app.js missing sidebar resize wiring %q", want)
 		}
 	}
+	css := strings.ReplaceAll(get("/style.css"), "\r\n", "\n")
 	for _, want := range []string{"#sidebar-resize", "col-resize", "#sidebar {\n  width: 260px;"} {
-		if !strings.Contains(get("/style.css"), want) {
+		if !strings.Contains(css, want) {
 			t.Fatalf("/style.css missing sidebar resize styles %q", want)
 		}
 	}
