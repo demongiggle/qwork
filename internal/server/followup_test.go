@@ -225,6 +225,33 @@ func TestFollowUpAttachments(t *testing.T) {
 		t.Fatalf("second user message: %+v", second)
 	}
 
+	// A bad second file rejects the whole post without creating a turn,
+	// so the same revision can be retried (and no ghost branch appears).
+	w = post([][2]string{{"branch_id", branchID}, {"revision", "2"}, {"prompt", "retry"}}, []upload{{"ok.txt", "1"}, {"bad:name.txt", "x"}})
+	if w.Code != 400 {
+		t.Fatalf("second invalid attachment: %d %s", w.Code, w.Body.String())
+	}
+	branches, _ = s.store.Branches(sess.ID)
+	if len(branches) != 1 || len(branches[0].Turns) != 2 {
+		t.Fatalf("rejected upload appended a turn: %+v", branches)
+	}
+	w = post([][2]string{{"index", "1"}, {"prompt", "ghost"}}, []upload{{"ok.txt", "1"}, {"bad:name.txt", "x"}})
+	if w.Code != 400 {
+		t.Fatalf("new-branch second invalid attachment: %d %s", w.Code, w.Body.String())
+	}
+	branches, _ = s.store.Branches(sess.ID)
+	if len(branches) != 1 {
+		t.Fatalf("rejected upload created a branch: %+v", branches)
+	}
+	w = post([][2]string{{"branch_id", branchID}, {"revision", "2"}, {"prompt", "again"}}, []upload{{"ok.txt", "1"}})
+	if w.Code != 200 {
+		t.Fatalf("retry after rejected upload: %d %s", w.Code, w.Body.String())
+	}
+	branches, _ = s.store.Branches(sess.ID)
+	if len(branches) != 1 || len(branches[0].Turns) != 3 {
+		t.Fatalf("branches after retry: %+v", branches)
+	}
+
 	// Invalid filenames and empty multipart posts create no new branch.
 	w = post([][2]string{{"index", "1"}, {"prompt", "bad"}}, []upload{{"bad:name.txt", "x"}})
 	if w.Code != 400 {

@@ -32,17 +32,18 @@ func (e *statusError) Error() string { return e.err.Error() }
 func (e *statusError) Unwrap() error { return e.err }
 
 func (s *Server) readChatMessage(w http.ResponseWriter, r *http.Request, sessionTools *tools.Registry) (llm.Message, func(bool), error) {
-	return s.readUserMessage(w, r, func() (*tools.Registry, error) { return sessionTools, nil }, nil)
+	return s.readUserMessage(w, r, func() (*os.Root, error) { return sessionTools.OpenWorkspace() }, nil)
 }
 
 // readUserMessage parses one user message from JSON or multipart form data.
-// The returned cleanup releases the workspace handle and removes the new
-// batch unless its message was saved. File bodies stream directly into the
-// target workspace; openTools runs on the first file, after every text
-// field, so callers can finish resolving their destination (for example a
-// follow-up branch) before any file is written. Text fields must precede
-// the file parts. A nil onField rejects unknown text fields.
-func (s *Server) readUserMessage(w http.ResponseWriter, r *http.Request, openTools func() (*tools.Registry, error), onField func(name, value string) error) (llm.Message, func(bool), error) {
+// The returned cleanup releases the root handle and removes the new batch
+// unless its message was saved. File bodies stream into the root opened by
+// openRoot (main chat passes its workspace; follow-ups pass a staging
+// directory and move the batch in only after the whole post parses, so a
+// rejected file cannot persist partial state). OpenRoot runs on the first
+// file. Text fields (including prompt) must precede the file parts. A nil
+// onField rejects unknown text fields.
+func (s *Server) readUserMessage(w http.ResponseWriter, r *http.Request, openRoot func() (*os.Root, error), onField func(name, value string) error) (llm.Message, func(bool), error) {
 	msg := llm.Message{Role: "user"}
 	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
 		var body chatRequest
@@ -120,11 +121,7 @@ func (s *Server) readUserMessage(w http.ResponseWriter, r *http.Request, openToo
 			}
 			seenFiles = true
 			if root == nil {
-				reg, err := openTools()
-				if err != nil {
-					return msg, nil, err
-				}
-				root, err = reg.OpenWorkspace()
+				root, err = openRoot()
 				if err != nil {
 					return msg, nil, err
 				}

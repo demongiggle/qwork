@@ -45,7 +45,7 @@ function setToolDebug(enabled) {
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
-  function chip(name, url, remove, title = name, file) {
+  function chip(name, url, remove, title = name, file, disabled = false) {
     const el = document.createElement("div");
     el.className = "file-chip";
     if (url) {
@@ -72,7 +72,7 @@ function setToolDebug(enabled) {
       btn.type = "button";
       btn.textContent = "×";
       btn.setAttribute("aria-label", "Remove " + name);
-      btn.disabled = Boolean(draft.creating || draft.uploading);
+      btn.disabled = disabled;
       btn.onclick = remove;
       el.append(btn);
     }
@@ -95,7 +95,7 @@ function setToolDebug(enabled) {
       status.textContent = "";
       renderDraft();
       inputEl.focus();
-    }, entry.file.name, entry.file)));
+    }, entry.file.name, entry.file, Boolean(draft.creating || draft.uploading))));
   }
 
   function useDraft(id, carry = false) {
@@ -194,9 +194,7 @@ function setToolDebug(enabled) {
     const name = file.replace(/\.[^.]+$/, "") + "-area.png";
     const cropped = new File([blob], name, {type: "image/png"});
     if (followUps.active()) {
-      if (!followUps.attachFiles([cropped])) {
-        status.textContent = "Wait for this follow-up to finish, then select the area again.";
-      }
+      followUps.attachFiles([cropped]);
       return;
     }
     if (!canAttach()) {

@@ -103,7 +103,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
 
   // One attach draft per composer (a follow-up tab or the new-tab popup).
   // Chips are rendered by the main chat UI through toolUI.chip.
-  function fileDraft(list, input, attachBtn, dropZone = null, canAttach = () => true) {
+  function fileDraft(list, input, attachBtn, dropZone = null, canAttach = () => true, onStatus = () => {}) {
     const draft = {files: []};
     const picker = document.createElement("input");
     picker.type = "file";
@@ -119,10 +119,19 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       }, entry.file.name, entry.file)).filter(Boolean));
     }
     function add(files) {
-      if (!canAttach() || !files.length || files.length + draft.files.length > 16) return false;
+      if (!files.length) return false;
+      if (!canAttach()) {
+        onStatus("Wait for this follow-up to finish before attaching files.");
+        return "busy";
+      }
+      if (files.length + draft.files.length > 16) {
+        onStatus("Choose up to 16 files.");
+        return "full";
+      }
       for (const file of files) {
         draft.files.push({file, url: file.type.startsWith("image/") ? URL.createObjectURL(file) : ""});
       }
+      onStatus("");
       render();
       input.focus();
       return true;
@@ -159,6 +168,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       });
     }
     draft.add = add;
+    draft.notify = onStatus;
     draft.render = render;
     draft.clear = () => {
       for (const entry of draft.files) if (entry.url) URL.revokeObjectURL(entry.url);
@@ -337,21 +347,21 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     div.append(icon);
   }
 
-  const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup);
+  const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popup.querySelector(".steer-status").textContent = msg; });
 
-  popup.addEventListener("close", () => { source = null; });
+  popup.addEventListener("close", () => { popupDraft.clear(); source = null; });
   popup.querySelector("button").onclick = () => popup.close();
   question.onkeydown = enterToSend;
   popup.querySelector("form").onsubmit = event => {
     event.preventDefault();
     const prompt = question.value.trim();
-    const files = popupDraft.files;
-    if (!prompt && !files.length) return;
+    if (!prompt && !popupDraft.files.length) return;
     const {id, index, reply, parentID} = source;
+    const files = popupDraft.take();
     popup.close();
     const tab = createTab(id, index, reply, parentID, prompt || files[0].file.name);
     select(id, tab);
-    ask(tab, prompt, popupDraft.take());
+    ask(tab, prompt, files);
   };
 
   function createTab(id, index, reply, parentID, prompt, branchID = "") {
@@ -364,12 +374,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         <button type="button" class="btn-attach" aria-label="Attach files" title="Attach files">${attachIcon}</button>
         <button type="button" class="btn-cancel" aria-label="Stop" title="Stop" disabled>${cancelIcon}</button>
         <button type="submit" class="btn-send" aria-label="Send" title="Send (Enter)">${sendIcon}</button>
-      </div></form>`;
+      </div><span class="steer-status" role="status"></span></form>`;
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
     const tab = {id, index, group, panel, input, parentID, branchID, revision: 0, turns: []};
-    tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller);
+    tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { panel.querySelector(".steer-status").textContent = msg; });
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
     tab.open = button(prompt, prompt, () => select(id, tab));
     group.append(tab.open, button("×", "Hide follow-up: " + prompt, () => {
@@ -481,7 +491,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       tab.turns = row.turns.map((turn, index) => {
         const element = renderSavedTurn(list, id, row.id, index, turn);
         if (!turn.answer) tab.interrupted = true;
-        return {index, element, question: turn.question, interrupted: !turn.answer};
+        return {index, element, question: turn.question || turn.messages?.find(m => m.attachments?.length)?.attachments[0]?.split("/").pop() || "Attachments", interrupted: !turn.answer};
       });
     }
     select(id, selected);
@@ -493,7 +503,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     const messages = panel.querySelector(".follow-messages");
     const send = input.form.querySelector(".btn-send");
     const cancel = input.form.querySelector(".btn-cancel");
-    const turn = {question: prompt, element: appendUser(messages, prompt)};
+    const turn = {question: prompt || files[0]?.file.name || "Attachments", element: appendUser(messages, prompt)};
     toolUI.showSentFiles?.(turn.element, files.map(entry => entry.file.name), id, files);
     if (selected === tab) selectedTurn = undefined;
     tab.turns.push(turn);
@@ -511,6 +521,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     cancel.onclick = () => tab.controller?.abort();
 
     let accepted = false;
+    let restored = false;
     let live = null;
     let text = "";
     let frame = 0;
@@ -576,6 +587,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           if (part.branch_id) {
             accepted = true;
             tab.branchID = part.branch_id;
+            if (part.attachments?.length) {
+              turn.element.querySelector(".sent-files")?.remove();
+              toolUI.showSentFiles?.(turn.element, part.attachments, fileSource(id, part.snapshot));
+            }
             turn.index = tab.revision++;
             if (tab.folded) fold(tab, true);
             continue;
@@ -671,7 +686,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       answer.classList.add(err.name === "AbortError" ? "cancelled" : "error");
       body.textContent = err.name === "AbortError" ? "Stopped." : err.message;
       if (!input.value && !tab.steering?.hasPending()) input.value = prompt;
-      if (!accepted && files.length && !tab.draft.files.length) tab.draft.restore(files);
+      if (!accepted && files.length && !tab.draft.files.length) { tab.draft.restore(files); restored = true; }
     } finally {
       cancelAnimationFrame(frame);
       svgPreviews?.clear();
@@ -684,10 +699,11 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       input.oninput = null;
       updateAction();
       tab.draft?.render();
+      if (!restored) for (const entry of files) if (entry.url) URL.revokeObjectURL(entry.url);
     }
   }
 
-  return {attach, select, restore, updateActivity, attachFiles(files) { return Boolean(selected?.draft?.add(files)); }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
+  return {attach, select, restore, updateActivity, attachFiles(files) { return selected?.draft?.add(files) === true; }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       tab.draft?.clear();

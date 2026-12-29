@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -162,8 +163,8 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, code, err)
 	}
 	// prepare resolves the branch, persists the question, and forks its
-	// workspace. Multipart uploads run it on the first file (see
-	// readUserMessage); text-only requests run it directly.
+	// workspace. It runs only after the whole request parses: multipart
+	// uploads stage their files first, so a rejected file creates no turn.
 	var branch sessions.Branch
 	var history []llm.Message
 	var sessionTools *tools.Registry
@@ -217,13 +218,23 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	msg := llm.Message{Role: "user", Content: in.Prompt}
 	cleanup := func(bool) {}
 	if multipart {
+		// Stage uploads beside the branch workspaces. The batch moves
+		// into the forked workspace (same filesystem) only after the
+		// whole post parses, so a rejected file creates no branch turn.
+		if e := os.MkdirAll(s.branchRoot(id), 0o700); e != nil {
+			writeErr(w, 500, e)
+			return
+		}
+		stagingDir, e := os.MkdirTemp(s.branchRoot(id), ".staging-*")
+		if e != nil {
+			writeErr(w, 500, e)
+			return
+		}
+		defer os.RemoveAll(stagingDir)
 		promptText := ""
 		var upErr error
-		msg, cleanup, upErr = s.readUserMessage(w, r, func() (*tools.Registry, error) {
-			if e := prepare(promptText); e != nil {
-				return nil, e
-			}
-			return sessionTools, nil
+		msg, cleanup, upErr = s.readUserMessage(w, r, func() (*os.Root, error) {
+			return os.OpenRoot(stagingDir)
 		}, func(name, value string) error {
 			switch name {
 			case "prompt":
@@ -253,10 +264,21 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			fail(upErr)
 			return
 		}
-		if !prepared {
-			if e := prepare(promptText); e != nil {
-				cleanup(false)
-				fail(e)
+		cleanup(true)
+		cleanup = func(bool) {}
+		if e := prepare(promptText); e != nil {
+			fail(e)
+			return
+		}
+		if len(msg.Attachments) > 0 {
+			batch := strings.Split(msg.Attachments[0], "/")[1]
+			uploadsDir := filepath.Join(sessionTools.WorkspaceDir(), "uploads")
+			if e := os.MkdirAll(uploadsDir, 0o700); e != nil {
+				writeErr(w, 500, e)
+				return
+			}
+			if e := os.Rename(filepath.Join(stagingDir, "uploads", batch), filepath.Join(uploadsDir, batch)); e != nil {
+				writeErr(w, 500, e)
 				return
 			}
 		}
@@ -319,7 +341,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	}
 	unregister := s.registerSteering(w, id, ag, func(prompt string) { send("steer", prompt) })
 	defer unregister()
-	send("branch_id", branch.ID)
+	sendObj(map[string]any{"branch_id": branch.ID, "attachments": msg.Attachments, "snapshot": snap.ID})
 
 	imageModel := sessionTools.ImageModel()
 	sessionTools.OnWebProgress = func(p tools.WebProgress) { sendObj(map[string]any{"web_progress": p}) }
