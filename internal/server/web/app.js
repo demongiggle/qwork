@@ -1268,6 +1268,7 @@ function setToolDebug(enabled) {
   });
   const sidebar = $("sidebar");
   const sidebarBtn = $("btn-sidebar");
+  const sidebarResize = $("sidebar-resize");
   function setSidebarCollapsed(collapsed) {
     sidebar.hidden = collapsed;
     sidebarBtn.setAttribute("aria-expanded", String(!collapsed));
@@ -1278,6 +1279,64 @@ function setToolDebug(enabled) {
   sidebarBtn.onclick = () => {
     setSidebarCollapsed(!sidebar.hidden);
     try { localStorage.setItem("qwork.sidebarCollapsed", String(sidebar.hidden)); } catch {}
+  };
+
+  // Draggable right edge of the sidebar. The width is clamped, applied
+  // inline (CSS caps it again on narrow windows), and remembered.
+  const SIDEBAR_MIN_WIDTH = 180;
+  const SIDEBAR_MAX_WIDTH = 560;
+  function defaultSidebarWidth() { return window.innerWidth <= 760 ? 200 : 300; }
+  function setSidebarWidth(width, persist = false) {
+    const clamped = Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)));
+    sidebar.style.width = clamped + "px";
+    sidebarResize.setAttribute("aria-valuenow", String(clamped));
+    if (persist) {
+      try { localStorage.setItem("qwork.sidebarWidth", String(clamped)); } catch {}
+    }
+    return clamped;
+  }
+  try {
+    const stored = Number(localStorage.getItem("qwork.sidebarWidth"));
+    if (Number.isFinite(stored) && stored > 0) setSidebarWidth(stored);
+    else sidebarResize.setAttribute("aria-valuenow", String(Math.round(sidebar.getBoundingClientRect().width) || defaultSidebarWidth()));
+  } catch {}
+  let sidebarDrag = null;
+  sidebarResize.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    sidebarDrag = {id: event.pointerId, x: event.clientX, width: sidebar.getBoundingClientRect().width};
+    sidebarResize.setPointerCapture(event.pointerId);
+    document.body.classList.add("sidebar-resizing");
+  };
+  sidebarResize.onpointermove = (event) => {
+    if (sidebarDrag?.id === event.pointerId) {
+      setSidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
+    }
+  };
+  sidebarResize.onlostpointercapture = () => {
+    if (!sidebarDrag) return;
+    sidebarDrag = null;
+    document.body.classList.remove("sidebar-resizing");
+    const width = sidebarResize.getAttribute("aria-valuenow");
+    if (width) {
+      try { localStorage.setItem("qwork.sidebarWidth", width); } catch {}
+    }
+  };
+  sidebarResize.ondblclick = () => {
+    setSidebarWidth(defaultSidebarWidth());
+    try { localStorage.removeItem("qwork.sidebarWidth"); } catch {}
+  };
+  sidebarResize.onkeydown = (event) => {
+    const current = Number(sidebarResize.getAttribute("aria-valuenow")) || sidebar.getBoundingClientRect().width;
+    const step = event.shiftKey ? 48 : 16;
+    let width;
+    if (event.key === "ArrowLeft") width = current - step;
+    else if (event.key === "ArrowRight") width = current + step;
+    else if (event.key === "Home") width = SIDEBAR_MIN_WIDTH;
+    else if (event.key === "End") width = SIDEBAR_MAX_WIDTH;
+    else return;
+    event.preventDefault();
+    setSidebarWidth(width, true);
   };
 
   newBtn.onclick = newChat;

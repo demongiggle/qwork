@@ -38,13 +38,30 @@ body {
 #app { display: flex; height: 100vh; }
 #sidebar {
   width: 300px;
-  min-width: 240px;
+  min-width: 180px;
+  max-width: min(560px, 60vw);
+  flex: none;
+  position: relative;
   background: var(--side);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
 }
 #sidebar[hidden] { display: none; }
+#sidebar-resize {
+  position: absolute; top: 0; right: -5px; z-index: 5;
+  width: 10px; height: 100%;
+  cursor: col-resize; touch-action: none; outline: none;
+}
+#sidebar-resize::after {
+  content: ""; position: absolute; top: 0; right: 4px;
+  width: 2px; height: 100%; background: transparent;
+  transition: background-color .15s ease;
+}
+#sidebar-resize:hover::after,
+#sidebar-resize:focus-visible::after,
+body.sidebar-resizing #sidebar-resize::after { background: var(--accent); }
+body.sidebar-resizing { cursor: col-resize; user-select: none; }
 #btn-sidebar[aria-expanded="false"] .chevron { transform-box: fill-box; transform-origin: center; transform: scaleX(-1); }
 .side-top { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 #btn-new {
