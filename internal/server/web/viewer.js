@@ -604,7 +604,8 @@ window.documentViewer = (() => {
   async function pdfView({stage, footer, signal, fail, refresh}, source) {
     const pdf = await import("/pdf-6.5.438.mjs");
     signal.throwIfAborted();
-    pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs";
+    // Bypass immutable worker responses cached before CSP was added.
+    pdf.GlobalWorkerOptions.workerSrc = "/pdf.worker-6.5.438.mjs?csp=1";
     const task = pdf.getDocument({...source, disableStream:true, disableAutoFetch:true, isEvalSupported:false, useWasm:false, maxImageSize:16000000});
     signal.addEventListener("abort", () => task.destroy());
     const doc = await task.promise.catch(error => { task.destroy(); throw error; });
