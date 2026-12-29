@@ -20,11 +20,13 @@ type webEntry struct {
 	expires   time.Time
 	remaining int64
 	requests  int
+	seq       uint64
 }
 type webCache struct {
 	mu      sync.Mutex
 	entries map[string]*webEntry
 	used    int
+	seq     uint64
 }
 
 func (c *webCache) remove(key string) {
@@ -41,9 +43,11 @@ func (c *webCache) add(res *webResource) string {
 		c.entries = make(map[string]*webEntry)
 	}
 	for len(c.entries) >= 48 || c.used+cap(res.data) > 128*mib {
+		// Oldest is by insertion seq, not expires: equal Now() ticks
+		// (coarse on Windows) would otherwise evict an arbitrary entry.
 		var oldest string
 		for k, e := range c.entries {
-			if oldest == "" || e.expires.Before(c.entries[oldest].expires) {
+			if oldest == "" || e.seq < c.entries[oldest].seq {
 				oldest = k
 			}
 		}
@@ -51,7 +55,8 @@ func (c *webCache) add(res *webResource) string {
 	}
 	key := rand.Text()
 	const ttl = 20 * time.Minute
-	c.entries[key] = &webEntry{resource: res, expires: time.Now().Add(ttl), remaining: 4 * res.size, requests: 256}
+	c.seq++
+	c.entries[key] = &webEntry{resource: res, expires: time.Now().Add(ttl), remaining: 4 * res.size, requests: 256, seq: c.seq}
 	c.used += cap(res.data)
 	time.AfterFunc(ttl, func() { c.mu.Lock(); defer c.mu.Unlock(); c.remove(key) })
 	return key
