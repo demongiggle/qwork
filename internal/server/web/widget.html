@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+  // A separate sandboxed document keeps inline widget code out of the app's CSP.
+  addEventListener("message", event => {
+    if (parent === window || event.source !== parent || typeof event.data !== "string") return;
+    document.open();
+    addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage("qwork:escape", "*");
+    });
+    addEventListener("DOMContentLoaded", () => {
+      new ResizeObserver(() => parent.postMessage({qworkHeight: document.body.offsetHeight + 20}, "*")).observe(document.body);
+    });
+    document.write(event.data);
+    document.close();
+  }, {once:true});
+</script>

@@ -129,38 +129,20 @@ window.renderAssistant = (() => {
     frame.className = "rich-frame";
     frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
-    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-    const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; script-src " +
-      (diagram ? "'nonce-" + nonce + "'" : "'unsafe-inline'");
-    const head = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:8px;font:16px system-ui,sans-serif}svg,canvas,img{max-width:100%}pre{white-space:pre-wrap}</style>
-      <script nonce="${nonce}">
-        addEventListener("keydown", event => {
-          if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage("qwork:escape", "*");
-        });
-        addEventListener("DOMContentLoaded", () => {
-          new ResizeObserver(() => parent.postMessage({qworkHeight: document.body.offsetHeight + 20}, "*")).observe(document.body);
-        });
-      </script>`;
+    const head = `<!doctype html><meta charset="utf-8">`;
+    const style = `<style>body{margin:8px;font:16px system-ui,sans-serif}svg,canvas,img{max-width:100%}pre{white-space:pre-wrap}</style>`;
     if (diagram) {
+      const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
       const escaped = document.createElement("pre");
       escaped.textContent = source;
-      frame.srcdoc = head + `<pre id="source">${escaped.innerHTML}</pre><script nonce="${nonce}" src="/mermaid-12.4.1.min.js"></script>
-        <script nonce="${nonce}">
-          (async () => {
-            const source = document.getElementById("source");
-            try {
-              mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true });
-              const { svg } = await mermaid.render("diagram", source.textContent);
-              const output = document.createElement("div");
-              output.innerHTML = svg;
-              source.replaceWith(output);
-            } catch {
-              source.before("Could not render this Mermaid diagram.");
-            }
-          })();
-        </script>`;
+      const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-" + nonce + "'";
+      frame.srcdoc = head + `<meta http-equiv="Content-Security-Policy" content="${policy}">` + style +
+        `<pre id="source">${escaped.innerHTML}</pre><script nonce="${nonce}" src="/mermaid-12.4.1.min.js"></script><script nonce="${nonce}" src="/diagram.js"></script>`;
     } else {
-      frame.srcdoc = head + source;
+      // srcdoc inherits the app's ban on inline scripts. Only the opaque
+      // widget document accepts inline code, with all network access denied.
+      frame.addEventListener("load", () => frame.contentWindow?.postMessage(head + style + source, "*"), {once:true});
+      frame.src = "/widget.html";
     }
     return frame;
   }

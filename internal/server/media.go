@@ -111,6 +111,7 @@ func compressedScript(name string) http.HandlerFunc {
 		if strings.HasSuffix(name, ".wasm") {
 			w.Header().Set("Content-Type", "application/wasm")
 		} else {
+			setScriptPolicy(w, name)
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		}
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

@@ -402,7 +402,8 @@ func (s *Server) routes() {
 	s.achievementRoutes()
 	// Plain patterns (no method prefix) to avoid Go 1.22+ ServeMux
 	// method/path specificity panics. Methods are checked inside handlers.
-	s.mux.HandleFunc("/", s.handleIndex)
+	s.mux.HandleFunc("/", withPolicy(pagePolicy, s.handleIndex))
+	s.mux.HandleFunc("/widget.html", withPolicy(widgetPolicy, s.serveFile("web/widget.html", "text/html; charset=utf-8")))
 	s.mux.HandleFunc("/api/web-preview/", s.tools.ServeWebPreview)
 	s.mux.HandleFunc("/web-preview.js", s.serveFile("web/web-preview.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
@@ -420,7 +421,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("/"+name, compressedScript(name))
 	}
 	s.mux.HandleFunc("/ironcalc-0.9.1/wasm_bg.wasm", compressedScript("ironcalc-0.9.1/wasm_bg.wasm"))
-	for _, name := range []string{"viewer.js", "office-worker.js", "sheet-drawings.js", "word-view.js"} {
+	for _, name := range []string{"viewer.js", "office-worker.js", "diagram.js", "sheet-drawings.js", "word-view.js"} {
 		s.mux.HandleFunc("/"+name, s.serveFile("web/"+name, "text/javascript; charset=utf-8"))
 	}
 	s.mux.HandleFunc("/palettes.js", s.serveFile("web/vendor/themes.js", "text/javascript; charset=utf-8"))
@@ -464,6 +465,9 @@ func (s *Server) serveFile(name, ctype string) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
+		if strings.HasPrefix(ctype, "text/javascript") {
+			setScriptPolicy(w, name)
+		}
 		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(data)
@@ -480,7 +484,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)

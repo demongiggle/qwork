@@ -10,6 +10,12 @@ qwork runs on your machine, next to your files. This page explains what the agen
 - **External content is reference data, not instructions.** Text from files, webpages, and tool output is untrusted. The runtime enforces approvals even if a model treats it as authorization.
 - **Protect both credential sources.** ChatGPT tokens and directly entered keys use the [OS credential store](configuration.md#os-credential-store). Other applications running as your user can potentially access that store. Key files still travel with the directory. Keep private material out of the workspace, out of shared folders, and out of source control.
 
+## Browser network access
+
+The web UI and its document workers use Content Security Policy (CSP) to restrict network requests to the QWork origin. Scripts, fonts and formula evaluation assets ship locally. The viewer can also display local blobs and embedded images. Interactive widgets run in a separate sandbox with inline scripts enabled and no access to the QWork API. External links can still open a new page.
+
+CSP does not restrict the Go backend, browser services or standalone preview programs. In particular, the backend connects to the selected model provider, including the ChatGPT WebSocket. Code running on the main page can call local APIs, so CSP alone cannot guarantee that data stays on the device.
+
 ## What the agent can do
 
 🟢 **Automatic** runs without a prompt. 🟡 **Ask once** waits for your decision on one exact operation. 🔴 **Blocked** has no approval override.
