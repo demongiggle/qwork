@@ -2,9 +2,11 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,6 +128,141 @@ func TestFollowUpIsolatedAtSelectedReply(t *testing.T) {
 	}
 	if err := s.store.FinishBranchTurn(sess.ID, parent, 0, "late", nil); err == nil {
 		t.Fatal("late write after delete")
+	}
+}
+
+func TestFollowUpAttachments(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(testConfig(), root, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &followUpRecorder{}
+	s.settings.entry("echo").client = p
+	sess, err := s.store.Create("Main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Messages = []llm.Message{
+		{Role: "user", Content: "original question"},
+		{Role: "assistant", Content: "original reply"},
+	}
+	if err := s.store.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+
+	type upload struct{ name, content string }
+	post := func(fields [][2]string, files []upload) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for _, f := range fields {
+			if err := writer.WriteField(f[0], f[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range files {
+			part, err := writer.CreateFormFile("files", f.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write([]byte(f.content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up", &body)
+		r.Header.Set("Content-Type", writer.FormDataContentType())
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w
+	}
+
+	w := post([][2]string{{"index", "1"}, {"prompt", "compare"}}, []upload{{"report.csv", "a,b\n1,2\n"}, {"report.csv", "c,d\n"}})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `{"answer":"answer"}`) {
+		t.Fatalf("attachment follow-up: %d %s", w.Code, w.Body.String())
+	}
+	branches, err := s.store.Branches(sess.ID)
+	if err != nil || len(branches) != 1 || len(branches[0].Turns) != 1 {
+		t.Fatalf("branches: %v %+v", err, branches)
+	}
+	branchID := branches[0].ID
+	turn := branches[0].Turns[0]
+	if turn.Question != "compare" || len(turn.Messages) == 0 {
+		t.Fatalf("turn: %+v", turn)
+	}
+	user := turn.Messages[0]
+	if user.Role != "user" || user.Content != "compare" || len(user.Attachments) != 2 || user.Snapshot == "" {
+		t.Fatalf("saved user message: %+v", user)
+	}
+	last := p.req.Messages[len(p.req.Messages)-1]
+	for i, rel := range user.Attachments {
+		data, err := os.ReadFile(filepath.Join(s.branchRoot(sess.ID), "workspace", branchID, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("attachment %s: %v", rel, err)
+		}
+		if want := []string{"a,b\n1,2\n", "c,d\n"}[i]; string(data) != want {
+			t.Fatalf("attachment %s = %q, want %q", rel, data, want)
+		}
+		if !strings.Contains(last.Content, rel) {
+			t.Fatalf("provider request missing attachment path %s:\n%s", rel, last.Content)
+		}
+	}
+
+	// A continuing branch accepts a file with no prompt text.
+	w = post([][2]string{{"branch_id", branchID}, {"revision", "1"}}, []upload{{"notes.txt", "hello"}})
+	if w.Code != 200 {
+		t.Fatalf("file-only follow-up: %d %s", w.Code, w.Body.String())
+	}
+	branches, _ = s.store.Branches(sess.ID)
+	if len(branches) != 1 || len(branches[0].Turns) != 2 {
+		t.Fatalf("branches after file-only follow-up: %+v", branches)
+	}
+	second := branches[0].Turns[1].Messages[0]
+	if second.Content != "" || len(second.Attachments) != 1 {
+		t.Fatalf("second user message: %+v", second)
+	}
+
+	// Invalid filenames and empty multipart posts create no new branch.
+	w = post([][2]string{{"index", "1"}, {"prompt", "bad"}}, []upload{{"bad:name.txt", "x"}})
+	if w.Code != 400 {
+		t.Fatalf("invalid attachment: %d %s", w.Code, w.Body.String())
+	}
+	if w = post([][2]string{{"index", "1"}}, nil); w.Code != 400 {
+		t.Fatalf("empty multipart follow-up: %d %s", w.Code, w.Body.String())
+	}
+	branches, _ = s.store.Branches(sess.ID)
+	if len(branches) != 1 {
+		t.Fatalf("rejected uploads created branches: %+v", branches)
+	}
+}
+
+func TestFollowUpAttachUIServed(t *testing.T) {
+	s, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(p string) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", p, nil)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s = %d", p, w.Code)
+		}
+		return w.Body.String()
+	}
+	for _, want := range []string{"follow-attachments", "btn-attach"} {
+		if !strings.Contains(get("/"), want) {
+			t.Fatalf("/ missing follow-up attach markup %q", want)
+		}
+	}
+	for _, want := range []string{"btn-attach", "follow-attachments", `body.append("files"`, "showSentFiles"} {
+		if !strings.Contains(get("/followup.js"), want) {
+			t.Fatalf("/followup.js missing follow-up attach wiring %q", want)
+		}
 	}
 }
 

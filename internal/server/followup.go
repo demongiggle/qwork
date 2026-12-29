@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -119,14 +120,17 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	var in followUpRequest
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPromptBytes))
-	if err != nil {
-		writeErr(w, 413, errors.New("follow-up too large"))
-		return
-	}
-	if json.Unmarshal(data, &in) != nil || strings.TrimSpace(in.Prompt) == "" {
-		writeErr(w, 400, errors.New("enter a question"))
-		return
+	multipart := strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data")
+	if !multipart {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPromptBytes))
+		if err != nil {
+			writeErr(w, 413, errors.New("follow-up too large"))
+			return
+		}
+		if json.Unmarshal(data, &in) != nil || strings.TrimSpace(in.Prompt) == "" {
+			writeErr(w, 400, errors.New("enter a question"))
+			return
+		}
 	}
 	if !s.beginFollowUp(id) {
 		writeErr(w, 409, errors.New("session is being deleted"))
@@ -145,62 +149,142 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		writeErr(w, 404, errors.New("original chat unavailable"))
 		return
 	}
-	branch, history, err := branchHistory(sess.Messages, all, in)
-	if err != nil {
-		if errors.Is(err, sessions.ErrBranchChanged) {
-			writeErr(w, 409, err)
-		} else {
-			writeErr(w, 400, err)
+	fail := func(err error) {
+		code := http.StatusBadRequest
+		var se *statusError
+		var limit *http.MaxBytesError
+		switch {
+		case errors.As(err, &se):
+			code = se.code
+		case errors.As(err, &limit):
+			code = http.StatusRequestEntityTooLarge
 		}
-		return
+		writeErr(w, code, err)
 	}
-	meta, err := s.vault.Lease("metadata/"+id, true)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
+	// prepare resolves the branch, persists the question, and forks its
+	// workspace. Multipart uploads run it on the first file (see
+	// readUserMessage); text-only requests run it directly.
+	var branch sessions.Branch
+	var history []llm.Message
+	var sessionTools *tools.Registry
 	var run *os.File
-	if branch.ID != "" {
-		run, err = s.vault.Lease("run/"+id+"/"+branch.ID, false)
-		if err != nil {
-			meta.Close()
-			writeErr(w, 409, err)
+	defer func() {
+		if run != nil {
+			run.Close()
+		}
+	}()
+	prepared := false
+	prepare := func(prompt string) error {
+		if prepared {
+			return nil
+		}
+		prepared = true
+		b, h, e := branchHistory(sess.Messages, all, in)
+		if e != nil {
+			code := http.StatusBadRequest
+			if errors.Is(e, sessions.ErrBranchChanged) {
+				code = http.StatusConflict
+			}
+			return &statusError{code, e}
+		}
+		branch, history = b, h
+		meta, e := s.vault.Lease("metadata/"+id, true)
+		if e != nil {
+			return &statusError{http.StatusInternalServerError, e}
+		}
+		if branch.ID != "" {
+			run, e = s.vault.Lease("run/"+id+"/"+branch.ID, false)
+			if e != nil {
+				meta.Close()
+				return &statusError{http.StatusConflict, e}
+			}
+		}
+		branch, e = s.store.BeginBranchTurn(id, branch, prompt)
+		scope := id + "/" + branch.ID
+		if e == nil && run == nil {
+			run, e = s.vault.Lease("run/"+scope, false)
+		}
+		meta.Close()
+		if e != nil {
+			return &statusError{http.StatusConflict, e}
+		}
+		sessionTools, e = s.branchTools(sess, branch, all)
+		if e != nil {
+			return &statusError{http.StatusInternalServerError, errors.New("could not prepare session tools")}
+		}
+		return nil
+	}
+	msg := llm.Message{Role: "user", Content: in.Prompt}
+	cleanup := func(bool) {}
+	if multipart {
+		promptText := ""
+		var upErr error
+		msg, cleanup, upErr = s.readUserMessage(w, r, func() (*tools.Registry, error) {
+			if e := prepare(promptText); e != nil {
+				return nil, e
+			}
+			return sessionTools, nil
+		}, func(name, value string) error {
+			switch name {
+			case "prompt":
+				promptText = value
+			case "branch_id":
+				in.BranchID = value
+			case "parent_id":
+				in.ParentID = value
+			case "index":
+				n, e := strconv.Atoi(value)
+				if e != nil {
+					return e
+				}
+				in.Index = n
+			case "revision":
+				n, e := strconv.Atoi(value)
+				if e != nil {
+					return e
+				}
+				in.Revision = n
+			default:
+				return fmt.Errorf("unknown field %q", name)
+			}
+			return nil
+		})
+		if upErr != nil {
+			fail(upErr)
 			return
 		}
-		defer run.Close()
-	}
-	branch, err = s.store.BeginBranchTurn(id, branch, in.Prompt)
-	scope := id + "/" + branch.ID
-	if err == nil && run == nil {
-		run, err = s.vault.Lease("run/"+scope, false)
-		if err == nil {
-			defer run.Close()
+		if !prepared {
+			if e := prepare(promptText); e != nil {
+				cleanup(false)
+				fail(e)
+				return
+			}
 		}
-	}
-	meta.Close()
-	if err != nil {
-		writeErr(w, 409, err)
+	} else if e := prepare(in.Prompt); e != nil {
+		fail(e)
 		return
 	}
-	sessionTools, err := s.branchTools(sess, branch, all)
-	if err != nil {
-		writeErr(w, 500, errors.New("could not prepare session tools"))
-		return
-	}
+	scope := id + "/" + branch.ID
 	choice, client, secrets := s.settings.capture()
 	s.applyImageChoice(sessionTools, choice.Image)
 	sessionTools.BindImageHistory(history)
+	sessionTools.BindImageReferences(msg.Attachments)
 
 	release, err := s.prepareTurn(scope, sessionTools)
 	if err != nil {
+		cleanup(false)
 		writeErr(w, 500, err)
 		return
 	}
 	defer release()
-	if _, err := s.vault.Capture(scope, sessionTools.WorkspaceDir(), "prompt"); err != nil {
+	snap, err := s.vault.Capture(scope, sessionTools.WorkspaceDir(), "prompt")
+	if err != nil {
+		cleanup(false)
 		writeErr(w, 500, err)
 		return
 	}
+	msg.Snapshot = snap.ID
+	cleanup(true)
 	ag := agent.New(client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
 	baseLen := len(ag.Messages())
@@ -209,8 +293,13 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	ag.SetLogger(s.log)
 
 	start := time.Now()
-	s.log.Chatf("followup start session=%s branch=%s prompt=%q history=%d provider=%s model=%s thinking=%q",
-		id, branch.ID, qlog.Preview(in.Prompt, 120), len(history), choice.Provider, choice.Model, choice.ThinkingLevel)
+	if len(msg.Attachments) > 0 {
+		s.log.Chatf("followup start session=%s branch=%s prompt=%q attachments=%d paths=%q history=%d provider=%s model=%s thinking=%q",
+			id, branch.ID, qlog.Preview(msg.Content, 120), len(msg.Attachments), strings.Join(msg.Attachments, ","), len(history), choice.Provider, choice.Model, choice.ThinkingLevel)
+	} else {
+		s.log.Chatf("followup start session=%s branch=%s prompt=%q history=%d provider=%s model=%s thinking=%q",
+			id, branch.ID, qlog.Preview(msg.Content, 120), len(history), choice.Provider, choice.Model, choice.ThinkingLevel)
+	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
@@ -260,7 +349,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		})
 	})
 
-	answer, err := ag.RunStreaming(r.Context(), in.Prompt, func(delta string) {
+	answer, err := ag.RunMessage(r.Context(), msg, func(delta string) {
 		if r.Context().Err() != nil {
 			return
 		}

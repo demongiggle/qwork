@@ -106,7 +106,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   border-bottom: 1px solid var(--tool-border); overflow-wrap: anywhere;
 }
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#main.dragging-files { outline: 2px dashed var(--accent); outline-offset: -4px; }
+#main.dragging-files, .follow-panel.dragging-files { outline: 2px dashed var(--accent); outline-offset: -4px; }
 #chat-header {
   display: flex; align-items: center; gap: 6px;
   padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
@@ -411,16 +411,16 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-#btn-attach {
+.btn-attach {
   background: var(--bg);
   border-color: var(--border);
   color: var(--text);
 }
-#btn-attach:hover:not(:disabled) {
+.btn-attach:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--border);
 }
-#btn-attach:disabled { opacity: .45; cursor: default; }
+.btn-attach:disabled { opacity: .45; cursor: default; }
 #composer-status, .steer-status {
   font-size: 13px;
   color: var(--subtle);
@@ -516,9 +516,9 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
 .composer-actions .btn-cancel:hover:not(:disabled) { background: #b91c1c; }
 .composer-actions .btn-cancel:disabled, .composer-actions .btn-send[hidden] { display: none; }
 .composer-actions .btn-send:disabled { opacity: .6; cursor: wait; }
-#attachment-list, .sent-files { display: flex; flex-wrap: wrap; gap: 6px; }
-#attachment-list { max-height: 20vh; overflow: auto; padding-bottom: 2px; }
-#attachment-list:empty { display: none; }
+#attachment-list, .sent-files, .follow-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+#attachment-list, .follow-attachments { max-height: 20vh; overflow: auto; padding-bottom: 2px; }
+#attachment-list:empty, .follow-attachments:empty { display: none; }
 .file-chip {
   display: inline-flex;
   align-items: center;
@@ -794,6 +794,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 }
 #follow-prompt::backdrop { background: #1c19170a; }
 .follow-heading, .follow-submit { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.follow-submit-actions { display: flex; align-items: center; gap: 6px; }
 .follow-heading { font-size: 14px; }
 .follow-submit small { color: var(--muted); }
 #follow-prompt textarea {

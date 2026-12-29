@@ -41,7 +41,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard }, refreshActivity);
+  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard, chip, showSentFiles }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
@@ -191,14 +191,19 @@ function setToolDebug(enabled) {
   window.addEventListener("qwork:ask-about", event => {
     const {file, blob} = event.detail || {};
     if (!file || !blob) return;
-    // Follow-up prompts are text-only. Attach the crop to the main chat.
-    if (followUps.active()) followUps.select(currentId);
+    const name = file.replace(/\.[^.]+$/, "") + "-area.png";
+    const cropped = new File([blob], name, {type: "image/png"});
+    if (followUps.active()) {
+      if (!followUps.attachFiles([cropped])) {
+        status.textContent = "Wait for this follow-up to finish, then select the area again.";
+      }
+      return;
+    }
     if (!canAttach()) {
       status.textContent = "Wait for the current reply to finish, then select the area again.";
       return;
     }
-    const name = file.replace(/\.[^.]+$/, "") + "-area.png";
-    attachFiles([new File([blob], name, {type: "image/png"})], {ask: file});
+    attachFiles([cropped], {ask: file});
   });
 
   function esc(s) {

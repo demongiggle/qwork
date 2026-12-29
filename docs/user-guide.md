@@ -6,7 +6,7 @@ This guide covers everyday qwork Web usage: conversations, previews, documents, 
 
 Click the speech bubble with a plus below an assistant reply to open a follow-up tab. Type a question and press **Enter** to save the tab above the conversation; **Shift+Enter** adds a line. Continue in that tab, branch again from a reply, or choose **Main chat** to return to your draft.
 
-Each tab uses the conversation context through the selected reply — including prior tool calls and attachments — plus its own follow-ups, and can run the session's tools with the same approval flow as the main chat. Questions, tool calls, and completed answers survive reloads and restarts.
+Each tab uses the conversation context through the selected reply — including prior tool calls and attachments — plus its own follow-ups, and can run the session's tools with the same approval flow as the main chat. Attach files in the popup or tab with the attach button, paste, or drag-and-drop; they are saved in the tab's own workspace copy and shown with the message after reloads. Questions, tool calls, and completed answers survive reloads and restarts.
 
 Choose **Tree map** to review your prompts in **Main chat**, even before you create a follow-up. Read down each lane in conversation order; a follow-up starts one row below the reply it branches from. Questions on the same row may have been asked at different times. Select a question to jump to it. The × hides a tab in this browser; selecting any of its questions reopens it, and you can also use **Reopen…**.
 
