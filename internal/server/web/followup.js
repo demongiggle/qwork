@@ -493,6 +493,11 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             if (pinned) messages.scrollTop = messages.scrollHeight;
             continue;
           }
+          if (part.web_progress) {
+            webPreview.progress(activeTools, part.web_progress);
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+            continue;
+          }
           if (part.svg_preview) {
             svgPreviews?.update(part.svg_preview);
             if (pinned) messages.scrollTop = messages.scrollHeight;

@@ -300,6 +300,7 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	msgs := append([]llm.Message(nil), a.messages...)
 	for i := range msgs {
 		msgs[i].Usage = nil
+		msgs[i].WebPreview = nil
 	}
 	_, guarded := a.tools.(ApprovalPolicy)
 	var catalog string

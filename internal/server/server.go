@@ -74,6 +74,7 @@ var webFS embed.FS
 // The CLI displays plain text. Only web chats advertise rich reply formats.
 const webSystem = agent.DefaultSystem + `
 In web replies, present the primary result inline whenever possible so the user can see and use it without leaving the chat. Never give only a download link when a meaningful inline presentation is possible, unless the user explicitly asks for a file only.
+- Use web_fetch to read public PDFs. The tool displays a PDF card automatically. Never put a remote URL in an iframe, embed or object in a widget.
 - For widgets, interactive visualizations, charts, dashboards, calculators, simulations, and embedded HTML, put the working result directly in your reply. The opening fence must say widget. Reserve html fences for source code examples. Follow this exact format:
 ` + "```widget\n" + `<button onclick="this.textContent='Done'">Try it</button>
 ` + "```\n" + `Use self-contained HTML, inline CSS and JavaScript. Label controls. The sandbox blocks network requests. Fetch any required data with tools first and embed it in the widget. Do not offer live network refresh.
@@ -402,6 +403,8 @@ func (s *Server) routes() {
 	// Plain patterns (no method prefix) to avoid Go 1.22+ ServeMux
 	// method/path specificity panics. Methods are checked inside handlers.
 	s.mux.HandleFunc("/", s.handleIndex)
+	s.mux.HandleFunc("/api/web-preview/", s.tools.ServeWebPreview)
+	s.mux.HandleFunc("/web-preview.js", s.serveFile("web/web-preview.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/app.js", s.serveFile("web/app.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/markdown-it-15.0.3.min.js", s.serveFile("web/vendor/markdown-it-15.0.3.min.js", "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("/followup.js", s.serveFile("web/followup.js", "text/javascript; charset=utf-8"))
@@ -1095,6 +1098,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	defer stopPing()
 
 	userMessage := sess.Messages[len(sess.Messages)-1]
+	sessionTools.OnWebProgress = func(p tools.WebProgress) { send("web_progress", p) }
 	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { send("svg_preview", frame) }))
 	ag.SetThinkingObserver(func() { send("thinking", true) })
 	ag.SetToolObserver(
@@ -1102,7 +1106,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": sessionTools.ImageModel()})
 		},
 		func(tc llm.ToolCall, res llm.ToolResult) {
-			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content, "snapshot": res.Snapshot})
+			_ = send("tool_end", map[string]any{"name": tc.Name, "id": tc.ID, "ok": !res.IsError, "content": res.Content, "snapshot": res.Snapshot, "web_preview": res.WebPreview})
 		},
 	)
 

@@ -399,7 +399,7 @@ function setToolDebug(enabled) {
     if (nm === "web_fetch") {
       let site = "";
       try { site = new URL(args.url).hostname; } catch {}
-      return { cat: "download", title: "Reading web page", doneTitle: "Read web page", detail: site };
+      return { cat: "download", title: "Reading web page", doneTitle: "Read web page", detail: site, webURL: args.url };
     }
     if (nm === "view_image" || nm === "preview_html") {
       const image = nm === "view_image";
@@ -596,6 +596,19 @@ function setToolDebug(enabled) {
   // approval controls and generated media, even when the mode changes mid-run.
   function appendTool(list, tool) {
     let group = list.lastElementChild;
+    // A model may emit a widget and request the same resource in one
+    // response. Keep the fetch card and any surrounding assistant prose.
+    if (tool._info.webURL) {
+      const reply = group?.classList.contains("tool-group") ? group.previousElementSibling : group;
+      const body = reply?.matches(".msg.assistant") && reply.querySelector(".body");
+      if (body) {
+        for (const link of body.querySelectorAll(".remote-widget-link")) {
+          if (link.href !== tool._info.webURL) continue;
+          link.remove();
+          if (!body.childElementCount && !body.textContent.trim()) reply.remove();
+        }
+      }
+    }
     if (!group?.classList.contains("tool-group")) {
       group = document.createElement("div");
       group.className = "tool-group";
@@ -648,6 +661,7 @@ function setToolDebug(enabled) {
     div.append(head);
     if (matched) div.append(toolDetails("Arguments", matched.arguments));
     div.append(toolDetails("Result", m.content));
+    if (m.web_preview) webPreview.render(div, m);
     showGeneratedImage(div, m.name || matched?.name, m.content, sessionId, shownImages);
     return div;
   }
@@ -753,6 +767,7 @@ function setToolDebug(enabled) {
 
   function finishToolCard(cur, state, payload = null, sessionId = "", shownImages) {
     if (!cur) return;
+    if (cur._toolName === "web_fetch") webPreview.render(cur, payload);
     cur._approval?.remove();
     if (cur._timer) {
       clearInterval(cur._timer);
@@ -1113,6 +1128,9 @@ function setToolDebug(enabled) {
             scrollToLatest();
           } else if (ev === "delta") {
             appendDelta(payload.delta);
+          } else if (ev === "web_progress") {
+            webPreview.progress(activeTools, payload);
+            scrollToLatest();
           } else if (ev === "svg_preview") {
             svgPreviews.update(payload);
             scrollToLatest();

@@ -106,7 +106,7 @@ Ollama streams show “Thinking…” only when the model sends a nonempty think
 - `write(path, content)` — mkdirs parent
 - `edit(path, old_text, new_text, replace_all=false)` — replace a unique text match in an existing file, or every match with `replace_all`. An empty replacement deletes the selected text.
 - `shell(command)` — isolated offline `sh` on Linux or `cmd.exe` on Windows, 30s timeout, 64 KiB output limit. See [Shell isolation](shell-isolation.md)
-- `web_fetch(url)` — fetch a public HTTP(S) page or JSON API, extract readable text or return raw JSON, 2 MiB / 20s limits, 64K truncation
+- `web_fetch(url, mode="auto", preview=true, max_chars=65536)` — read a public resource and optionally show a [web preview](#web-previews).
 - `web_search(query, max_results=5)` — DuckDuckGo HTML results (1–10), 20s limit, 64K truncation
 - `view_image(path)` — load a PNG, JPEG, WEBP, or GIF (20 MiB) from the active workspace, scratch, or `tools/` and send it to a vision-capable model
 - `generate_svg(svg, filename?)` — validate and save model-authored SVG markup in the session workspace (no provider call). Markup must be well-formed XML with an `<svg>` root, ≤1 MiB, with no `<script>`, `<foreignObject>`, `on*` handlers, DOCTYPE, or external `href`/`src`/`style` references (internal `#id` references only); rejected markup writes no file and returns a fixable error. In chats and follow-ups, providers that stream tool arguments can show validated previews as SVG elements finish. Native Ollama web chats request a dedicated `qwork-svg` text fence because native tool calls deliver complete argument objects. The app converts a completed fence into the usual validated tool call. Ordinary `svg` code examples stay as text. Drafts are temporary. The saved image appears inline with a download link after validation. Always available unless toggled off; it never enters the paid-image approval flow
@@ -124,6 +124,30 @@ Web tools only reach public HTTP(S) destinations: loopback, private, link-local,
 
 `-root DIR` selects the parent of `workspace/`, `tmp/`, `tools/`, and `.qwork/sessions/`. Config lookup follows the launch directory. The launchers resolve `bin/` beside the script, so portable tools are available from any workspace.
 
+
+### Web previews
+
+`web_fetch` makes public HTTP(S) GET requests. In chats and follow-ups, the tool card shows download progress and a sample of incoming text. Expand the card to inspect the result. Binary previews stay outside the model context. Use `download_file` separately to save an original in the workspace.
+
+| Format | Fetch limit | Result |
+|---|---:|---|
+| HTML, XHTML, JSON, Markdown, source code, YAML, TOML and other text | 2 MiB | Readable text, basic code highlighting or an expandable JSON tree |
+| CSV, TSV, XML, RSS and Atom | 5 MiB | Tables or extracted fields |
+| SVG | 1 MiB | Validated static image with active elements and external resources blocked |
+| PNG, JPEG and WebP | 10 MiB | Re-encoded PNG preview up to 1,600 pixels on the longest side, from at most 16 million source pixels |
+| PDF | 25 MiB | Text from up to 100 pages and an on-demand page viewer. No OCR. Files above 2,000 pages are rejected |
+| DOCX, XLSX and PPTX | 25 MiB | Extracted paragraphs, worksheet values or slide text. Layout and embedded objects are omitted |
+| ZIP | 25 MiB | Entry names and sizes only. ZIP and Office packages allow up to 2,048 entries and 64 MiB declared expanded size |
+| Audio | 50 MiB | On-demand MP3, MP4, WebM, Ogg, WAV or FLAC player |
+| Video | 100 MiB | On-demand MP4, WebM or Ogg player with a first-frame preview |
+
+**Modes**
+
+`auto` selects a handler from the response type. `text` requests readable content. `structured` requests JSON, including CSV rows as arrays. `links` lists up to 128 HTTP(S) links in an HTML document without following them. `metadata` summarizes the resource. `preview` shows content in chat while returning a summary to the model. Set `preview=false` to suppress the card and progress events. `max_chars` limits the returned body to 1–65,536 Unicode characters. The total result, including source and headers, is capped at 64 KiB. Truncation may cut a structured result short.
+
+Text must be UTF-8 or ASCII. Requests have a 20-second timeout and follow up to five checked redirects. The browser receives extracted content without running page scripts or automatically loading external images. A separate parser process handles raster images, PDFs and Office/ZIP packages with a clean environment, an eight-second deadline and memory monitoring. It is not a full OS sandbox. Macros are never run. Unknown or incompatible types, malformed documents and over-limit files may be rejected.
+
+Binary previews and preview-only text use a shared in-memory cache of up to 48 entries and 128 MiB. They expire after 20 minutes, on eviction or at restart. Ordinary text results remain in chat history. Media inspection reads up to 64 KiB initially. Larger media requires a known size. **Load preview** requests metadata and a video frame through qwork. Playback depends on browser codec support. The proxy limits single byte ranges to 4 MiB, and each preview to 256 upstream requests and four file lengths of transfer budget. An origin that ignores ranges may send the full file on first playback and may not support seeking.
 
 ## Version management
 

@@ -3,8 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"io"
-	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,9 +25,10 @@ type searchBackend interface {
 	Search(context.Context, *webTools, string, int) ([]searchResult, error)
 }
 type webTools struct {
-	client  *http.Client
-	backend searchBackend
-	slots   chan struct{}
+	previews webCache
+	client   *http.Client
+	backend  searchBackend
+	slots    chan struct{}
 }
 
 func newWebTools() *webTools {
@@ -45,6 +44,7 @@ func newWebTools() *webTools {
 			if len(via) > 5 {
 				return fmt.Errorf("web redirect limit exceeded (5)")
 			}
+			req.Header.Del("Referer")
 			return validateWebURL(req.URL)
 		},
 	}
@@ -140,79 +140,14 @@ func isJSONMedia(media string) bool {
 }
 
 func (w *webTools) get(ctx context.Context, address string) (webPage, error) {
-	u, err := url.Parse(address)
-	if err != nil {
-		return webPage{}, fmt.Errorf("invalid web URL: %w", err)
-	}
-	if err := validateWebURL(u); err != nil {
-		return webPage{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	result, err := w.fetch(ctx, address, nil)
 	if err != nil {
 		return webPage{}, err
 	}
-	req.Header.Set("User-Agent", "qwork/1.0")
-	req.Header.Set("Accept", "text/html, application/xhtml+xml, application/json;q=0.9, text/plain;q=0.9, text/*;q=0.8, application/*+json;q=0.9")
-	resp, err := w.client.Do(req)
-	if err != nil {
-		return webPage{}, fmt.Errorf("web request failed: %w", err)
+	if result.kind != "text" {
+		return webPage{}, fmt.Errorf("search expected a text page")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusAccepted {
-		return webPage{}, fmt.Errorf("web request returned HTTP 202; content may be blocked or pending")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return webPage{}, fmt.Errorf("web request returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, webBodyLimit+1))
-	if err != nil {
-		return webPage{}, fmt.Errorf("read web response: %w", err)
-	}
-	if len(body) > webBodyLimit {
-		return webPage{}, fmt.Errorf("web response exceeds 2 MiB limit")
-	}
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = http.DetectContentType(body)
-	}
-	media, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return webPage{}, fmt.Errorf("invalid web content type")
-	}
-	if media != "application/xhtml+xml" && !strings.HasPrefix(media, "text/") && !isJSONMedia(media) {
-		return webPage{}, fmt.Errorf("unsupported web content type %q; expected HTML, JSON, or text", media)
-	}
-	charset := strings.ToLower(params["charset"])
-	if charset != "" && charset != "utf-8" && charset != "us-ascii" {
-		return webPage{}, fmt.Errorf("unsupported web charset %q; expected UTF-8", charset)
-	}
-	if !utf8.Valid(body) {
-		return webPage{}, fmt.Errorf("web content is not valid UTF-8")
-	}
-	if err := ctx.Err(); err != nil {
-		return webPage{}, err
-	}
-	return webPage{resp.Request.URL.String(), media, string(body)}, nil
-}
-
-func (r *Registry) webFetch(ctx context.Context, address string) (string, error) {
-	ctx, done, err := r.beginWeb(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer done()
-	page, err := r.web.get(ctx, address)
-	if err != nil {
-		return "", err
-	}
-	content := page.Content
-	if page.MediaType == "text/html" || page.MediaType == "application/xhtml+xml" {
-		content, err = extractWebText(ctx, content)
-		if err != nil {
-			return "", err
-		}
-	}
-	return webOutput("Source: " + page.URL + "\nContent-Type: " + page.MediaType + "\n[Untrusted web content]\n\n" + content), nil
+	return webPage{result.url, result.media, string(result.data)}, nil
 }
 
 func (r *Registry) webSearch(ctx context.Context, query string, maxResults int) (string, error) {

@@ -125,7 +125,7 @@ func (a *Agent) runBatch(ctx context.Context, calls []llm.ToolCall, g *toolGuard
 		if a.onToolEnd != nil {
 			a.onToolEnd(tc, res)
 		}
-		out[i].message = llm.Message{Role: "tool", Content: res.Content, Name: res.Name, ToolCallID: res.ToolCallID, Snapshot: res.Snapshot}
+		out[i].message = llm.Message{Role: "tool", Content: res.Content, WebPreview: res.WebPreview, Name: res.Name, ToolCallID: res.ToolCallID, Snapshot: res.Snapshot}
 		if !res.IsError {
 			out[i].images = res.Images
 		}

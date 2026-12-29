@@ -26,10 +26,21 @@ type Image struct {
 // ToolImagePrompt accompanies tool images sent under the provider's user role.
 const ToolImagePrompt = "Image data loaded by the requested tool calls."
 
+// WebPreview is UI-only. Binary data and remote playback URLs stay in the server.
+type WebPreview struct {
+	Type        string `json:"type"`
+	Size        int64  `json:"size"`
+	Token       string `json:"token,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Mode        string `json:"mode"`
+}
+
 // Message is a single conversation turn. ToolCallID/ToolCalls follow the
 // same pairing convention as qcode: an assistant message carries ToolCalls,
 // each result comes back as a message with Role "tool" + ToolCallID.
 type Message struct {
+	WebPreview    *WebPreview       `json:"web_preview,omitempty"`
 	Usage         *Usage            `json:"usage,omitempty"` // Local completion metadata, excluded from provider requests.
 	ResponseItems []json.RawMessage `json:"response_items,omitempty"`
 	Snapshot      string            `json:"snapshot,omitempty"`
@@ -139,13 +150,14 @@ type Response struct {
 
 // ToolResult is one tool execution result fed back to the model.
 type ToolResult struct {
-	InvalidInput bool    `json:"-"` // Deterministic validation failure before any mutation.
-	Snapshot     string  `json:"-"`
-	ToolCallID   string  `json:"tool_call_id"`
-	Name         string  `json:"name"`
-	Content      string  `json:"content"`
-	IsError      bool    `json:"is_error,omitempty"`
-	Images       []Image `json:"-"`
+	WebPreview   *WebPreview `json:"-"`
+	InvalidInput bool        `json:"-"` // Deterministic validation failure before any mutation.
+	Snapshot     string      `json:"-"`
+	ToolCallID   string      `json:"tool_call_id"`
+	Name         string      `json:"name"`
+	Content      string      `json:"content"`
+	IsError      bool        `json:"is_error,omitempty"`
+	Images       []Image     `json:"-"`
 }
 
 // ToolArgumentsCallback receives cumulative, possibly incomplete JSON during generation.

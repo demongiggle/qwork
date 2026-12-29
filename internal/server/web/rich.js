@@ -360,6 +360,27 @@ window.renderAssistant = (() => {
         (/<style\b/i.test(source) && /<(?:div|section|main|article|button|input|canvas|svg|form)\b/i.test(source)));
   }
 
+  // An external document cannot load in a widget's offline sandbox. Parse
+  // only standalone embeds in an inert template, then keep just a safe link.
+  function remoteWidgetLink(source) {
+    if (!/^\s*<(iframe|embed|object)\b/i.test(source)) return;
+    const template = document.createElement("template");
+    template.innerHTML = source.trim();
+    const node = template.content.firstElementChild;
+    if (template.content.childNodes.length !== 1 || !node?.matches("iframe, embed, object")) return;
+    let url;
+    try { url = new URL(node.getAttribute(node.matches("object") ? "data" : "src")); }
+    catch { return; }
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+    const link = document.createElement("a");
+    link.className = "remote-widget-link";
+    link.href = url.href;
+    link.rel = "noopener noreferrer";
+    link.target = "_blank";
+    link.textContent = url.hostname + url.pathname;
+    return link;
+  }
+
   markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index];
     const language = token.info.trim().toLowerCase();
@@ -377,7 +398,10 @@ window.renderAssistant = (() => {
       if (!closed && (language === "widget" || looksLikeWidget(token.content))) return "<p>Widget incomplete.</p>";
       if (closed) {
         if (language === "mermaid") return slot(env, () => framePreview(language, token.content));
-        if (language === "widget") return slot(env, () => new ChatWidget(token.content));
+        if (language === "widget") {
+          const link = remoteWidgetLink(token.content);
+          return slot(env, () => link || new ChatWidget(token.content));
+        }
         if (looksLikeWidget(token.content)) {
           const preview = slot(env, () => new ChatWidget(token.content));
           if (env.streaming) return preview;

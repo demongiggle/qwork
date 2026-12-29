@@ -17,6 +17,7 @@ import (
 	"github.com/DemonGiggle/qwork/internal/llm"
 	"github.com/DemonGiggle/qwork/internal/qlog"
 	"github.com/DemonGiggle/qwork/internal/sessions"
+	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
 type followUpRequest struct {
@@ -232,6 +233,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	send("branch_id", branch.ID)
 
 	imageModel := sessionTools.ImageModel()
+	sessionTools.OnWebProgress = func(p tools.WebProgress) { sendObj(map[string]any{"web_progress": p}) }
 	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { sendObj(map[string]any{"svg_preview": frame}) }))
 	ag.SetThinkingObserver(func() { sendObj(map[string]bool{"thinking": true}) })
 	ag.SetToolObserver(
@@ -248,7 +250,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				"name":    tc.Name,
 				"id":      tc.ID,
 				"ok":      !res.IsError,
-				"content": res.Content, "snapshot": res.Snapshot,
+				"content": res.Content, "snapshot": res.Snapshot, "web_preview": res.WebPreview,
 			}})
 		},
 	)
