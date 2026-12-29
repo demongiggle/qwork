@@ -421,7 +421,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   border-color: var(--border);
 }
 .btn-attach:disabled { opacity: .45; cursor: default; }
-#composer-status, .steer-status {
+#composer-status, .steer-status, .attach-status {
   font-size: 13px;
   color: var(--subtle);
   min-width: 0;
@@ -429,7 +429,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#composer-status:empty, .steer-status:empty { display: none; }
+#composer-status:empty, .steer-status:empty, .attach-status:empty { display: none; }
 .composer-actions { flex-wrap: wrap; }
 .composer-actions > .btn-send, .composer-actions > .btn-cancel { margin-left: auto; flex-shrink: 0; }
 #selection-pills { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }

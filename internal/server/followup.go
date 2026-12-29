@@ -233,7 +233,8 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		defer os.RemoveAll(stagingDir)
 		promptText := ""
 		var upErr error
-		msg, cleanup, upErr = s.readUserMessage(w, r, func() (*os.Root, error) {
+		var stagedCleanup func(bool)
+		msg, stagedCleanup, upErr = s.readUserMessage(w, r, func() (*os.Root, error) {
 			return os.OpenRoot(stagingDir)
 		}, func(name, value string) error {
 			switch name {
@@ -264,8 +265,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			fail(upErr)
 			return
 		}
-		cleanup(true)
-		cleanup = func(bool) {}
+		stagedCleanup(true)
 		if e := prepare(promptText); e != nil {
 			fail(e)
 			return
@@ -280,6 +280,12 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			if e := os.Rename(filepath.Join(stagingDir, "uploads", batch), filepath.Join(uploadsDir, batch)); e != nil {
 				writeErr(w, 500, e)
 				return
+			}
+			moved := filepath.Join(uploadsDir, batch)
+			cleanup = func(saved bool) {
+				if !saved {
+					_ = os.RemoveAll(moved)
+				}
 			}
 		}
 	} else if e := prepare(in.Prompt); e != nil {

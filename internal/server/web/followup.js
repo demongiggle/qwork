@@ -115,6 +115,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       list.replaceChildren(...draft.files.map(entry => toolUI.chip?.(entry.file.name, entry.url, () => {
         draft.files.splice(draft.files.indexOf(entry), 1);
         if (entry.url) URL.revokeObjectURL(entry.url);
+        onStatus("");
         render();
       }, entry.file.name, entry.file)).filter(Boolean));
     }
@@ -173,11 +174,13 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     draft.clear = () => {
       for (const entry of draft.files) if (entry.url) URL.revokeObjectURL(entry.url);
       draft.files = [];
+      onStatus("");
       render();
     };
     draft.take = () => {
       const files = draft.files;
       draft.files = [];
+      onStatus("");
       render();
       return files;
     };
@@ -347,7 +350,8 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     div.append(icon);
   }
 
-  const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popup.querySelector(".steer-status").textContent = msg; });
+  const popupStatus = popup.querySelector(".attach-status");
+  const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popupStatus.textContent = msg; });
 
   popup.addEventListener("close", () => { popupDraft.clear(); source = null; });
   popup.querySelector("button").onclick = () => popup.close();
@@ -374,12 +378,13 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         <button type="button" class="btn-attach" aria-label="Attach files" title="Attach files">${attachIcon}</button>
         <button type="button" class="btn-cancel" aria-label="Stop" title="Stop" disabled>${cancelIcon}</button>
         <button type="submit" class="btn-send" aria-label="Send" title="Send (Enter)">${sendIcon}</button>
-      </div><span class="steer-status" role="status"></span></form>`;
+      </div><span class="attach-status" role="status"></span></form>`;
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
     const tab = {id, index, group, panel, input, parentID, branchID, revision: 0, turns: []};
-    tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { panel.querySelector(".steer-status").textContent = msg; });
+    const attachStatus = panel.querySelector(".attach-status");
+    tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { attachStatus.textContent = msg; });
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
     tab.open = button(prompt, prompt, () => select(id, tab));
     group.append(tab.open, button("×", "Hide follow-up: " + prompt, () => {
@@ -698,6 +703,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       cancel.onclick = null;
       input.oninput = null;
       updateAction();
+      tab.draft?.notify("");
       tab.draft?.render();
       if (!restored) for (const entry of files) if (entry.url) URL.revokeObjectURL(entry.url);
     }
