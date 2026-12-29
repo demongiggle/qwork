@@ -536,6 +536,26 @@ function setToolDebug(enabled) {
     }
   }
 
+  function chatGreeting() {
+    const greetings = [
+      "Hi! What’s on your mind?",
+      "What shall we work on today?",
+      "Hello! How can I help?",
+      "What would you like to explore?",
+      "Where shall we start?",
+      "What are we making today?",
+    ];
+    const emojis = ["👋", "🌱", "✨", "☀️", "🚀", "💡", "🌻", "🎨"];
+    const pick = items => items[Math.floor(Math.random() * items.length)];
+    const heading = document.createElement("h2");
+    heading.className = "chat-greeting";
+    const emoji = document.createElement("span");
+    emoji.setAttribute("aria-hidden", "true");
+    emoji.textContent = pick(emojis);
+    heading.append(emoji, pick(greetings));
+    return heading;
+  }
+
   function renderMessages(msgs = [], sessionId = currentId) {
     msgs = msgs || [];
     // Keep existing widgets and media mounted while appending a finished turn.
@@ -549,11 +569,8 @@ function setToolDebug(enabled) {
     if (!appendTurn) msgsEl.replaceChildren();
     shownMessages = msgs;
     if ($("cache-report").open) renderCacheReport();
-    if (!msgs || msgs.length === 0) {
-      const d = document.createElement("div");
-      d.className = "msg assistant";
-      d.innerHTML = `<div class="role">assistant</div><div class="body">Hi, I'm qwork running locally. Ask me anything — if I need to read files or run commands, I'll call tools myself.</div>`;
-      msgsEl.appendChild(d);
+    if (!msgs.length) {
+      if (!activeChat) msgsEl.appendChild(chatGreeting());
       return;
     }
     const callById = new Map();
@@ -904,7 +921,6 @@ function setToolDebug(enabled) {
     if (activeChat) {
       if (activeChat.view.parentNode !== msgsEl) {
         renderMessages(activeChat.history);
-        if (!activeChat.history.length) msgsEl.replaceChildren();
         msgsEl.append(activeChat.view);
       }
       msgsEl.scrollTop = msgsEl.scrollHeight;
