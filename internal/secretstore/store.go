@@ -114,11 +114,20 @@ func Delete(scope, ref string) error {
 	return result
 }
 
+// Only fixed, package-defined hints are safe to show during sign-in.
+type availabilityHint string
+
+func (h availabilityHint) Error() string { return string(h) }
+func (h availabilityHint) Unwrap() error { return ErrUnavailable }
+
 // Available checks access before starting an interactive OAuth flow.
 func Available() error {
 	_, err := System.Get("QWork/availability")
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if hint, ok := err.(availabilityHint); ok {
+		return hint
 	}
 	return ErrUnavailable
 }

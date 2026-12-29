@@ -115,6 +115,11 @@ dist-readme:
 	"   - opencode-go without api_key_path reads OPENCODE_API_KEY / QWORK_API_KEY" \
 	"   - or set api_key_path to a one-line key file (linux/windows, read at startup, beats env)" \
 	"   - ollama needs no key, base_url defaults to http://127.0.0.1:11434" \
+	"   - ChatGPT sign-in and saving API keys in Manage providers use the OS credential store." \
+	"     Windows includes Credential Manager. Linux (including WSL) needs a session D-Bus" \
+	"     and an unlocked default Secret Service keyring. On Ubuntu with a GUI, if missing, run" \
+	"       sudo apt install gnome-keyring seahorse" \
+	"     Then run seahorse as your regular user to create or unlock the default password keyring." \
 	"   - use migrate-keys for older settings and keep key files out of shared directories" \
 	"" \
 	"2) Run it (the web UI is the main act)" \

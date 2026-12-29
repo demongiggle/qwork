@@ -23,7 +23,7 @@ One Go binary for Linux and Windows, with a browser UI for real work and a termi
 - **The assistant learns reusable tricks.** When the AI solves a repeatable job — cleaning up a monthly spreadsheet, checking a price — it can save the method as a reusable tool in **Tools**. Next time it does the same job in seconds instead of starting from scratch, in any chat. The workspace gets smarter as you use it.
 - **Change direction while it's still working.** Realizing mid-task that you want a different angle? Just type the correction. The assistant finishes the step it's on, then picks up your new instruction — no restart, no lost context. Clear the prompt to get **Stop** back.
 - **You choose the brain.** qwork is the desk and the tools; the *model* is the brain doing the thinking. Use a free one running on your own computer, a powerful cloud one, or an AI subscription you already pay for. Switch provider, model, or thinking level anytime from the model pill or `Ctrl/Cmd+P`, remembered per workspace — and never get locked into one company. See [Bring your own model](#bring-your-own-model).
-- **One folder you can carry anywhere.** Nothing to install beyond extracting one folder and launching it. Settings, chats, files, and saved tools all live inside that folder, so copying it to a new machine — or a USB stick — moves your whole workspace. It even works offline once set up, and portable installs check for updates on their own. Layout details: [Packaging and distribution](docs/dist.md).
+- **One folder you can carry anywhere.** Extract the folder and launch qwork. Some features use system services such as the OS credential store. Settings, chats, files, and saved tools all live inside that folder, so copying it to a new machine — or a USB stick — moves your whole workspace. It even works offline once set up, and portable installs check for updates on their own. Layout details: [Packaging and distribution](docs/dist.md).
 - **It works in a locked room, and asks before going outside.** The assistant can read and edit files in your workspace and run code offline in an isolated room with no internet and no keys to the rest of your computer. Anything that would send a file out, download something, or install something stops first, shows you exactly what it wants to do, and waits for your yes. Passwords and secret keys are blacked out before anything is sent to the AI service. See [Security](#security).
 
 The small badge above **Settings** tracks your [workspace achievements](docs/reference.md#workspace-achievements). Click it to see what you have tried and discover features such as Ask on a PDF. Hide the badge and notifications under **Settings → Appearance**.
@@ -34,7 +34,8 @@ The small badge above **Settings** tracks your [workspace achievements](docs/ref
 
 1. Download a [portable package from Releases](https://github.com/demongiggle/qwork/releases) and extract it.
 2. Copy `qwork.toml.example` to `qwork.toml` and set your provider (see [Configuration](docs/configuration.md)).
-3. Launch it:
+3. For **ChatGPT sign-in** or saving API keys in **Manage providers**, check the credential store first. Windows includes Credential Manager. Linux (including WSL) needs an unlocked default keyring on the session D-Bus. On Ubuntu with a GUI, if you lack a Secret Service provider, run `sudo apt install gnome-keyring seahorse` and [set up the default keyring](docs/configuration.md#ubuntu-and-wsl-keyring-setup).
+4. Launch it:
 
    ```sh
    ./run.sh              # Linux

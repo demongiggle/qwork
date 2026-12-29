@@ -36,6 +36,8 @@ Prompts, replies, and Tree map previews support Markdown and offline LaTeX math 
 
 ## Settings
 
+For ChatGPT sign-in or saving API keys, check the [credential store requirements](configuration.md#os-credential-store) first. Linux users may need to [install and unlock a keyring](configuration.md#ubuntu-and-wsl-keyring-setup).
+
 Open **Settings** at the bottom of the sidebar or visit `/#settings`. Choose the chat provider, model, and thinking level, then select **Save changes**. The workspace remembers these choices in `.qwork/selection.json`; messages already running keep their original settings.
 
 Image generation starts with the model marked **(Default)** in Settings, as configured in `qwork.toml`. Choose **Off** or a different model and save to remember your choice across restarts. If a saved model becomes unavailable, Settings shows **Off** and explains why. Keys stay on the server.

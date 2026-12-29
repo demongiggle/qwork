@@ -49,6 +49,8 @@ The manager writes to `qwork.toml` (or the file passed with `-config`) and saves
 
 ### ChatGPT sign-in
 
+Before signing in, check the [OS credential store](#os-credential-store) on the machine running qwork. Windows includes Credential Manager. Linux users can follow the [Ubuntu and WSL keyring setup](#ubuntu-and-wsl-keyring-setup) if Secret Service is missing or locked.
+
 In the provider manager, choose **Add provider → ChatGPT → Sign in with ChatGPT**. If the new tab is blocked, click **Open ChatGPT sign-in** in the banner. Once you approve plan access, qwork connects to ChatGPT, saves the provider, and returns to the provider list automatically.
 
 From the terminal, run `qwork login chatgpt` (or `./run.sh login chatgpt` in the Linux package) and set `name = "chatgpt"` under `[provider]`. If the browser is on another machine, paste the full callback URL into the waiting terminal.
@@ -65,6 +67,23 @@ To remove the local login, edit a ChatGPT provider and select **Sign out**, or r
 - **Moving the directory** — keep the config and `.qwork/auth/` together. Renaming the directory works with the same OS account and store. On another machine or account, sign in again and re-enter stored keys. Copies using the same store share references until a key or token is replaced. Deleting or rotating a shared credential can require signing in again in the other copy.
 - **ChatGPT login** — `.qwork/auth/chatgpt-oauth.json` holds only a credential reference. If you previously signed in with a plaintext token file, sign in again.
 - **Stored API keys** — the provider manager binds each key to the connection ID, provider type and endpoint. Changing the endpoint requires fresh authentication. Saving a replacement or deleting the connection retires the old entry. A connection test alone never saves a key. File references and image-provider keys stay file-based.
+
+#### Ubuntu and WSL keyring setup
+
+Use these steps for ChatGPT sign-in or saving API keys in **Manage providers** on Ubuntu Desktop or Ubuntu under WSL with Linux GUI support. The Linux build uses the Linux session's keyring even when the browser runs on Windows.
+
+If you already have a Secret Service provider, use its password manager to unlock the default keyring and skip installation. Otherwise, install `gnome-keyring` to provide Secret Service and `seahorse` (Passwords and Keys) to manage it. Run these commands in Ubuntu.
+
+```sh
+sudo apt update
+sudo apt install gnome-keyring seahorse
+seahorse
+```
+
+1. In **Passwords and Keys**, unlock the default password keyring. If none exists, create a **Password Keyring**, choose a password and set it as default.
+2. Start qwork as the same Linux user in the same session, then [sign in to ChatGPT](#chatgpt-sign-in). If qwork is already running, retry sign-in.
+
+If you see **OS credential store unavailable or locked** after restarting WSL, reopen `seahorse` and unlock the keyring. If your Linux session has no desktop or session D-Bus, you can run the Windows build on Windows to use Credential Manager.
 
 ## API keys
 

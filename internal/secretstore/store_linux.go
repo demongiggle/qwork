@@ -20,6 +20,26 @@ const (
 	iface    = "org.freedesktop.Secret."
 )
 
+const (
+	noBus            availabilityHint = "Cannot connect to the Linux session D-Bus. Start QWork from your desktop session with DBUS_SESSION_BUS_ADDRESS set to a local Unix socket."
+	noService        availabilityHint = "Linux Secret Service is missing from this session. Install or start a provider such as GNOME Keyring. On WSL, use a Linux keyring or run the Windows build of QWork."
+	noCollection     availabilityHint = "Linux Secret Service has no default keyring. Create a password keyring and set it as default, then retry."
+	lockedCollection availabilityHint = "Unlock the default Linux keyring in your password manager and retry."
+)
+
+func defaultCollectionError(err error, path dbus.ObjectPath) error {
+	if err != nil {
+		if e, ok := err.(dbus.Error); ok && e.Name == "org.freedesktop.DBus.Error.ServiceUnknown" {
+			return noService
+		}
+		return ErrUnavailable
+	}
+	if path == "/" {
+		return noCollection
+	}
+	return nil
+}
+
 type secret struct {
 	Session     dbus.ObjectPath
 	Parameters  []byte
@@ -42,24 +62,31 @@ func (native) Delete(name string) error {
 func access(name string, data []byte, remove bool) ([]byte, error) {
 	addr := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
 	if !strings.HasPrefix(addr, "unix:") || strings.Contains(addr, ";") {
-		return nil, ErrUnavailable
+		return nil, noBus
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, err := dbus.Connect(addr, dbus.WithContext(ctx))
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, noBus
 	}
 	defer conn.Close()
 	call := func(path dbus.ObjectPath, method string, args ...any) *dbus.Call {
 		return conn.Object(service, path).CallWithContext(ctx, method, 0, args...)
 	}
 	var collection dbus.ObjectPath
-	if call(base, iface+"Service.ReadAlias", "default").Store(&collection) != nil || collection == "/" {
-		return nil, ErrUnavailable
+	err = call(base, iface+"Service.ReadAlias", "default").Store(&collection)
+	if err := defaultCollectionError(err, collection); err != nil {
+		return nil, err
 	}
 	var locked dbus.Variant
-	if call(collection, "org.freedesktop.DBus.Properties.Get", iface+"Collection", "Locked").Store(&locked) != nil || locked.Value() != false {
+	if call(collection, "org.freedesktop.DBus.Properties.Get", iface+"Collection", "Locked").Store(&locked) != nil {
+		return nil, ErrUnavailable
+	}
+	if locked.Value() == true {
+		return nil, lockedCollection
+	}
+	if locked.Value() != false {
 		return nil, ErrUnavailable
 	}
 	attrs := map[string]string{"application": "qwork", "credential": name}

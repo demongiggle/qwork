@@ -57,7 +57,7 @@ func chatGPTLogin(parent context.Context, oauthPath string, stdin io.Reader, std
 	}
 	defer loginMu.Unlock()
 	if err := secretstore.Available(); err != nil {
-		return loginMessage(secretstore.ErrUnavailable.Error())
+		return loginMessage(err.Error())
 	}
 	hostPath, err := chatgptoauth.HostPathForOAuth(oauthPath)
 	if err != nil {
