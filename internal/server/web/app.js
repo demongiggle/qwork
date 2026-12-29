@@ -1285,7 +1285,7 @@ function setToolDebug(enabled) {
   // inline (CSS caps it again on narrow windows), and remembered.
   const SIDEBAR_MIN_WIDTH = 180;
   const SIDEBAR_MAX_WIDTH = 560;
-  function defaultSidebarWidth() { return window.innerWidth <= 760 ? 200 : 300; }
+  function defaultSidebarWidth() { return window.innerWidth <= 760 ? 200 : 260; }
   function setSidebarWidth(width, persist = false) {
     const clamped = Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)));
     sidebar.style.width = clamped + "px";

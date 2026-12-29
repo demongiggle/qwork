@@ -37,7 +37,7 @@ body {
 }
 #app { display: flex; height: 100vh; }
 #sidebar {
-  width: 300px;
+  width: 260px;
   min-width: 180px;
   max-width: min(560px, 60vw);
   flex: none;

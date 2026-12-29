@@ -77,17 +77,17 @@ func TestSidebarResizeHandleServed(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, want := range []string{`id="sidebar-resize"`, `role="separator"`, `aria-controls="sidebar"`} {
+	for _, want := range []string{`id="sidebar-resize"`, `role="separator"`, `aria-controls="sidebar"`, `aria-valuenow="260"`} {
 		if !strings.Contains(get("/"), want) {
 			t.Fatalf("/ missing sidebar resize handle %q", want)
 		}
 	}
-	for _, want := range []string{"sidebarResize.onpointerdown", "setPointerCapture", "qwork.sidebarWidth", "aria-valuenow"} {
+	for _, want := range []string{"sidebarResize.onpointerdown", "setPointerCapture", "qwork.sidebarWidth", "aria-valuenow", "window.innerWidth <= 760 ? 200 : 260"} {
 		if !strings.Contains(get("/app.js"), want) {
 			t.Fatalf("/app.js missing sidebar resize wiring %q", want)
 		}
 	}
-	for _, want := range []string{"#sidebar-resize", "col-resize"} {
+	for _, want := range []string{"#sidebar-resize", "col-resize", "#sidebar {\n  width: 260px;"} {
 		if !strings.Contains(get("/style.css"), want) {
 			t.Fatalf("/style.css missing sidebar resize styles %q", want)
 		}
