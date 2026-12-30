@@ -58,6 +58,7 @@ type Agent struct {
 	steering    *Steering
 	onToolStart func(llm.ToolCall)
 	onToolEnd   func(llm.ToolCall, llm.ToolResult)
+	onStep      func([]llm.Message)
 
 	// Debug log (optional, server wires stderr). Nil = silent.
 	// Set via SetLogger. CLI leaves it nil.
@@ -82,6 +83,12 @@ func (a *Agent) SetThinkingObserver(f func()) { a.onThinking = f }
 func (a *Agent) SetToolObserver(start func(llm.ToolCall), end func(llm.ToolCall, llm.ToolResult)) {
 	a.onToolStart = start
 	a.onToolEnd = end
+}
+
+// SetStepObserver notifies callers after each model step with the current
+// conversation messages (including the newly recorded assistant usage).
+func (a *Agent) SetStepObserver(fn func([]llm.Message)) {
+	a.onStep = fn
 }
 
 // SetHistory replaces the conversation (server resume).
@@ -259,6 +266,9 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 			}
 		}
 		a.messages = append(a.messages, msg)
+		if a.onStep != nil {
+			a.onStep(a.messages)
+		}
 
 		if len(msg.ToolCalls) == 0 {
 			if a.applySteering(true) {

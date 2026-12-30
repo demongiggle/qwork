@@ -106,6 +106,14 @@
           </button>
           <button type="button" class="selector-pill" id="effort-pill" aria-haspopup="dialog" aria-controls="selection-picker" aria-expanded="false"></button>
         </div>
+        <button type="button" id="context-meter" class="context-meter" data-state="unknown" aria-label="Context availability unavailable">
+          <svg class="context-ring" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <circle class="context-track" cx="10" cy="10" r="7.5"/>
+            <circle class="context-arc" cx="10" cy="10" r="7.5"/>
+          </svg>
+          <span class="context-pct" hidden></span>
+          <span class="context-tooltip" role="tooltip"></span>
+        </button>
         <button type="button" id="btn-cancel" class="btn-cancel" aria-label="Stop" title="Stop (Esc)" disabled>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
         </button>

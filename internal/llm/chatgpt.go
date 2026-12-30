@@ -97,11 +97,12 @@ type chatGPTStatusError struct {
 const DefaultChatGPTModel = "gpt-5.6-codex"
 
 type chatGPTProvider struct {
-	client   *http.Client
-	ws       *chatGPTWSTransport
-	thinking string
-	path     string
-	efforts  atomic.Pointer[map[string][]string]
+	client         *http.Client
+	ws             *chatGPTWSTransport
+	thinking       string
+	path           string
+	efforts        atomic.Pointer[map[string][]string]
+	contextWindows atomic.Pointer[map[string]int]
 }
 
 func newChatGPT(level string) *chatGPTProvider {
@@ -164,6 +165,7 @@ func (p *chatGPTProvider) ThinkingLevels() map[string][]string {
 
 func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 	levels := make(map[string][]string)
+	windows := make(map[string]int)
 	var ids []string
 	err := p.authorized(ctx, func(creds chatgptoauth.Tokens) error {
 		r, err := p.request(ctx, creds.AccessToken, "GET", "/models", nil)
@@ -173,6 +175,7 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 		defer r.Close()
 		type model struct {
 			ID, Slug, Visibility string
+			ContextWindow        int                       `json:"context_window"`
 			Levels               []struct{ Effort string } `json:"supported_reasoning_levels"`
 		}
 		var catalog struct{ Data, Models []model }
@@ -193,6 +196,9 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 			}
 			if id != "" {
 				ids = append(ids, id)
+				if m.ContextWindow > 0 {
+					windows[id] = m.ContextWindow
+				}
 				for _, level := range m.Levels {
 					if level.Effort != "" && !slices.Contains(levels[id], level.Effort) {
 						levels[id] = append(levels[id], level.Effort)
@@ -207,6 +213,9 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 	})
 	if err == nil {
 		p.efforts.Store(&levels)
+		if len(windows) > 0 {
+			p.contextWindows.Store(&windows)
+		}
 	}
 	return ids, err
 }

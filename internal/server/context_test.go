@@ -1,0 +1,199 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/sessions"
+)
+
+type fakeContextProvider struct {
+	window int
+	usage  *llm.Usage
+}
+
+func (f *fakeContextProvider) Name() string { return "fake" }
+func (f *fakeContextProvider) ContextWindow(context.Context, string) (int, error) {
+	return f.window, nil
+}
+func (f *fakeContextProvider) Complete(_ context.Context, _ llm.Request, onText llm.StreamCallback) (llm.Response, error) {
+	if onText != nil {
+		onText("ok")
+	}
+	return llm.Response{
+		Message: llm.Message{Role: "assistant", Content: "ok"},
+		Usage:   f.usage,
+	}, nil
+}
+
+func TestContextEndpointEchoUnknown(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewWithLogger(testConfig(), dir, "test", nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/context", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got contextStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Known || got.ContextWindow != 0 {
+		t.Fatalf("echo context = %+v; want known=false window=0", got)
+	}
+	if got.UsedTokens <= 0 || !got.Estimated {
+		t.Fatalf("expected positive estimated used tokens, got %+v", got)
+	}
+}
+
+func TestContextEndpointKnownSessionAndBranch(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewWithLogger(testConfig(), dir, "test", nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Swap in a provider reporting a 100,000-token context window.
+	fake := &fakeContextProvider{
+		window: 100000,
+		usage: &llm.Usage{
+			InputTokens:     llm.IntPtr(24000),
+			OutputTokens:    llm.IntPtr(1000),
+			CacheReadTokens: llm.IntPtr(20000), // subset of input; must not double-count
+		},
+	}
+	srv.settings.providers[0].client = fake
+
+	sess, err := srv.store.Create("Test chat")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sess.Messages = []llm.Message{
+		{Role: "user", Content: "first question"},
+		{Role: "assistant", Content: "first answer", Usage: &llm.Usage{
+			InputTokens:     llm.IntPtr(19000),
+			OutputTokens:    llm.IntPtr(1000),
+			CacheReadTokens: llm.IntPtr(10000),
+		}},
+		{Role: "user", Content: "second question"},
+		{Role: "assistant", Content: "second answer", Usage: &llm.Usage{
+			InputTokens:  llm.IntPtr(74000),
+			OutputTokens: llm.IntPtr(1000),
+		}},
+	}
+	if err := srv.store.Save(sess); err != nil {
+		t.Fatalf("save session: %v", err)
+	}
+
+	// Main chat uses the latest assistant usage (74k + 1k = 75k -> 25% remaining).
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID, nil))
+	if rec.Code != 200 {
+		t.Fatalf("main status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var mainCtx contextStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &mainCtx); err != nil {
+		t.Fatalf("decode main: %v", err)
+	}
+	if !mainCtx.Known || mainCtx.ContextWindow != 100000 || mainCtx.UsedTokens != 75000 || mainCtx.RemainingPercent != 25 {
+		t.Fatalf("main context = %+v; want known=true window=100000 used=75000 remaining=25", mainCtx)
+	}
+
+	// Create a follow-up branch anchored at the first reply (index 1, 20k tokens)
+	// with a branch turn reporting 30k total tokens -> 70% remaining.
+	branch, err := srv.store.BeginBranchTurn(sess.ID, sessions.Branch{Index: 1}, "branch question")
+	if err != nil {
+		t.Fatalf("BeginBranchTurn: %v", err)
+	}
+	branchMsgs := []llm.Message{
+		{Role: "user", Content: "branch question"},
+		{Role: "assistant", Content: "branch answer", Usage: &llm.Usage{
+			InputTokens:  llm.IntPtr(29000),
+			OutputTokens: llm.IntPtr(1000),
+		}},
+	}
+	if err := srv.store.FinishBranchTurn(sess.ID, branch.ID, 0, "branch answer", branchMsgs); err != nil {
+		t.Fatalf("FinishBranchTurn: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID+"&branch="+branch.ID, nil))
+	if rec.Code != 200 {
+		t.Fatalf("branch status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var branchCtx contextStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &branchCtx); err != nil {
+		t.Fatalf("decode branch: %v", err)
+	}
+	if !branchCtx.Known || branchCtx.UsedTokens != 30000 || branchCtx.RemainingPercent != 70 {
+		t.Fatalf("branch context = %+v; want known=true used=30000 remaining=70", branchCtx)
+	}
+
+	// Validation error cases.
+	for _, tc := range []struct {
+		url  string
+		want int
+	}{
+		{"/api/context?branch=abc", 400},
+		{"/api/context?session=../bad", 400},
+		{"/api/context?session=missing-session", 404},
+		{"/api/context?session=" + sess.ID + "&branch=missing-branch", 404},
+	} {
+		rec = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.url, nil))
+		if rec.Code != tc.want {
+			t.Fatalf("GET %s = %d; want %d", tc.url, rec.Code, tc.want)
+		}
+	}
+}
+
+func TestChatSSEEmitsContextEvent(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewWithLogger(testConfig(), dir, "test", nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	srv.settings.providers[0].client = &fakeContextProvider{
+		window: 100000,
+		usage: &llm.Usage{
+			InputTokens:  llm.IntPtr(19500),
+			OutputTokens: llm.IntPtr(500),
+		},
+	}
+	sess, err := srv.store.Create("SSE chat")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Warm the server's cached context window just like the web UI does on load.
+	warm := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(warm, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID, nil))
+	if warm.Code != 200 {
+		t.Fatalf("warm /api/context = %d: %s", warm.Code, warm.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sess.ID+"/chat", strings.NewReader(`{"prompt":"hello"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: context\n") {
+		t.Fatalf("expected SSE context event in stream, got:\n%s", body)
+	}
+	if !strings.Contains(body, `"remaining_percent":80`) {
+		t.Fatalf("expected remaining_percent 80 in SSE stream, got:\n%s", body)
+	}
+}

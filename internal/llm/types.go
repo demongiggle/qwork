@@ -140,6 +140,23 @@ func (u *Usage) IsAbsent() bool {
 		u.UncachedInputTokens == nil && u.ReasoningTokens == nil
 }
 
+// Total returns the known input + output tokens for context occupancy.
+// Cache reads/writes and reasoning tokens are subsets of input/output and are
+// never added to the total. Unknown fields contribute zero.
+func (u *Usage) Total() int {
+	if u == nil {
+		return 0
+	}
+	total := 0
+	if in, ok := u.KnownInput(); ok {
+		total += in
+	}
+	if out, ok := u.KnownOutput(); ok {
+		total += out
+	}
+	return total
+}
+
 // Response is what the provider returns for one turn.
 type Response struct {
 	Timings    ProviderTimings `json:"-"`
@@ -178,4 +195,10 @@ type Provider interface {
 // same hook qcode's runWithInput checks.
 type ModelValidator interface {
 	ValidateModel(model string) error
+}
+
+// ContextWindowProvider reports the active model's context capacity in tokens,
+// or zero when unknown.
+type ContextWindowProvider interface {
+	ContextWindow(context.Context, string) (int, error)
 }

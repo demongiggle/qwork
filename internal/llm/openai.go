@@ -18,18 +18,20 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // OpenAICompatible is a minimal /chat/completions client.
 type OpenAICompatible struct {
-	baseURL       string
-	apiKey        string
-	client        *http.Client
-	kind          string
-	userAgent     string
-	sessionID     string
-	thinkingLevel string
+	baseURL        string
+	apiKey         string
+	client         *http.Client
+	kind           string
+	userAgent      string
+	sessionID      string
+	thinkingLevel  string
+	contextWindows atomic.Pointer[map[string]int]
 }
 
 // NewOpenAI builds the OpenAI backend. Empty baseURL selects

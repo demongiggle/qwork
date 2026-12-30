@@ -333,6 +333,11 @@ func (s *Server) resetChatGPT() {
 		entries[i].client, _, _ = llm.NewProvider("chatgpt", p.DefaultModel, "", "")
 		w.mu.Lock()
 		delete(w.catalogs, p.Name)
+		for choice := range w.contextWindows {
+			if choice.Provider == p.Name {
+				delete(w.contextWindows, choice)
+			}
+		}
 		w.mu.Unlock()
 	}
 	w.providers = entries

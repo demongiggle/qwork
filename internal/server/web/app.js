@@ -229,11 +229,32 @@ function setToolDebug(enabled) {
   }
 
   let version = "";
+  let contextReq = 0;
+  const contextMeter = $("context-meter");
+  renderContextMeter(contextMeter, null);
+
+  async function refreshContext(sessionId = currentId) {
+    const req = ++contextReq;
+    const url = sessionId ? "/api/context?session=" + encodeURIComponent(sessionId) : "/api/context";
+    try {
+      const data = await (await api(url)).json();
+      if (req === contextReq && sessionId === currentId) {
+        renderContextMeter(contextMeter, data);
+      }
+    } catch {
+      if (req === contextReq && sessionId === currentId) {
+        renderContextMeter(contextMeter, null);
+      }
+    }
+  }
+
   const selectionPicker = createComposerPicker(api, (config) => {
     $("image-state").hidden = !config.image_active;
     $("image-state").title = config.image_active || "";
     const current = config.providers.find(p => p.name === config.provider);
     backendInfo.textContent = [providerLabel(current) + "/" + config.model, version].filter(Boolean).join(" · ");
+    refreshContext();
+    followUps.refreshContext();
   });
 
   async function refreshBackend() {
@@ -917,6 +938,7 @@ function setToolDebug(enabled) {
     }
     renderList();
     updateHeader();
+    refreshContext(id);
     const activeChat = activeChats.get(id);
     if (activeChat) {
       if (activeChat.view.parentNode !== msgsEl) {
@@ -949,6 +971,7 @@ function setToolDebug(enabled) {
     renderList();
     updateHeader();
     renderMessages([]);
+    refreshContext(s.id);
     inputEl.focus();
   }
 
@@ -1104,7 +1127,10 @@ function setToolDebug(enabled) {
       if (!ct.includes("text/event-stream")) {
         // Fallback: plain JSON (stream disabled server-side).
         const j = await resp.json();
-        if (currentId === id) renderMessages(j.messages);
+        if (currentId === id) {
+          renderMessages(j.messages);
+          refreshContext(id);
+        }
         return;
       }
       run.steering = createSteering(api, id, resp, inputEl, cancelBtn, updateAction, prompt => {
@@ -1137,6 +1163,8 @@ function setToolDebug(enabled) {
           try { payload = JSON.parse(data); } catch {}
           if (ev === "thinking") {
             waiting.textContent = "Thinking…";
+          } else if (ev === "context") {
+            if (currentId === id) renderContextMeter(contextMeter, payload);
           } else if (ev === "steer") {
             run.steering?.applied();
             finishBubble();
@@ -1199,11 +1227,15 @@ function setToolDebug(enabled) {
         if (donePayload?.messages && currentId === id) {
           renderMessages(donePayload.messages);
           titleEl.textContent = donePayload.title || titleEl.textContent;
+          refreshContext(id);
         } else if (currentId === id) {
           try {
             const r = await api("/api/sessions/" + encodeURIComponent(id));
             const full = await r.json();
-            if (currentId === id) renderMessages(full.messages);
+            if (currentId === id) {
+              renderMessages(full.messages);
+              refreshContext(id);
+            }
           } catch {}
         }
         const note = document.createElement("div");
@@ -1219,6 +1251,7 @@ function setToolDebug(enabled) {
       if (currentId === id) {
         renderMessages(donePayload.messages);
         titleEl.textContent = donePayload.title || titleEl.textContent;
+        refreshContext(id);
       }
     } catch (e) {
       finishBubble();
@@ -1250,6 +1283,7 @@ function setToolDebug(enabled) {
             if (currentId === id) {
               renderMessages(full.messages);
               msgsEl.appendChild(note);
+              refreshContext(id);
             }
           } catch {}
           scrollToLatest();
@@ -1485,7 +1519,7 @@ function setToolDebug(enabled) {
     await loadSessions(true);
     const s = sessions.find((x) => x.id === currentId);
     if (s) await selectSession(s.id);
-    else { renderMessages([]); updateHeader(); }
+    else { renderMessages([]); updateHeader(); refreshContext(null); }
   };
 
   const refreshUpdates = setupUpdates(api, current => {

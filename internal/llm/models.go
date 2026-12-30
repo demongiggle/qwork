@@ -22,7 +22,11 @@ func (p *OpenAICompatible) ListModels(ctx context.Context) ([]string, error) {
 	p.setProviderHeaders(req.Header)
 	var catalog struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID               string `json:"id"`
+			ContextLength    int    `json:"context_length"`
+			ContextWindow    int    `json:"context_window"`
+			MaxContextLength int    `json:"max_context_length"`
+			MaxModelLen      int    `json:"max_model_len"`
 		} `json:"data"`
 	}
 	if err := readModelCatalog(p.client, req, &catalog); err != nil {
@@ -32,8 +36,25 @@ func (p *OpenAICompatible) ListModels(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("provider response is missing the data list")
 	}
 	var ids []string
+	windows := make(map[string]int)
 	for _, item := range catalog.Data {
 		ids = append(ids, item.ID)
+		limit := item.ContextWindow
+		if limit <= 0 {
+			limit = item.ContextLength
+		}
+		if limit <= 0 {
+			limit = item.MaxContextLength
+		}
+		if limit <= 0 {
+			limit = item.MaxModelLen
+		}
+		if item.ID != "" && limit > 0 {
+			windows[item.ID] = limit
+		}
+	}
+	if len(windows) > 0 {
+		p.contextWindows.Store(&windows)
 	}
 	return ids, nil
 }

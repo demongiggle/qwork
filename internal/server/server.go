@@ -442,6 +442,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/chatgpt/login", s.loginChatGPT)
 	s.mux.HandleFunc("POST /api/chatgpt/logout", s.logoutChatGPT)
 	s.mux.HandleFunc("GET /api/providers/{provider}/models", s.handleProviderModels)
+	s.mux.HandleFunc("GET /api/context", s.handleContext)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	// Prefix route for /api/sessions/{id}[...].
 	s.mux.HandleFunc("/api/sessions/", s.handleSessionSub)
@@ -919,7 +920,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	ag.SetCacheSessionID(sess.CacheSessionID)
 
 	if wantsSSE(r) {
-		s.runChatSSE(w, sess, ag, chatStart, ctx, sessionTools, localUIRequest(r))
+		s.runChatSSE(w, sess, ag, choice.Provider, choice.Model, chatStart, ctx, sessionTools, localUIRequest(r))
 		return
 	}
 	final, runErr := s.runAgent(ctx, sess, ag)
@@ -1032,7 +1033,7 @@ func withoutLeadingSystem(msgs []llm.Message) []llm.Message {
 // Note: Run appends the user prompt again (history already contains it),
 // so we de-dup by popping the last stored user message before SetHistory.
 // ctx is the cancellable run context (client abort or POST /cancel).
-func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, chatStart time.Time, ctx context.Context, sessionTools *tools.Registry, localUI bool) {
+func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *agent.Agent, provider, model string, chatStart time.Time, ctx context.Context, sessionTools *tools.Registry, localUI bool) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -1104,6 +1105,14 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	sessionTools.OnWebProgress = func(p tools.WebProgress) { send("web_progress", p) }
 	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { send("svg_preview", frame) }))
 	ag.SetThinkingObserver(func() { send("thinking", true) })
+	ag.SetStepObserver(func(msgs []llm.Message) {
+		if ctx.Err() != nil {
+			return
+		}
+		if st, ok := s.stepContextStatus(provider, model, withoutLeadingSystem(msgs), sessionTools.EnabledSchemas()); ok {
+			send("context", st)
+		}
+	})
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			_ = send("tool_start", map[string]any{"name": tc.Name, "id": tc.ID, "args": string(tc.Arguments), "image_model": sessionTools.ImageModel()})

@@ -353,6 +353,14 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	sessionTools.OnWebProgress = func(p tools.WebProgress) { sendObj(map[string]any{"web_progress": p}) }
 	ag.SetToolArgumentsObserver(svgPreviews(sessionTools, func(frame map[string]string) { sendObj(map[string]any{"svg_preview": frame}) }))
 	ag.SetThinkingObserver(func() { sendObj(map[string]bool{"thinking": true}) })
+	ag.SetStepObserver(func(msgs []llm.Message) {
+		if r.Context().Err() != nil {
+			return
+		}
+		if st, ok := s.stepContextStatus(choice.Provider, choice.Model, withoutLeadingSystem(msgs), sessionTools.EnabledSchemas()); ok {
+			sendObj(map[string]any{"context": st})
+		}
+	})
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
 			sendObj(map[string]any{"tool_start": map[string]any{

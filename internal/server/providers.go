@@ -316,6 +316,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	settings.config = next
 	settings.providers = candidate.providers
 	settings.catalogs = candidate.catalogs
+	settings.contextWindows = candidate.contextWindows
 	settings.state = candidate.state
 	settings.mu.Unlock()
 	if old != nil && old.APIKeyRef != "" && (replacement == nil || replacement.APIKeyRef != old.APIKeyRef) {

@@ -56,13 +56,14 @@ type modelLookup struct {
 
 // Catalog changes replace the entire slice. Existing turns keep their client.
 type webSettings struct {
-	catalogMu sync.RWMutex
-	config    config.Config
-	providers []providerEntry
-	path      string
-	mu        sync.RWMutex
-	state     selectionState
-	catalogs  map[string]*modelLookup
+	catalogMu      sync.RWMutex
+	config         config.Config
+	providers      []providerEntry
+	path           string
+	mu             sync.RWMutex
+	state          selectionState
+	catalogs       map[string]*modelLookup
+	contextWindows map[modelChoice]int
 }
 
 type unavailableProvider struct {
@@ -77,7 +78,7 @@ func (p unavailableProvider) Complete(context.Context, llm.Request, llm.StreamCa
 }
 
 func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
-	settings := &webSettings{config: cfg, path: path, catalogs: make(map[string]*modelLookup)}
+	settings := &webSettings{config: cfg, path: path, catalogs: make(map[string]*modelLookup), contextWindows: make(map[modelChoice]int)}
 	for _, p := range append([]config.Provider{cfg.Provider}, cfg.Providers...) {
 		level := p.ThinkingLevel
 		if p.Backend() != "chatgpt" {

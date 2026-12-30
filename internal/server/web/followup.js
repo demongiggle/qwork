@@ -192,6 +192,20 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     return draft;
   }
 
+  async function refreshTabContext(tab) {
+    if (!tab?.contextEl) return;
+    const req = ++tab.contextReq;
+    const params = new URLSearchParams();
+    if (tab.id) params.set("session", tab.id);
+    if (tab.branchID) params.set("branch", tab.branchID);
+    try {
+      const data = await (await api("/api/context?" + params.toString())).json();
+      if (tab.contextReq === req) renderContextMeter(tab.contextEl, data);
+    } catch {
+      if (tab.contextReq === req) renderContextMeter(tab.contextEl, null);
+    }
+  }
+
   function select(id, tab = null) {
     if (tab?.folded) fold(tab, false);
     if (current !== id || selected !== tab) selectedTurn = undefined;
@@ -228,6 +242,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     if (tab) {
       tab.group.scrollIntoView({block: "nearest", inline: "nearest"});
       tab.input.focus({preventScroll: true});
+      refreshTabContext(tab);
     }
   }
 
@@ -376,13 +391,16 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       <form><div class="follow-attachments" aria-label="Selected files"></div><textarea aria-label="Continue follow-up" rows="2" placeholder="Continue this follow-up…"></textarea>
       <div class="composer-actions">
         <button type="button" class="btn-attach" aria-label="Attach files" title="Attach files">${attachIcon}</button>
+        ${contextMeterMarkup()}
         <button type="button" class="btn-cancel" aria-label="Stop" title="Stop" disabled>${cancelIcon}</button>
         <button type="submit" class="btn-send" aria-label="Send" title="Send (Enter)">${sendIcon}</button>
       </div><span class="attach-status" role="status"></span></form>`;
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
     const input = panel.querySelector("textarea");
-    const tab = {id, index, group, panel, input, parentID, branchID, revision: 0, turns: []};
+    const contextEl = panel.querySelector(".context-meter");
+    renderContextMeter(contextEl, null);
+    const tab = {id, index, group, panel, input, contextEl, contextReq: 0, parentID, branchID, revision: 0, turns: []};
     const attachStatus = panel.querySelector(".attach-status");
     tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { attachStatus.textContent = msg; });
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
@@ -606,6 +624,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             waiting.textContent = "Thinking…";
             continue;
           }
+          if (part.context) {
+            renderContextMeter(tab.contextEl, part.context);
+            continue;
+          }
           if (part.steer) {
             tab.steering?.applied();
             finishBubble();
@@ -705,11 +727,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       updateAction();
       tab.draft?.notify("");
       tab.draft?.render();
+      refreshTabContext(tab);
       if (!restored) for (const entry of files) if (entry.url) URL.revokeObjectURL(entry.url);
     }
   }
 
-  return {attach, select, restore, updateActivity, attachFiles(files) { return selected?.draft?.add(files) === true; }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
+  return {attach, select, restore, updateActivity, refreshContext() { if (selected) refreshTabContext(selected); }, attachFiles(files) { return selected?.draft?.add(files) === true; }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       tab.draft?.clear();
@@ -719,6 +742,69 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
     select(null);
   }};
+}
+
+function contextMeterMarkup() {
+  return `<button type="button" class="context-meter" data-state="unknown" aria-label="Context availability unavailable">
+    <svg class="context-ring" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+      <circle class="context-track" cx="10" cy="10" r="7.5"/>
+      <circle class="context-arc" cx="10" cy="10" r="7.5"/>
+    </svg>
+    <span class="context-pct" hidden></span>
+    <span class="context-tooltip" role="tooltip"></span>
+  </button>`;
+}
+
+function formatCompactTokens(n) {
+  const num = Math.max(0, Math.round(Number(n) || 0));
+  if (num >= 1_000_000) return (num / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
+  if (num >= 100_000) return Math.round(num / 1_000) + "K";
+  if (num >= 1_000) return (num / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
+  return String(num);
+}
+
+function renderContextMeter(el, info) {
+  if (!el) return;
+  const pctEl = el.querySelector(".context-pct");
+  const tipEl = el.querySelector(".context-tooltip");
+  if (!info || !info.known || !(info.context_window > 0)) {
+    el.dataset.state = "unknown";
+    el.style.setProperty("--ctx-ratio", "0");
+    if (pctEl) {
+      pctEl.hidden = true;
+      pctEl.textContent = "";
+    }
+    const headline = "Context availability unavailable";
+    const detail = "This provider doesn’t report context window info for this model.";
+    if (tipEl) {
+      tipEl.replaceChildren();
+      const title = document.createElement("strong");
+      title.textContent = headline;
+      tipEl.append(title, document.createTextNode(detail));
+    }
+    el.setAttribute("aria-label", headline + ". " + detail);
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(Number(info.remaining_percent) || 0)));
+  el.dataset.state = pct <= 10 ? "low" : pct <= 25 ? "warn" : "ok";
+  el.style.setProperty("--ctx-ratio", String(pct / 100));
+  const prefix = info.estimated ? "~" : "";
+  const used = Math.max(0, Number(info.used_tokens) || 0);
+  const limit = Number(info.context_window);
+  const left = Math.max(0, limit - used);
+  if (pctEl) {
+    pctEl.hidden = false;
+    pctEl.textContent = prefix + pct + "%";
+  }
+  const headline = `${prefix}${pct}% context available`;
+  const detail = `${prefix}${formatCompactTokens(used)} / ${formatCompactTokens(limit)} tokens used (${formatCompactTokens(left)} left)`;
+  if (tipEl) {
+    tipEl.replaceChildren();
+    const title = document.createElement("strong");
+    title.textContent = headline;
+    tipEl.append(title, document.createTextNode(detail));
+  }
+  el.setAttribute("aria-label", headline + ". " + detail);
 }
 
 function updateComposerAction(input, send, cancel, active, creating = false) {
