@@ -29,7 +29,7 @@ func discoverContextWindow(ctx context.Context, client llm.Provider, model strin
 	if !ok {
 		return 0
 	}
-	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	lookup, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	limit, err := tracker.ContextWindow(lookup, model)
 	if err != nil || limit <= 0 {
@@ -38,11 +38,11 @@ func discoverContextWindow(ctx context.Context, client llm.Provider, model strin
 	return limit
 }
 
-func buildContextStatus(provider, model string, limit, used int) contextStatus {
+func buildContextStatus(provider, model string, limit, used int, estimated bool) contextStatus {
 	st := contextStatus{
 		UsedTokens:    max(0, used),
 		ContextWindow: max(0, limit),
-		Estimated:     true,
+		Estimated:     estimated,
 		Provider:      provider,
 		Model:         model,
 	}
@@ -68,6 +68,9 @@ func (w *webSettings) setContextWindow(provider, model string, limit int) {
 }
 
 func (w *webSettings) cachedContextWindow(provider, model string) (int, bool) {
+	if override := w.configuredContextWindow(provider); override > 0 {
+		return override, true
+	}
 	key := modelChoice{Provider: provider, Model: model}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -76,10 +79,13 @@ func (w *webSettings) cachedContextWindow(provider, model string) (int, bool) {
 }
 
 func (s *Server) computeContextStatus(ctx context.Context, provider, model string, client llm.Provider, history []llm.Message, compaction *llm.Compaction, schemas []llm.Tool) contextStatus {
-	limit := discoverContextWindow(ctx, client, model)
+	limit := s.settings.configuredContextWindow(provider)
+	if limit <= 0 {
+		limit = discoverContextWindow(ctx, client, model)
+	}
 	s.settings.setContextWindow(provider, model, limit)
-	used := agent.EstimateUsedTokens(history, compaction, webSystem, schemas)
-	return buildContextStatus(provider, model, limit, used)
+	used, estimated := agent.MeasureUsedTokens(history, compaction, webSystem, schemas)
+	return buildContextStatus(provider, model, limit, used, estimated)
 }
 
 // stepContextStatus computes a mid-turn context update using only the cached
@@ -90,8 +96,8 @@ func (s *Server) stepContextStatus(provider, model string, history []llm.Message
 	if !ok {
 		return contextStatus{}, false
 	}
-	used := agent.EstimateUsedTokens(history, compaction, webSystem, schemas)
-	return buildContextStatus(provider, model, limit, used), true
+	used, estimated := agent.MeasureUsedTokens(history, compaction, webSystem, schemas)
+	return buildContextStatus(provider, model, limit, used, estimated), true
 }
 
 func branchHistoryAndCompactionByID(messages []llm.Message, all []sessions.Branch, branchID string) ([]llm.Message, *llm.Compaction, error) {

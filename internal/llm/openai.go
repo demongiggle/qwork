@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -32,6 +33,9 @@ type OpenAICompatible struct {
 	sessionID      string
 	thinkingLevel  string
 	contextWindows atomic.Pointer[map[string]int]
+	catalogFetchMu sync.Mutex
+	catalogMu      sync.Mutex
+	catalogExpires time.Time
 }
 
 // NewOpenAI builds the OpenAI backend. Empty baseURL selects

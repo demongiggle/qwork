@@ -1129,7 +1129,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		send("compacted", map[string]any{
 			"mode":         ev.Mode,
 			"saved_tokens": ev.SavedTokens,
-			"context":      buildContextStatus(provider, model, limit, ev.AfterTokens),
+			"context":      buildContextStatus(provider, model, limit, ev.AfterTokens, true),
 		})
 	})
 	ag.SetToolObserver(

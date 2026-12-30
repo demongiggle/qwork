@@ -1,5 +1,5 @@
 // Workspace-wide web settings. The server owns the catalog and the saved choice.
-function createComposerPicker(api, onConfig) {
+function createComposerPicker(api, onConfig, onModelsLoaded) {
   const el = id => document.getElementById(id);
   const dialog = el("selection-picker");
   const search = el("model-search");
@@ -118,17 +118,22 @@ function createComposerPicker(api, onConfig) {
     const request = {provider: entry.name, ids: [], loading: true, error: ""};
     listing = request;
     renderModels(entry);
+    let loaded = false;
     try {
       const data = await (await api("/api/providers/" + encodeURIComponent(entry.name) + "/models?details=1", {signal: abort.signal})).json();
       request.ids = data.models;
       request.efforts = data.efforts;
+      loaded = true;
     } catch (e) {
       if (abort.signal.aborted) return;
       request.error = e.message;
     } finally {
       if (modelAbort === abort) modelAbort = null;
       request.loading = false;
-      if (listing === request && choice.provider === entry.name) render();
+      if (listing === request && choice.provider === entry.name) {
+        render();
+        if (loaded) onModelsLoaded?.(entry.name);
+      }
     }
   }
 

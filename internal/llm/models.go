@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // ModelLister is implemented by connections with a remote model catalog.
@@ -15,6 +16,10 @@ type ModelLister interface {
 }
 
 func (p *OpenAICompatible) ListModels(ctx context.Context) ([]string, error) {
+	return p.fetchModels(ctx)
+}
+
+func (p *OpenAICompatible) fetchModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/models", nil)
 	if err != nil {
 		return nil, err
@@ -22,11 +27,16 @@ func (p *OpenAICompatible) ListModels(ctx context.Context) ([]string, error) {
 	p.setProviderHeaders(req.Header)
 	var catalog struct {
 		Data []struct {
-			ID               string `json:"id"`
-			ContextLength    int    `json:"context_length"`
-			ContextWindow    int    `json:"context_window"`
-			MaxContextLength int    `json:"max_context_length"`
-			MaxModelLen      int    `json:"max_model_len"`
+			ID                  string          `json:"id"`
+			LoadedContextLength int             `json:"loaded_context_length"`
+			ContextWindow       int             `json:"context_window"`
+			ContextLength       int             `json:"context_length"`
+			MaxContextLength    int             `json:"max_context_length"`
+			MaxModelLen         int             `json:"max_model_len"`
+			InputTokenLimit     int             `json:"inputTokenLimit"`
+			Limit               json.RawMessage `json:"limit"`
+			TopProvider         json.RawMessage `json:"top_provider"`
+			Meta                json.RawMessage `json:"meta"`
 		} `json:"data"`
 	}
 	if err := readModelCatalog(p.client, req, &catalog); err != nil {
@@ -39,24 +49,75 @@ func (p *OpenAICompatible) ListModels(ctx context.Context) ([]string, error) {
 	windows := make(map[string]int)
 	for _, item := range catalog.Data {
 		ids = append(ids, item.ID)
-		limit := item.ContextWindow
-		if limit <= 0 {
-			limit = item.ContextLength
+		if item.ID == "" {
+			continue
 		}
-		if limit <= 0 {
-			limit = item.MaxContextLength
-		}
-		if limit <= 0 {
-			limit = item.MaxModelLen
-		}
-		if item.ID != "" && limit > 0 {
+		limit := extractOpenAIModelContext(
+			item.LoadedContextLength,
+			item.ContextWindow,
+			item.Limit,
+			item.ContextLength,
+			item.MaxContextLength,
+			item.MaxModelLen,
+			item.TopProvider,
+			item.InputTokenLimit,
+			item.Meta,
+		)
+		if limit > 0 {
 			windows[item.ID] = limit
 		}
 	}
-	if len(windows) > 0 {
-		p.contextWindows.Store(&windows)
-	}
+	p.contextWindows.Store(&windows)
+	p.catalogMu.Lock()
+	p.catalogExpires = time.Now().Add(time.Hour)
+	p.catalogMu.Unlock()
 	return ids, nil
+}
+
+func extractOpenAIModelContext(loaded, window int, rawLimit json.RawMessage, length, maxCtx, maxModelLen int, rawTopProvider json.RawMessage, inputTokenLimit int, rawMeta json.RawMessage) int {
+	if loaded > 0 {
+		return loaded
+	}
+	if window > 0 {
+		return window
+	}
+	if len(rawLimit) > 0 {
+		var lim struct {
+			Context int `json:"context"`
+		}
+		if json.Unmarshal(rawLimit, &lim) == nil && lim.Context > 0 {
+			return lim.Context
+		}
+	}
+	if length > 0 {
+		return length
+	}
+	if maxCtx > 0 {
+		return maxCtx
+	}
+	if maxModelLen > 0 {
+		return maxModelLen
+	}
+	if len(rawTopProvider) > 0 {
+		var top struct {
+			ContextLength int `json:"context_length"`
+		}
+		if json.Unmarshal(rawTopProvider, &top) == nil && top.ContextLength > 0 {
+			return top.ContextLength
+		}
+	}
+	if inputTokenLimit > 0 {
+		return inputTokenLimit
+	}
+	if len(rawMeta) > 0 {
+		var meta struct {
+			NCtxTrain int `json:"n_ctx_train"`
+		}
+		if json.Unmarshal(rawMeta, &meta) == nil && meta.NCtxTrain > 0 {
+			return meta.NCtxTrain
+		}
+	}
+	return 0
 }
 
 func (p *OpenCodeGo) ListModels(ctx context.Context) ([]string, error) {

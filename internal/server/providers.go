@@ -100,6 +100,9 @@ func publicForm(p config.Provider) providerForm {
 
 func (f providerForm) provider(old *config.Provider) (config.Provider, error) {
 	p := config.Provider{Name: f.ID, Type: f.Type, DisplayName: strings.TrimSpace(f.Name), BaseURL: strings.TrimSpace(f.URL), Model: strings.TrimSpace(f.Model), ThinkingLevel: f.Level}
+	if old != nil {
+		p.ContextWindow = old.ContextWindow
+	}
 	kind := backend(f.Type)
 	if !config.ValidID(f.ID) || kind == nil || !validLevel(kind, f.Level) {
 		return p, errors.New("check ID, provider type and thinking level")

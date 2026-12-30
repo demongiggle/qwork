@@ -129,6 +129,9 @@ func writeSection(out *strings.Builder, p *Provider, legacy bool) error {
 	if p.NoAuth {
 		out.WriteString("auth = \"none\"\n")
 	}
+	if p.ContextWindow > 0 {
+		fmt.Fprintf(out, "context_window = %d\n", p.ContextWindow)
+	}
 	for _, field := range fields {
 		value := field[1]
 		if value == "" {

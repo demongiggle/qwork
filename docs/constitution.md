@@ -82,9 +82,9 @@ Keys currently allowed (per `qwork.toml.example`):
 
 ```text
 [server] listen
-[agent]  max_steps
-[provider] name / type / display_name / model / api_key_path / api_key_ref / auth / base_url / thinking_level
-[providers.<id>] type / name / model / api_key_path / api_key_ref / auth / base_url / thinking_level
+[agent]  max_steps / auto_compact_remaining
+[provider] name / type / display_name / model / api_key_path / api_key_ref / auth / base_url / thinking_level / context_window
+[providers.<id>] type / name / model / api_key_path / api_key_ref / auth / base_url / thinking_level / context_window
 [image_gen] provider
 [image_gen.<id>] model / api_key_path
 ```

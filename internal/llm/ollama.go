@@ -22,12 +22,15 @@ type Ollama struct {
 }
 
 // NewOllama builds the Ollama backend. Empty baseURL selects
-// http://127.0.0.1:11434.
+// http://127.0.0.1:11434. A trailing /api suffix (for example
+// https://ollama.com/api) is normalized so /api/chat and discovery paths
+// never double-prefix /api.
 func NewOllama(baseURL string) *Ollama {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
-		baseURL = "http://127.0.0.1:11434"
+		baseURL = DefaultOllamaBaseURL
 	}
+	baseURL = strings.TrimSuffix(baseURL, "/api")
 	return &Ollama{baseURL: baseURL, client: newProviderHTTPClient(10 * time.Minute)}
 }
 

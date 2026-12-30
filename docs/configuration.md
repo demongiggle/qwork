@@ -39,6 +39,8 @@ Default endpoints: OpenAI `https://api.openai.com/v1`, Ollama `http://127.0.0.1:
 
 `thinking_level` tunes reasoning effort. Allowed values: `""` (provider default), `off`, `minimal`, `low`, `medium`, `high`, `xhigh` (`none` means `off`). OpenAI and OpenCode Go map it to `reasoning_effort` (`off` omits the field); Ollama maps `off` to `think: false` and other values to `think: low|medium|high`; `echo` ignores it. Individual models may not support every level.
 
+`context_window` optionally sets a manual context window limit in tokens (`0` = auto-discover). qwork automatically discovers limits from Ollama (`/api/ps`, `/api/show`, `/api/tags`), ChatGPT and OpenAI-compatible `/models` metadata, and official OpenAI / OpenCode Go catalogs; set `context_window` when using a custom gateway whose `/models` response omits limits.
+
 Multiple connections with separate credentials, model lists, and thinking levels can coexist — for example, several Ollama servers or OpenCode Go accounts. Use a connection ID with `-provider`, or choose it in the web picker. A connection ID is 1–64 lowercase letters, digits, underscores, or hyphens, starting with a letter or digit.
 
 ### Adding providers in the web UI
