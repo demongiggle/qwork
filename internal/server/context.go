@@ -68,9 +68,6 @@ func (w *webSettings) setContextWindow(provider, model string, limit int) {
 }
 
 func (w *webSettings) cachedContextWindow(provider, model string) (int, bool) {
-	if override := w.configuredContextWindow(provider); override > 0 {
-		return override, true
-	}
 	key := modelChoice{Provider: provider, Model: model}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -79,10 +76,7 @@ func (w *webSettings) cachedContextWindow(provider, model string) (int, bool) {
 }
 
 func (s *Server) computeContextStatus(ctx context.Context, provider, model string, client llm.Provider, history []llm.Message, compaction *llm.Compaction, schemas []llm.Tool) contextStatus {
-	limit := s.settings.configuredContextWindow(provider)
-	if limit <= 0 {
-		limit = discoverContextWindow(ctx, client, model)
-	}
+	limit := discoverContextWindow(ctx, client, model)
 	s.settings.setContextWindow(provider, model, limit)
 	used, estimated := agent.MeasureUsedTokens(history, compaction, webSystem, schemas)
 	return buildContextStatus(provider, model, limit, used, estimated)

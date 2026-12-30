@@ -278,29 +278,3 @@ func TestChatSSEAutoCompactsAndPersists(t *testing.T) {
 		t.Fatalf("expected post-compaction remaining > 20%% and > %d%%, got %+v", before.RemainingPercent, after)
 	}
 }
-
-func TestContextWindowConfigOverride(t *testing.T) {
-	dir := t.TempDir()
-	cfg := testConfig()
-	cfg.Provider.ContextWindow = 64000
-	srv, err := NewWithLogger(cfg, dir, "test", nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/context", nil))
-	if rec.Code != 200 {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	var got contextStatus
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !got.Known || got.ContextWindow != 64000 || !got.Estimated {
-		t.Fatalf("override context = %+v; want known=true window=64000 estimated=true", got)
-	}
-	if cached, ok := srv.settings.cachedContextWindow("echo", "echo"); !ok || cached != 64000 {
-		t.Fatalf("cachedContextWindow = %d, %v; want 64000, true", cached, ok)
-	}
-}

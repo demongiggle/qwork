@@ -64,7 +64,6 @@ type Provider struct {
 	KeyError      error  `json:"-"`
 	BaseURL       string
 	ThinkingLevel string
-	ContextWindow int
 }
 
 // Config is the whole qwork.toml.
@@ -608,17 +607,6 @@ func applyKey(cfg *Config, section, key, val string, lineno int) error {
 }
 
 func applyProviderKey(p *Provider, section, key, val string, line int) error {
-	if key == "context_window" {
-		n, err := parseInt(val, line)
-		if err != nil {
-			return err
-		}
-		if n < 0 {
-			return fmt.Errorf("line %d: context_window must be >= 0", line)
-		}
-		p.ContextWindow = n
-		return nil
-	}
 	value, err := parseString(val, line)
 	if err != nil {
 		return err

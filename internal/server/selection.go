@@ -43,7 +43,6 @@ type providerEntry struct {
 	DefaultModel    string   `json:"default_model"`
 	DefaultThinking string   `json:"default_thinking"`
 	Levels          []string `json:"thinking_levels"`
-	contextWindow   int
 	client          llm.Provider
 }
 
@@ -125,7 +124,7 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 				level = ""
 			}
 		}
-		settings.providers = append(settings.providers, providerEntry{p.Backend(), p.DisplayName, name, model, level, levels, p.ContextWindow, client})
+		settings.providers = append(settings.providers, providerEntry{p.Backend(), p.DisplayName, name, model, level, levels, client})
 	}
 	first := settings.providers[0]
 	settings.state = selectionState{ConfirmImages: true, selection: selection{modelChoice{first.Name, first.DefaultModel}, first.DefaultThinking}, Recents: []modelChoice{}}
@@ -468,15 +467,6 @@ func (s *Server) applyImageChoice(reg *tools.Registry, choice string) {
 	cfg := s.cfg.ImageGen
 	cfg.Provider, _, _ = strings.Cut(s.activeImage(choice), "/")
 	reg.ConfigureImages(cfg)
-}
-
-func (w *webSettings) configuredContextWindow(name string) int {
-	w.catalogMu.RLock()
-	defer w.catalogMu.RUnlock()
-	if p := w.entry(name); p != nil && p.contextWindow > 0 {
-		return p.contextWindow
-	}
-	return 0
 }
 
 func (w *webSettings) capture() (selectionState, llm.Provider, []string) {
