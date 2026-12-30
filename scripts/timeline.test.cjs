@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const context = vm.createContext({});
 vm.runInContext(readFileSync(join(__dirname, "../internal/server/web/followup.js"), "utf8"), context);
-const {mainTimeline, timelineLanes} = context;
+const {mainTimeline, timelineLanes, timelineConnector} = context;
 
 function branch(branchID, index, parentID = "") {
   return {branchID, parentID, index, turns: [{index: 0}, {index: 1}, {index: 2}]};
@@ -60,4 +60,69 @@ test("the selected prompt ends the highlighted path, including the first prompt"
     assert.equal(lanes[1].highlight, position);
     assert.equal(timelineLanes(main, [tab], null, position)[0].highlight, position);
   }
+});
+
+test("edit branches align side-by-side with replaced turns and highlight only prior turns", () => {
+  function message(role, text, promptIndex, replyIndex) {
+    return {
+      classList: {contains: name => role === name},
+      dataset: {promptIndex, replyIndex, question: text},
+    };
+  }
+  const main = mainTimeline([
+    message("user", "q1", "0"), message("assistant", "a1", undefined, "1"),
+    message("user", "q2", "2"), message("assistant", "a2", undefined, "3"),
+    message("user", "q3", "4"), message("assistant", "a3", undefined, "5"),
+  ]);
+  assert.deepEqual(Array.from(main, t => t.promptIndex), [0, 2, 4]);
+
+  // Edit Turn 2 (promptIndex 2) aligns at row 1 and highlights only Turn 1 (row 0) in main.
+  const edit2 = {branchID: "e2", parentID: "", kind: "edit", index: 2, turns: [{index: 0}, {index: 1}]};
+  let lanes = timelineLanes(main, [edit2], edit2, 0);
+  assert.equal(lanes[1].start, 1);
+  assert.equal(lanes[1].fork, 0);
+  assert.equal(lanes[0].highlight, 0);
+  assert.equal(lanes[1].highlight, 0);
+
+  // Edit Turn 1 (promptIndex 0) aligns at row 0, connects back to Main row 0 via edit-root, and highlights no turns in main (-1).
+  const edit1 = {branchID: "e1", parentID: "", kind: "edit", index: 0, turns: [{index: 0}]};
+  lanes = timelineLanes(main, [edit1], edit1, 0);
+  assert.equal(lanes[1].start, 0);
+  assert.equal(lanes[1].fork, -1);
+  assert.equal(lanes[0].highlight, -1);
+  assert.equal(lanes[1].highlight, 0);
+  const c1 = timelineConnector(lanes[1]);
+  assert.equal(c1.kind, "edit-root");
+  assert.equal(c1.from, lanes[0]);
+  assert.equal(timelineConnector(lanes[0]), null);
+
+  // Nested edit of Turn 0 of edit1 connects back to edit1 via edit-root.
+  const edit1Nested = {branchID: "e1b", parentID: "e1", kind: "edit", index: 0, turns: [{index: 0}]};
+  lanes = timelineLanes(main, [edit1, edit1Nested], edit1Nested, 0);
+  const cNested = timelineConnector(lanes[2]);
+  assert.equal(cNested.kind, "edit-root");
+  assert.equal(cNested.from, lanes[1]);
+
+  // Edit Turn 0 of a follow-up branch highlights main through the follow-up fork, not the follow-up turn.
+  const follow = branch("f1", 1);
+  const editFollow0 = {branchID: "ef0", parentID: "f1", kind: "edit", index: 0, turns: [{index: 0}]};
+  lanes = timelineLanes(main, [follow, editFollow0], editFollow0, 0);
+  assert.equal(lanes[1].start, 1);
+  assert.equal(lanes[2].start, 1);
+  assert.equal(lanes[2].fork, -1);
+  assert.equal(lanes[1].highlight, -1);
+  assert.equal(lanes[0].highlight, 0);
+  assert.equal(lanes[2].highlight, 0);
+  const cFollow0 = timelineConnector(lanes[2]);
+  assert.equal(cFollow0.kind, "branch");
+  assert.equal(cFollow0.from, lanes[0]);
+
+  // Follow-up inside an edit branch chains cleanly after the edited turn.
+  const followEdit = {branchID: "fe", parentID: "e2", kind: "", index: 0, turns: [{index: 0}]};
+  lanes = timelineLanes(main, [edit2, followEdit], followEdit, 0);
+  assert.equal(lanes[1].start, 1);
+  assert.equal(lanes[2].start, 2);
+  assert.equal(lanes[0].highlight, 0);
+  assert.equal(lanes[1].highlight, 0);
+  assert.equal(lanes[2].highlight, 0);
 });

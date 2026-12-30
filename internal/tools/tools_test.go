@@ -549,3 +549,20 @@ func TestReusableToolPathAlias(t *testing.T) {
 		t.Fatal("tool path escaped")
 	}
 }
+
+func TestScratchPathAlias(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if _, err := r.write("$TMPDIR/scratch.txt", "temp-data"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.read("$TMPDIR/scratch.txt", 1, 10); err != nil || !strings.Contains(got, "temp-data") {
+		t.Fatalf("read $TMPDIR/scratch.txt = %q, err=%v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(r.TmpDir(), "scratch.txt")); err != nil || string(got) != "temp-data" {
+		t.Fatalf("disk scratch.txt = %q, err=%v", got, err)
+	}
+	if root, _, err := r.openPath("$TMPDIR/../outside"); err == nil {
+		root.Close()
+		t.Fatal("scratch path escaped")
+	}
+}

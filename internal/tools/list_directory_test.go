@@ -45,7 +45,7 @@ func TestListDirectory(t *testing.T) {
 	if got := list(map[string]any{"offset": 3}); got != "directory\t\"uploads\"\n" {
 		t.Fatal(got)
 	}
-	for _, path := range []string{r.TmpDir(), "$QWORK_TOOLS_DIR"} {
+	for _, path := range []string{r.TmpDir(), "$TMPDIR", "$QWORK_TOOLS_DIR"} {
 		if _, err := r.write(path+"/test.txt", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestListDirectoryConfined(t *testing.T) {
 	if _, err := one.write("file", ""); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"..", "file", "$QWORK_TOOLS_DIR/..", root, two.WorkspaceDir(), two.TmpDir()} {
+	for _, path := range []string{"..", "file", "$TMPDIR/..", "$QWORK_TOOLS_DIR/..", root, two.WorkspaceDir(), two.TmpDir()} {
 		result, err := one.ExecuteDetailed(t.Context(), call("list_directory", map[string]any{"path": path}))
 		if err != nil || !result.IsError {
 			t.Errorf("expected listing error for %q, got %+v %v", path, result, err)

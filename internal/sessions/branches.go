@@ -9,11 +9,19 @@ import (
 	"github.com/DemonGiggle/qwork/internal/llm"
 )
 
+const (
+	BranchKindFollowUp = ""
+	BranchKindEdit     = "edit"
+)
+
 // ParentID is empty for a fork of the main conversation. Index is the
 // zero-based message in main or the turn in ParentID. Both are append-only.
+// Kind is empty for a follow-up after an assistant reply, or "edit" for a
+// prompt edit replacing the user prompt/turn at Index.
 type Branch struct {
 	ID         string          `json:"id"`
 	ParentID   string          `json:"parent_id"`
+	Kind       string          `json:"kind,omitempty"`
 	Index      int             `json:"index"`
 	CreatedAt  time.Time       `json:"created_at"`
 	Turns      []BranchTurn    `json:"turns"`
@@ -79,6 +87,7 @@ func (s *Store) BeginBranchTurn(id string, b Branch, prompt string) (Branch, err
 	if b.ID == "" {
 		b.ID = newID()
 		b.CreatedAt = time.Now().UTC()
+		b.Compaction = b.Compaction.Clone()
 		all = append(all, b)
 	}
 	for i := range all {

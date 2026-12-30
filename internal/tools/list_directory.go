@@ -15,6 +15,8 @@ func (r *Registry) listDirectory(path string, offset, limit int) (string, error)
 	switch path {
 	case "":
 		path = "."
+	case "$TMPDIR", "$TMPDIR/":
+		path = "$TMPDIR/."
 	case "$QWORK_TOOLS_DIR", "$QWORK_TOOLS_DIR/":
 		path = "$QWORK_TOOLS_DIR/."
 	}

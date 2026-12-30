@@ -401,18 +401,43 @@ func TestRunMessageInformsModelOfUploadPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Runtime request includes workspace/tmp directories in system message
-	// and exact relative + absolute paths + size in the user message.
+	// Runtime request gives cache-stable symbolic workspace/scratch guidance
+	// (no host absolute paths) and exact relative upload paths + byte sizes.
 	sysMsg := p.last.Messages[0].Content
-	if !strings.Contains(sysMsg, wsDir) || !strings.Contains(sysMsg, tmpDir) {
-		t.Fatalf("system message missing runtime dirs: %q", sysMsg)
+	if strings.Contains(sysMsg, wsDir) || strings.Contains(sysMsg, tmpDir) {
+		t.Fatalf("system message leaked host runtime dirs: %q", sysMsg)
+	}
+	for _, want := range []string{"Runtime directories:", "relative paths", "$TMPDIR/filename"} {
+		if !strings.Contains(sysMsg, want) {
+			t.Fatalf("system message missing %q: %q", want, sysMsg)
+		}
 	}
 	userMsg := p.last.Messages[1].Content
 	wantAbs := filepath.Join(wsDir, filepath.FromSlash(rel))
-	for _, want := range []string{"Analyze this", "sales.csv", "42 bytes", rel, wantAbs, `without searching`} {
+	if strings.Contains(userMsg, wantAbs) {
+		t.Fatalf("user request leaked host absolute path %q:\n%s", wantAbs, userMsg)
+	}
+	for _, want := range []string{"Analyze this", "sales.csv", "42 bytes", rel, `without searching`} {
 		if !strings.Contains(userMsg, want) {
 			t.Fatalf("user request missing %q:\n%s", want, userMsg)
 		}
+	}
+
+	// Forking into a different workspace/tmp directory must keep the exact same
+	// system and prefix bytes so prompt caches remain warm across branches.
+	branchTS := &workspaceStubToolset{
+		wsDir:  filepath.Join(t.TempDir(), "branch-workspace"),
+		tmpDir: filepath.Join(t.TempDir(), "branch-tmp"),
+		sizes:  map[string]int64{rel: 42},
+	}
+	branchAgent := New(p, "m", branchTS, io.Discard, 5, "")
+	branchAgent.SetHistory(a.Messages())
+	branchReq := branchAgent.buildRequest(&redactionCache{})
+	if branchReq.Messages[0].Content != sysMsg {
+		t.Fatalf("branch system prefix diverged:\nparent: %q\nbranch: %q", sysMsg, branchReq.Messages[0].Content)
+	}
+	if branchReq.Messages[1].Content != userMsg {
+		t.Fatalf("branch attachment prefix diverged:\nparent: %q\nbranch: %q", userMsg, branchReq.Messages[1].Content)
 	}
 
 	// Stored transcript stays portable: no absolute paths or injected metadata.

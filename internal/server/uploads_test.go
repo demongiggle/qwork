@@ -151,11 +151,17 @@ func TestChatAttachmentsInformModelFirstTurnSSEAndJSON(t *testing.T) {
 			abs := filepath.Join(wsDir, filepath.FromSlash(rel))
 
 			req := capProv.reqs[0]
-			if !strings.Contains(req.Messages[0].Content, wsDir) {
-				t.Fatalf("system prompt missing workspace dir %q: %q", wsDir, req.Messages[0].Content)
+			if strings.Contains(req.Messages[0].Content, wsDir) {
+				t.Fatalf("system prompt leaked host workspace dir %q: %q", wsDir, req.Messages[0].Content)
+			}
+			if !strings.Contains(req.Messages[0].Content, "$TMPDIR/filename") {
+				t.Fatalf("system prompt missing symbolic scratch dir: %q", req.Messages[0].Content)
 			}
 			userText := req.Messages[1].Content
-			for _, want := range []string{"Summarize report.csv", "report.csv", rel, abs, "14 bytes"} {
+			if strings.Contains(userText, abs) {
+				t.Fatalf("first-turn LLM user message leaked host absolute path %q:\n%s", abs, userText)
+			}
+			for _, want := range []string{"Summarize report.csv", "report.csv", rel, "14 bytes"} {
 				if !strings.Contains(userText, want) {
 					t.Fatalf("first-turn LLM user message missing %q:\n%s", want, userText)
 				}

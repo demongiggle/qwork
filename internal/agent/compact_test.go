@@ -213,3 +213,77 @@ func TestTailCutIndexNeverSplitsToolPair(t *testing.T) {
 		t.Fatalf("cut=%d split assistant tool_call from its tool result", cut)
 	}
 }
+
+func TestCompactionForPrefix(t *testing.T) {
+	parent := &llm.Compaction{
+		SummaryUpTo: 4,
+		Summary:     "Earlier decisions.",
+		PruneUpTo:   8,
+		AtCount:     10,
+	}
+
+	// Forking before SummaryUpTo must discard compaction so summarized future turns cannot leak.
+	if got := CompactionForPrefix(parent, 3); got != nil {
+		t.Fatalf("prefixLen=3 (< SummaryUpTo=4): got %+v, want nil", got)
+	}
+	if got := CompactionForPrefix(parent, 0); got != nil {
+		t.Fatalf("prefixLen=0: got %+v, want nil", got)
+	}
+
+	// Forking between SummaryUpTo and PruneUpTo keeps Summary and clamps PruneUpTo & AtCount.
+	mid := CompactionForPrefix(parent, 6)
+	if mid == nil || mid.SummaryUpTo != 4 || mid.Summary != "Earlier decisions." || mid.PruneUpTo != 6 || mid.AtCount != 6 {
+		t.Fatalf("prefixLen=6: got %+v", mid)
+	}
+
+	// Forking at or after PruneUpTo preserves SummaryUpTo and PruneUpTo identically.
+	after := CompactionForPrefix(parent, 12)
+	if after == nil || after.SummaryUpTo != 4 || after.PruneUpTo != 8 || after.AtCount != 10 {
+		t.Fatalf("prefixLen=12: got %+v", after)
+	}
+
+	// Prune-only compaction at prefixLen=0 returns nil.
+	pruneOnly := &llm.Compaction{PruneUpTo: 6, AtCount: 8}
+	if got := CompactionForPrefix(pruneOnly, 0); got != nil {
+		t.Fatalf("pruneOnly prefixLen=0: got %+v, want nil", got)
+	}
+
+	// Exact prefix equivalence: ApplyCompaction(history[:6], mid) matches the prefix of ApplyCompaction(history, parent).
+	history := []llm.Message{
+		{Role: "user", Content: "u0"},
+		{Role: "assistant", Content: "a0"},
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1"},
+		{Role: "user", Content: "u2"},
+		{Role: "assistant", Content: "a2"},
+		{Role: "user", Content: "u3"},
+		{Role: "assistant", Content: "a3"},
+		{Role: "user", Content: "u4"},
+		{Role: "assistant", Content: "a4", Usage: &llm.Usage{InputTokens: llm.IntPtr(9000), OutputTokens: llm.IntPtr(100)}},
+	}
+	full := ApplyCompaction(history, parent)
+	prefix := ApplyCompaction(history[:6], mid)
+	if len(prefix) > len(full) {
+		t.Fatalf("prefix longer than full: %d > %d", len(prefix), len(full))
+	}
+	for i := range prefix {
+		if prefix[i].Role != full[i].Role || prefix[i].Content != full[i].Content {
+			t.Fatalf("compacted prefix diverged at %d:\nprefix=%+v\nfull=%+v", i, prefix[i], full[i])
+		}
+	}
+
+	// Clamped AtCount prevents stale pre-compaction Usage at index < AtCount from dominating,
+	// while still accepting fresh post-compaction Usage once a new turn appends at index >= AtCount.
+	staleHistory := append([]llm.Message(nil), history[:6]...)
+	staleHistory[5].Usage = &llm.Usage{InputTokens: llm.IntPtr(9000), OutputTokens: llm.IntPtr(100)}
+	if used := EstimateUsedTokens(staleHistory, mid, "sys", nil); used >= 5000 {
+		t.Fatalf("stale pre-compaction usage leaked into EstimateUsedTokens: %d", used)
+	}
+	withNewReply := append(staleHistory,
+		llm.Message{Role: "user", Content: "edited u3"},
+		llm.Message{Role: "assistant", Content: "fresh a3", Usage: &llm.Usage{InputTokens: llm.IntPtr(450), OutputTokens: llm.IntPtr(50)}},
+	)
+	if used := EstimateUsedTokens(withNewReply, mid, "sys", nil); used != 500 {
+		t.Fatalf("fresh post-compaction usage not picked up: got %d, want 500", used)
+	}
+}

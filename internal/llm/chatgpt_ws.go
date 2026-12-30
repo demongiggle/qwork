@@ -30,10 +30,11 @@ const (
 	chatGPTWSLaneIdleTTL  = 15 * time.Minute
 	chatGPTWSCooldown     = 30 * time.Second
 
-	chatGPTWSMaxLanes      = 64
-	chatGPTWSMaxAttempts   = 2
-	chatGPTWSMaxReconnects = 1
-	chatGPTWSReadLimit     = 64 << 20 // 64 MiB (coder/websocket defaults to 32 KiB)
+	chatGPTWSMaxLanes           = 64
+	chatGPTWSMaxLaneCheckpoints = 16
+	chatGPTWSMaxAttempts        = 2
+	chatGPTWSMaxReconnects      = 1
+	chatGPTWSReadLimit          = 64 << 20 // 64 MiB (coder/websocket defaults to 32 KiB)
 )
 
 // errWSUnavailable signals that the WebSocket transport could not serve the
@@ -108,10 +109,9 @@ type chatGPTOutputSig struct {
 	textDigest string
 }
 
-// chatGPTWSLane holds content-free, in-memory continuity state for one
-// conversation lane on a WebSocket connection generation.
-type chatGPTWSLane struct {
-	key        string
+// chatGPTWSCheckpoint holds content-free, in-memory continuity state for one
+// completed response on a WebSocket connection generation.
+type chatGPTWSCheckpoint struct {
 	generation uint64
 	responseID string
 	model      string
@@ -121,6 +121,15 @@ type chatGPTWSLane struct {
 	outputs    []chatGPTOutputSig
 	usable     bool
 	lastUsed   time.Time
+}
+
+// chatGPTWSLane holds a bounded ring of recent checkpoints for one cache
+// routing lane so edited prompts and sibling branches can reuse earlier
+// response checkpoints on the same connection generation.
+type chatGPTWSLane struct {
+	key         string
+	checkpoints []chatGPTWSCheckpoint
+	lastUsed    time.Time
 }
 
 type chatGPTContinuationPlan struct {
@@ -377,8 +386,7 @@ func (t *chatGPTWSTransport) complete(ctx context.Context, creds chatgptoauth.To
 	instructionsStr, _ := body["instructions"].(string)
 	instructionsPresent := strings.TrimSpace(instructionsStr) != ""
 
-	resolvedKey, lane := t.selectLane(laneKey, conn.generation, model, toolsHash, configHash, itemHashes, instructionsPresent)
-	plan := planChatGPTContinuation(rawItems, itemHashes, model, toolsHash, configHash, lane, conn.generation, t.now(), t.laneIdleTTL, instructionsPresent)
+	resolvedKey, plan := t.selectPlan(laneKey, rawItems, itemHashes, model, toolsHash, configHash, conn.generation, instructionsPresent)
 
 	reconnects := 0
 	for attempt := 0; attempt < chatGPTWSMaxAttempts; attempt++ {
@@ -418,7 +426,11 @@ func (t *chatGPTWSTransport) complete(ctx context.Context, creds chatgptoauth.To
 			return resp, nil
 
 		case wsOutcomeLaneError:
-			t.invalidateLane(resolvedKey)
+			if plan.previousResponseID != "" {
+				t.invalidateCheckpoint(resolvedKey, plan.previousResponseID)
+			} else {
+				t.invalidateLane(resolvedKey)
+			}
 			if plan.isContinuation && attempt+1 < chatGPTWSMaxAttempts {
 				plan = fullChatGPTContinuationPlan(rawItems, "previous_response_invalid")
 				continue
@@ -592,38 +604,60 @@ func (t *chatGPTWSTransport) readResponse(ctx context.Context, conn *chatGPTWSCo
 	}
 }
 
-func (t *chatGPTWSTransport) selectLane(laneKey string, generation uint64, model, toolsHash, configHash string, itemHashes []string, instructionsPresent bool) (string, *chatGPTWSLane) {
+func (t *chatGPTWSTransport) bestContinuationForLane(lane *chatGPTWSLane, rawItems []any, itemHashes []string, model, toolsHash, configHash string, generation uint64, now time.Time, instructionsPresent bool) (chatGPTContinuationPlan, int) {
+	if lane == nil || len(lane.checkpoints) == 0 {
+		return fullChatGPTContinuationPlan(rawItems, "no_lane"), -1
+	}
+	bestPlan := fullChatGPTContinuationPlan(rawItems, "no_matching_checkpoint")
+	bestDepth := -1
+	// Walk newest-to-oldest so equal prefix depths prefer the most recent checkpoint.
+	for i := len(lane.checkpoints) - 1; i >= 0; i-- {
+		cp := &lane.checkpoints[i]
+		cand := planChatGPTContinuation(rawItems, itemHashes, model, toolsHash, configHash, cp, generation, now, t.laneIdleTTL, instructionsPresent)
+		if !cand.isContinuation {
+			if bestDepth < 0 {
+				bestPlan = cand
+			}
+			continue
+		}
+		depth := len(cp.itemHashes) + cand.strippedItems
+		if depth > bestDepth {
+			bestDepth = depth
+			bestPlan = cand
+		}
+	}
+	return bestPlan, bestDepth
+}
+
+func (t *chatGPTWSTransport) selectPlan(laneKey string, rawItems []any, itemHashes []string, model, toolsHash, configHash string, generation uint64, instructionsPresent bool) (string, chatGPTContinuationPlan) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	if laneKey != "" {
-		if lane, ok := t.lanes[laneKey]; ok {
-			copyLane := *lane
-			return laneKey, &copyLane
-		}
-		return laneKey, nil
+		plan, _ := t.bestContinuationForLane(t.lanes[laneKey], rawItems, itemHashes, model, toolsHash, configHash, generation, now, instructionsPresent)
+		return laneKey, plan
 	}
 	var bestKey string
-	var best *chatGPTWSLane
+	var bestPlan chatGPTContinuationPlan
+	bestDepth := -1
 	for key, lane := range t.lanes {
-		if best != nil && len(lane.itemHashes) <= len(best.itemHashes) {
-			continue
-		}
-		if chatGPTContinuationBlockReason(itemHashes, model, toolsHash, configHash, lane, generation, now, t.laneIdleTTL, instructionsPresent) == "" {
+		plan, depth := t.bestContinuationForLane(lane, rawItems, itemHashes, model, toolsHash, configHash, generation, now, instructionsPresent)
+		if depth > bestDepth {
 			bestKey = key
-			best = lane
+			bestPlan = plan
+			bestDepth = depth
 		}
 	}
-	if best != nil {
-		copyLane := *best
-		return bestKey, &copyLane
+	if bestDepth >= 0 {
+		return bestKey, bestPlan
 	}
 	t.autoSeq++
-	return fmt.Sprintf("auto-%d", t.autoSeq), nil
+	return fmt.Sprintf("auto-%d", t.autoSeq), fullChatGPTContinuationPlan(rawItems, "no_lane")
 }
 
 func (t *chatGPTWSTransport) recordLane(key string, generation uint64, responseID, model, toolsHash, configHash string, itemHashes []string, outputs []json.RawMessage) {
 	sigs := buildOutputSigs(outputs)
+	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	lane, ok := t.lanes[key]
@@ -631,26 +665,52 @@ func (t *chatGPTWSTransport) recordLane(key string, generation uint64, responseI
 		lane = &chatGPTWSLane{key: key}
 		t.lanes[key] = lane
 	}
-	lane.generation = generation
-	lane.lastUsed = t.now()
-	lane.model = model
-	lane.toolsHash = toolsHash
-	lane.configHash = configHash
+	lane.lastUsed = now
 	if responseID != "" && len(sigs) > 0 {
-		lane.responseID = responseID
-		lane.itemHashes = append([]string(nil), itemHashes...)
-		lane.outputs = sigs
-		lane.usable = true
-	} else {
-		lane.usable = false
+		kept := lane.checkpoints[:0]
+		for _, cp := range lane.checkpoints {
+			if cp.generation != generation || !cp.usable || cp.responseID == responseID {
+				continue
+			}
+			kept = append(kept, cp)
+		}
+		kept = append(kept, chatGPTWSCheckpoint{
+			generation: generation,
+			responseID: responseID,
+			model:      model,
+			toolsHash:  toolsHash,
+			configHash: configHash,
+			itemHashes: append([]string(nil), itemHashes...),
+			outputs:    sigs,
+			usable:     true,
+			lastUsed:   now,
+		})
+		if len(kept) > chatGPTWSMaxLaneCheckpoints {
+			kept = append([]chatGPTWSCheckpoint(nil), kept[len(kept)-chatGPTWSMaxLaneCheckpoints:]...)
+		}
+		lane.checkpoints = kept
 	}
 	t.pruneLanesLocked()
+}
+
+func (t *chatGPTWSTransport) invalidateCheckpoint(key, responseID string) {
+	t.mu.Lock()
+	if lane, ok := t.lanes[key]; ok {
+		for i := range lane.checkpoints {
+			if lane.checkpoints[i].responseID == responseID {
+				lane.checkpoints[i].usable = false
+			}
+		}
+	}
+	t.mu.Unlock()
 }
 
 func (t *chatGPTWSTransport) invalidateLane(key string) {
 	t.mu.Lock()
 	if lane, ok := t.lanes[key]; ok {
-		lane.usable = false
+		for i := range lane.checkpoints {
+			lane.checkpoints[i].usable = false
+		}
 	}
 	t.mu.Unlock()
 }
@@ -705,7 +765,7 @@ func fullChatGPTContinuationPlan(items []any, reason string) chatGPTContinuation
 	}
 }
 
-func chatGPTContinuationBlockReason(itemHashes []string, model, toolsHash, configHash string, lane *chatGPTWSLane, generation uint64, now time.Time, idleTTL time.Duration, instructionsPresent bool) string {
+func chatGPTContinuationBlockReason(itemHashes []string, model, toolsHash, configHash string, lane *chatGPTWSCheckpoint, generation uint64, now time.Time, idleTTL time.Duration, instructionsPresent bool) string {
 	if instructionsPresent {
 		// Continuation frames omit top-level instructions so per-request
 		// instructions are neither duplicated nor silently dropped.
@@ -746,7 +806,7 @@ func chatGPTContinuationBlockReason(itemHashes []string, model, toolsHash, confi
 	return ""
 }
 
-func planChatGPTContinuation(currentItems []any, itemHashes []string, model, toolsHash, configHash string, lane *chatGPTWSLane, generation uint64, now time.Time, idleTTL time.Duration, instructionsPresent bool) chatGPTContinuationPlan {
+func planChatGPTContinuation(currentItems []any, itemHashes []string, model, toolsHash, configHash string, lane *chatGPTWSCheckpoint, generation uint64, now time.Time, idleTTL time.Duration, instructionsPresent bool) chatGPTContinuationPlan {
 	if reason := chatGPTContinuationBlockReason(itemHashes, model, toolsHash, configHash, lane, generation, now, idleTTL, instructionsPresent); reason != "" {
 		return fullChatGPTContinuationPlan(currentItems, reason)
 	}
@@ -754,6 +814,9 @@ func planChatGPTContinuation(currentItems []any, itemHashes []string, model, too
 	remaining, stripped, ok := stripReplayedChatGPTOutputs(delta, lane.outputs)
 	if !ok {
 		return fullChatGPTContinuationPlan(currentItems, "ambiguous_replay")
+	}
+	if len(lane.outputs) > 0 && stripped == 0 {
+		return fullChatGPTContinuationPlan(currentItems, "missing_output_replay")
 	}
 	if len(remaining) == 0 {
 		return fullChatGPTContinuationPlan(currentItems, "no_new_items")

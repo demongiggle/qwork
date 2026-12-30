@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -365,12 +364,10 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 			sb.WriteString(msgs[0].Content)
 			sb.WriteString("\n\nRuntime directories:")
 			if wsDir != "" {
-				sb.WriteString("\n- Workspace (read/write/edit paths, use relative paths inside the isolated shell): ")
-				sb.WriteString(wsDir)
+				sb.WriteString("\n- Workspace: use relative paths in file tools and inside the isolated shell (do not prefix with workspace/).")
 			}
 			if tmpDir != "" {
-				sb.WriteString("\n- Scratch (file tools only, use TMPDIR inside the shell): ")
-				sb.WriteString(tmpDir)
+				sb.WriteString("\n- Scratch: use $TMPDIR/filename in file tools and the TMPDIR environment variable inside the shell.")
 			}
 			if toolsDir != "" {
 				sb.WriteString("\n- Reusable tools: use $QWORK_TOOLS_DIR/filename in file tools and the QWORK_TOOLS_DIR environment variable in shell.")
@@ -430,11 +427,10 @@ func formatAttachments(attachments []string, ws WorkspaceInfo, hasWS bool) strin
 	for _, rel := range attachments {
 		name := path.Base(rel)
 		if wsDir != "" {
-			abs := filepath.Join(wsDir, filepath.FromSlash(rel))
 			if size, ok := ws.StatWorkspaceFile(rel); ok {
-				fmt.Fprintf(&sb, "\n- `%s` (%d bytes): `%s` (full path: `%s`)", name, size, rel, abs)
+				fmt.Fprintf(&sb, "\n- `%s` (%d bytes): `%s`", name, size, rel)
 			} else {
-				fmt.Fprintf(&sb, "\n- `%s` (missing on disk): `%s` (full path: `%s`)", name, rel, abs)
+				fmt.Fprintf(&sb, "\n- `%s` (missing on disk): `%s`", name, rel)
 			}
 		} else {
 			fmt.Fprintf(&sb, "\n- `%s`: `%s`", name, rel)

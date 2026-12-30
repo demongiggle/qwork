@@ -1,10 +1,11 @@
-// Main reply indexes refer to raw messages. Branch indexes refer to saved turns.
+// Main reply/prompt indexes refer to raw messages. Branch indexes refer to saved turns.
 function mainTimeline(messages) {
   const turns = [];
   for (const element of messages) {
     if (element.classList.contains("user")) {
       const question = element.dataset.question || "Attachments";
-      turns.push({question, element, interrupted: true});
+      const promptIndex = element.dataset.promptIndex !== undefined ? Number(element.dataset.promptIndex) : undefined;
+      turns.push({question, element, promptIndex, interrupted: true});
     } else if (turns.length && element.dataset.replyIndex !== undefined) {
       const turn = turns.at(-1);
       turn.index = Number(element.dataset.replyIndex);
@@ -19,13 +20,19 @@ function timelineLanes(main, tabs, selected, selectedTurn) {
   const branches = tabs.map(tab => ({tab, turns: tab.turns, children: []}));
   const byID = new Map(branches.map(lane => [lane.tab.branchID, lane]));
   for (const lane of branches) {
-    const {parentID, index} = lane.tab;
+    const {parentID, index, kind} = lane.tab;
     const parent = parentID ? byID.get(parentID) : root;
     if (!parent) continue;
-    const fork = parent.turns.findIndex(turn => turn.index === index);
-    if (fork < 0) continue;
+    const isEdit = kind === "edit";
+    const match = isEdit
+      ? (parent === root
+        ? parent.turns.findIndex(turn => turn.promptIndex === index)
+        : parent.turns.findIndex(turn => turn.index === index))
+      : parent.turns.findIndex(turn => turn.index === index);
+    if (match < 0) continue;
     lane.parent = parent;
-    lane.fork = fork;
+    lane.isEdit = isEdit;
+    lane.fork = isEdit ? match - 1 : match;
     parent.children.push(lane);
   }
   const lanes = [];
@@ -49,6 +56,14 @@ function timelineLanes(main, tabs, selected, selectedTurn) {
   return lanes;
 }
 
+function timelineConnector(lane) {
+  let origin = lane;
+  while (origin.parent && origin.fork < 0) origin = origin.parent;
+  if (origin.parent) return {kind: "branch", from: origin.parent};
+  if (lane.parent) return {kind: "edit-root", from: lane.parent};
+  return null;
+}
+
 // Branch content lives on the server. Only collapsed tabs are browser-local.
 function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const bar = document.getElementById("follow-tabs");
@@ -56,11 +71,15 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const panels = document.getElementById("follow-panels");
   const popup = document.getElementById("follow-prompt");
   const question = popup.querySelector("textarea");
+  const editPopup = document.getElementById("edit-prompt");
+  const editInput = editPopup?.querySelector("textarea");
+  const editFilesEl = editPopup?.querySelector(".follow-attachments");
+  const editNoteEl = editPopup?.querySelector(".follow-submit small");
   const sendIcon = document.getElementById("btn-send").innerHTML;
   const cancelIcon = document.getElementById("btn-cancel").innerHTML;
   const attachIcon = document.getElementById("btn-attach").innerHTML;
   const tabs = new Set();
-  let current, selected, selectedTurn, source;
+  let current, selected, selectedTurn, source, editSource;
   let mainBusy = false;
   let home, hidden;
   const folded = [];
@@ -239,6 +258,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       bar.append(hidden);
     }
     refreshActivity();
+    toolUI.onCacheChange?.();
     if (tab) {
       tab.group.scrollIntoView({block: "nearest", inline: "nearest"});
       tab.input.focus({preventScroll: true});
@@ -267,8 +287,9 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     lines.setAttribute("aria-hidden", "true");
     canvas.append(headings, lines);
     const width = 232, height = 68, header = 42;
+    const top = lanes.some(lane => timelineConnector(lane)?.kind === "edit-root") ? 18 : 0;
     const x = lane => lane.column * width + 20;
-    const y = row => header + row * height + height / 2;
+    const y = row => header + top + row * height + height / 2;
     if (lanes.length > 1) canvas.style.width = lanes.length * width + "px";
     canvas.style.setProperty("--lane-width", lanes.length === 1 ? "100%" : width + "px");
     headings.style.height = header + "px";
@@ -281,15 +302,19 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
 
     for (const lane of lanes) {
-      const {tab, turns, start, column, parent, highlight} = lane;
-      const name = tab ? "Follow-up " + column : "Main chat";
+      const {tab, turns, start, column, highlight} = lane;
+      const name = tab ? (tab.kind === "edit" ? "Edited " : "Follow-up ") + column : "Main chat";
       const heading = document.createElement("strong");
       heading.textContent = name + (tab?.folded ? " · Hidden" : tab === selected ? " · Current" : "");
       headings.append(heading);
       rows = Math.max(rows, start + turns.length);
-      if (parent) {
+      const connector = timelineConnector(lane);
+      if (connector?.kind === "branch") {
         const mid = y(start) - height / 2;
-        path(`M${x(parent)} ${y(start - 1)} V${mid - 10} q0 10 10 10 H${x(lane) - 10} q10 0 10 10 V${y(start)}`, highlight !== undefined);
+        path(`M${x(connector.from)} ${y(start - 1)} V${mid - 10} q0 10 10 10 H${x(lane) - 10} q10 0 10 10 V${y(start)}`, highlight !== undefined);
+      } else if (connector?.kind === "edit-root") {
+        const arch = header + 14;
+        path(`M${x(connector.from)} ${y(0)} V${arch + 10} q0 -10 10 -10 H${x(lane) - 10} q10 0 10 10 V${y(0)}`, highlight !== undefined);
       }
       if (turns.length > 1) path(`M${x(lane)} ${y(start)} V${y(start + turns.length - 1)}`, false);
       if (highlight > 0) path(`M${x(lane)} ${y(start)} V${y(start + highlight)}`, true);
@@ -297,7 +322,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       turns.forEach((turn, i) => {
         const last = i === turns.length - 1;
         const busy = last && (tab ? Boolean(tab.controller) : mainBusy);
-        const interrupted = !busy && turn.interrupted;
+        const interrupted = !busy && Boolean(turn.interrupted);
         const status = busy ? "Working" : interrupted ? "Interrupted" : "";
         const label = [name, "Turn " + (i + 1), turn.question, status, tab?.folded && "Reopen hidden tab"].filter(Boolean).join(" · ");
         const open = button("", label, () => {
@@ -329,7 +354,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         canvas.append(open);
       });
     }
-    canvas.style.height = header + rows * height + "px";
+    canvas.style.height = header + top + rows * height + "px";
     const focused = [...nav.querySelectorAll("button")].indexOf(document.activeElement);
     nav.replaceChildren(canvas);
     if (center) {
@@ -365,6 +390,27 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     div.append(icon);
   }
 
+  function attachEdit(div, id, index, promptText = "", attachments = [], parentID = "", fileOrigin = id) {
+    if (!editPopup || div.querySelector(".edit-icon")) return;
+    const icon = button("", "Edit prompt", () => {
+      editSource = {id, index, promptText, attachments: attachments || [], parentID, fileOrigin};
+      editInput.value = promptText;
+      editFilesEl.replaceChildren();
+      if (editSource.attachments.length) {
+        toolUI.showSentFiles?.(editFilesEl, editSource.attachments, fileOrigin);
+      }
+      editNoteEl.textContent = editSource.attachments.length
+        ? "Existing attachments are kept · Opens in a new tab"
+        : "Opens in a new tab";
+      editPopup.showModal();
+      editInput.focus();
+      editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+    });
+    icon.className = "edit-icon";
+    icon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l4 4M3 21l5-1L21 7a2.83 2.83 0 0 0-4-4L4 16z"/></svg>';
+    div.append(icon);
+  }
+
   const popupStatus = popup.querySelector(".attach-status");
   const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popupStatus.textContent = msg; });
 
@@ -383,10 +429,30 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     ask(tab, prompt, files);
   };
 
-  function createTab(id, index, reply, parentID, prompt, branchID = "") {
+  if (editPopup) {
+    editPopup.addEventListener("close", () => { editFilesEl.replaceChildren(); editSource = null; });
+    editPopup.querySelector("button").onclick = () => editPopup.close();
+    editInput.onkeydown = enterToSend;
+    editPopup.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      if (!editSource) return;
+      const prompt = editInput.value.trim();
+      const {id, index, promptText, attachments, parentID} = editSource;
+      if (!prompt && !attachments.length) return;
+      editPopup.close();
+      const label = prompt || attachments[0]?.split("/").pop() || "Attachments";
+      const original = promptText || attachments[0]?.split("/").pop() || "Attachments";
+      const tab = createTab(id, index, original, parentID, label, "", "edit");
+      select(id, tab);
+      ask(tab, prompt, [], attachments);
+    };
+  }
+
+  function createTab(id, index, reply, parentID, prompt, branchID = "", kind = "") {
+    const isEdit = kind === "edit";
     const panel = document.createElement("section");
     panel.className = "follow-panel";
-    panel.innerHTML = `<details class="follow-source"><summary>Original reply</summary><div></div></details>
+    panel.innerHTML = `<details class="follow-source"><summary>${isEdit ? "Original prompt" : "Original reply"}</summary><div></div></details>
       <div class="follow-messages" aria-live="polite"></div>
       <form><div class="follow-attachments" aria-label="Selected files"></div><textarea aria-label="Continue follow-up" rows="2" placeholder="Continue this follow-up…"></textarea>
       <div class="composer-actions">
@@ -397,15 +463,16 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       </div><span class="attach-status" role="status"></span></form>`;
     panel.querySelector(".follow-source div").textContent = reply;
     const group = document.createElement("div");
+    if (isEdit) group.dataset.kind = "edit";
     const input = panel.querySelector("textarea");
     const contextEl = panel.querySelector(".context-meter");
     renderContextMeter(contextEl, null);
-    const tab = {id, index, group, panel, input, contextEl, contextReq: 0, parentID, branchID, revision: 0, turns: []};
+    const tab = {id, index, kind, group, panel, input, contextEl, contextReq: 0, parentID, branchID, revision: 0, turns: []};
     const attachStatus = panel.querySelector(".attach-status");
     tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { attachStatus.textContent = msg; });
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
-    tab.open = button(prompt, prompt, () => select(id, tab));
-    group.append(tab.open, button("×", "Hide follow-up: " + prompt, () => {
+    tab.open = button(prompt, (isEdit ? "Edited: " : "") + prompt, () => select(id, tab));
+    group.append(tab.open, button("×", "Hide tab: " + prompt, () => {
       fold(tab, true);
       select(id, selected === tab ? null : selected);
     }));
@@ -457,8 +524,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         if (m.internal || m.role === "system") continue;
         if (m.role === "user") {
           const user = appendUser(list, m.content || "");
-          toolUI.showSentFiles?.(user, m.attachments, fileSource(id, m.snapshot || turn.snapshot));
-          firstUser ??= user;
+          const msgSource = fileSource(id, m.snapshot || turn.snapshot);
+          toolUI.showSentFiles?.(user, m.attachments, msgSource);
+          if (!firstUser) {
+            firstUser = user;
+            attachEdit(user, id, index, m.content || turn.question || "", m.attachments || [], branchID, msgSource);
+          }
         } else if (m.role === "tool" && toolUI.renderToolMessage) {
           toolUI.appendTool(list, toolUI.renderToolMessage(m, callById, fileSource(id, m.snapshot || turn.snapshot), shownImages));
         } else if (m.role === "assistant") {
@@ -482,6 +553,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       return firstUser || answer;
     }
     const user = appendUser(list, turn.question);
+    attachEdit(user, id, index, turn.question || "", [], branchID, source);
     const {answer, body} = appendAssistant(list);
     if (turn.answer) {
       renderAssistant(body, turn.answer, {sessionId: source, shownImages});
@@ -497,14 +569,19 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     if (current !== id) return;
     const byID = new Map(rows.map(row => [row.id, row]));
     for (const row of rows) {
-      const reply = row.parent_id ? byID.get(row.parent_id)?.turns[row.index]?.answer : messages[row.index]?.content;
-      if (!row.turns.length || !reply) continue;
+      const isEdit = row.kind === "edit";
+      const anchor = row.parent_id ? byID.get(row.parent_id)?.turns[row.index] : messages[row.index];
+      if (!row.turns.length || !anchor) continue;
+      const sourceText = isEdit
+        ? ((row.parent_id ? anchor.question : anchor.content) || "Attachments")
+        : (row.parent_id ? anchor.answer : anchor.content);
+      if (!isEdit && !sourceText) continue;
       let tab = [...tabs].find(t => t.id === id && t.branchID === row.id);
       if (tab?.controller) continue;
       if (!tab) {
         const first = row.turns[0];
         const attachment = first.messages?.find(m => m.attachments?.length)?.attachments[0];
-        tab = createTab(id, row.index, reply, row.parent_id, first.question || attachment?.split("/").pop() || "", row.id);
+        tab = createTab(id, row.index, sourceText, row.parent_id, first.question || attachment?.split("/").pop() || "", row.id, row.kind || "");
       }
       if (tab.revision === row.turns.length && !tab.interrupted) continue;
       const list = tab.panel.querySelector(".follow-messages");
@@ -514,20 +591,29 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       tab.turns = row.turns.map((turn, index) => {
         const element = renderSavedTurn(list, id, row.id, index, turn);
         if (!turn.answer) tab.interrupted = true;
-        return {index, element, question: turn.question || turn.messages?.find(m => m.attachments?.length)?.attachments[0]?.split("/").pop() || "Attachments", interrupted: !turn.answer};
+        const usage = (turn.messages || []).filter(m => m.role === "assistant").map(m => m.usage || {});
+        return {index, element, usage, question: turn.question || turn.messages?.find(m => m.attachments?.length)?.attachments[0]?.split("/").pop() || "Attachments", interrupted: !turn.answer};
       });
     }
     select(id, selected);
   }
 
-  async function ask(tab, prompt, files = []) {
+  async function ask(tab, prompt, files = [], preservedAttachments = []) {
     const {panel, id, input} = tab;
     let snapshot;
     const messages = panel.querySelector(".follow-messages");
     const send = input.form.querySelector(".btn-send");
     const cancel = input.form.querySelector(".btn-cancel");
-    const turn = {question: prompt || files[0]?.file.name || "Attachments", element: appendUser(messages, prompt)};
-    toolUI.showSentFiles?.(turn.element, files.map(entry => entry.file.name), id, files);
+    const turn = {
+      question: prompt || files[0]?.file.name || preservedAttachments[0]?.split("/").pop() || "Attachments",
+      element: appendUser(messages, prompt),
+      usage: [],
+    };
+    if (files.length) {
+      toolUI.showSentFiles?.(turn.element, files.map(entry => entry.file.name), id, files);
+    } else if (preservedAttachments.length) {
+      toolUI.showSentFiles?.(turn.element, preservedAttachments, id);
+    }
     if (selected === tab) selectedTurn = undefined;
     tab.turns.push(turn);
     const waiting = document.createElement("div");
@@ -581,6 +667,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
 
     try {
       const meta = {index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision};
+      if (!tab.branchID && tab.kind) meta.kind = tab.kind;
       let body = JSON.stringify(meta);
       const headers = files.length ? undefined : {"Content-Type": "application/json"};
       if (files.length) {
@@ -610,12 +697,19 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           if (part.branch_id) {
             accepted = true;
             tab.branchID = part.branch_id;
+            const turnAttachments = part.attachments?.length ? part.attachments : preservedAttachments;
+            const promptSource = fileSource(id, part.snapshot);
             if (part.attachments?.length) {
               turn.element.querySelector(".sent-files")?.remove();
-              toolUI.showSentFiles?.(turn.element, part.attachments, fileSource(id, part.snapshot));
+              toolUI.showSentFiles?.(turn.element, part.attachments, promptSource);
             }
             turn.index = tab.revision++;
+            attachEdit(turn.element, id, turn.index, prompt, turnAttachments, tab.branchID, promptSource);
             if (tab.folded) fold(tab, true);
+            continue;
+          }
+          if (part.usage) {
+            turn.usage = Array.isArray(part.usage) ? part.usage.map(u => u || {}) : [];
             continue;
           }
           if (part.error) throw new Error(part.error);
@@ -689,6 +783,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             renderAssistant(live.body, part.answer, {sessionId: fileSource(id, snapshot), shownImages});
             attach(live.answer, id, tab.revision - 1, part.answer, tab.branchID);
             globalThis.qworkActivity?.("reply", {run: turn, id, index: turn.index, tab, tabs, view: live.body});
+            toolUI.onCacheChange?.();
             live = null;
             text = "";
             if (pinned) messages.scrollTop = messages.scrollHeight;
@@ -739,7 +834,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     }
   }
 
-  return {attach, select, restore, updateActivity, refreshContext() { if (selected) refreshTabContext(selected); }, attachFiles(files) { return selected?.draft?.add(files) === true; }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
+  return {attach, attachEdit, select, restore, updateActivity, refreshContext() { if (selected) refreshTabContext(selected); }, activeUsage() { return selected ? selected.turns.flatMap(t => t.usage || []) : []; }, attachFiles(files) { return selected?.draft?.add(files) === true; }, branch: () => selected?.branchID, active: () => Boolean(selected), remove(id) {
     for (const tab of tabs) if (tab.id === id) {
       tab.controller?.abort();
       tab.draft?.clear();

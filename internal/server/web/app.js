@@ -41,7 +41,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard, chip, showSentFiles }, refreshActivity);
+  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard, chip, showSentFiles, onCacheChange() { if ($("cache-report").open) renderCacheReport(); } }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
@@ -611,8 +611,10 @@ function setToolDebug(enabled) {
       const div = match < 0 ? document.createElement("div") : widgets.splice(match, 1)[0].bubble;
       if (m.role === "user") {
         shownImages.clear();
+        div.dataset.promptIndex = index;
         renderPrompt(div, m.content || "", "you");
         showSentFiles(div, m.attachments, source);
+        followUps.attachEdit(div, sessionId, index, m.content || "", m.attachments || [], "", source);
       } else if (m.role === "tool") {
         appendTool(msgsEl, renderToolMessage(m, callById, source, shownImages));
         continue;
@@ -1419,7 +1421,9 @@ function setToolDebug(enabled) {
     await loadSessions(false);
   };
   function renderCacheReport() {
-    const requests = shownMessages.filter(m => m.role === "assistant").map(m => m.usage || {});
+    const requests = followUps.active()
+      ? followUps.activeUsage()
+      : shownMessages.filter(m => m.role === "assistant").map(m => m.usage || {});
     const count = requests.length;
     const share = $("cache-share");
     $("cache-details").hidden = !count;

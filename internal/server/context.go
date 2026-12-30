@@ -97,9 +97,10 @@ func (s *Server) stepContextStatus(provider, model string, history []llm.Message
 func branchHistoryAndCompactionByID(messages []llm.Message, all []sessions.Branch, branchID string) ([]llm.Message, *llm.Compaction, error) {
 	for _, b := range all {
 		if b.ID == branchID {
-			_, history, err := branchHistory(messages, all, followUpRequest{
+			_, history, _, _, err := branchHistory(messages, all, followUpRequest{
 				BranchID: b.ID,
 				ParentID: b.ParentID,
+				Kind:     b.Kind,
 				Index:    b.Index,
 				Revision: len(b.Turns),
 			})

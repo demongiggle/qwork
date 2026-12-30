@@ -93,7 +93,28 @@ func (s *Server) branchTools(sess *sessions.Session, b sessions.Branch, all []se
 	}
 	if c.Heads[scope] == "" {
 		var base string
-		if b.ParentID == "" {
+		if b.Kind == sessions.BranchKindEdit {
+			sourceScope := sess.ID
+			sourceDir := s.mainDir(sess.ID)
+			if b.ParentID != "" {
+				sourceScope = sess.ID + "/" + b.ParentID
+				sourceDir = filepath.Join(s.branchRoot(sess.ID), "workspace", b.ParentID)
+			} else if reg, err := s.tools.ForSession(sess.ID); err == nil {
+				sourceDir = reg.WorkspaceDir()
+			}
+			// Keep workspace files as-is: snapshot the source thread's current
+			// working directory when idle, or reuse its latest committed head if active.
+			if runLease, err := s.vault.Lease("run/"+sourceScope, false); err == nil {
+				snap, capErr := s.vault.Capture(sourceScope, sourceDir, "scan")
+				runLease.Close()
+				if capErr == nil {
+					base = snap.ID
+				}
+			}
+			if base == "" {
+				base = c.Heads[sourceScope]
+			}
+		} else if b.ParentID == "" {
 			base = sess.Messages[b.Index].Snapshot
 		} else {
 			for _, parent := range all {

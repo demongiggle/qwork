@@ -240,6 +240,88 @@ func TestChatGPTWSContinuationMultiTurnAndToolLoop(t *testing.T) {
 	}
 }
 
+func TestChatGPTWSContinuationEditedPromptAndBranchSwitch(t *testing.T) {
+	srv := newScriptedWSServer(t)
+	turn := 0
+	sendCompleted := func(conn *websocket.Conn, id, text string) {
+		_ = writeWSJSON(conn, map[string]any{"type": "response.output_text.delta", "delta": text})
+		_ = writeWSJSON(conn, map[string]any{
+			"type": "response.completed",
+			"response": map[string]any{
+				"id":     id,
+				"status": "completed",
+				"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": text}}}},
+			},
+		})
+	}
+	srv.onFrame = func(connID int, conn *websocket.Conn, frame map[string]any) bool {
+		turn++
+		sendCompleted(conn, "resp_"+string(rune('0'+turn)), "answer-"+string(rune('0'+turn)))
+		return true
+	}
+
+	p := newTestWSChatGPTProvider(t, srv.server.URL, chatgptoauth.Tokens{AccessToken: "tok_1", RefreshToken: "ref_1"})
+	const cacheKey = "shared-session-cache-key"
+
+	// Turn 1 (main): [dev, u1] -> resp_1 (answer-1)
+	main1 := []Message{{Role: "system", Content: "sys"}, {Role: "user", Content: "u1"}}
+	r1, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Messages: main1, PromptCacheKey: cacheKey}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 2 (main): [dev, u1, answer-1, u2] -> resp_2 (answer-2)
+	main2 := append(append([]Message(nil), main1...), r1.Message, Message{Role: "user", Content: "u2"})
+	r2, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Messages: main2, PromptCacheKey: cacheKey}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 3 (edited u2 in forked branch, same PromptCacheKey): [dev, u1, answer-1, u2-edited]
+	// Must continue off resp_1 sending ONLY [u2-edited].
+	edit2 := append(append([]Message(nil), main1...), r1.Message, Message{Role: "user", Content: "u2-edited"})
+	if _, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Messages: edit2, PromptCacheKey: cacheKey}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 4 (switch back to main Turn 3): [dev, u1, answer-1, u2, answer-2, u3]
+	// Must still find resp_2 checkpoint and continue sending ONLY [u3].
+	main3 := append(append([]Message(nil), main2...), r2.Message, Message{Role: "user", Content: "u3"})
+	if _, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Messages: main3, PromptCacheKey: cacheKey}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 5 (edited u1 at index 0): [dev, u1-edited]
+	// No prior checkpoint matches -> full input without previous_response_id.
+	edit1 := []Message{{Role: "system", Content: "sys"}, {Role: "user", Content: "u1-edited"}}
+	if _, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Messages: edit1, PromptCacheKey: cacheKey}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	frames := srv.recordedFrames()
+	if len(frames) != 5 {
+		t.Fatalf("frames = %d, want 5", len(frames))
+	}
+	if frames[2].Body["previous_response_id"] != "resp_1" {
+		t.Fatalf("edited u2 frame previous_response_id = %v, want resp_1", frames[2].Body["previous_response_id"])
+	}
+	if in := frames[2].Body["input"].([]any); len(in) != 1 {
+		t.Fatalf("edited u2 input len = %d, want 1: %+v", len(in), in)
+	}
+	if frames[3].Body["previous_response_id"] != "resp_2" {
+		t.Fatalf("main turn 3 frame previous_response_id = %v, want resp_2", frames[3].Body["previous_response_id"])
+	}
+	if in := frames[3].Body["input"].([]any); len(in) != 1 {
+		t.Fatalf("main turn 3 input len = %d, want 1: %+v", len(in), in)
+	}
+	if _, hasPrev := frames[4].Body["previous_response_id"]; hasPrev {
+		t.Fatalf("edited u1 frame should omit previous_response_id: %+v", frames[4].Body)
+	}
+	if in := frames[4].Body["input"].([]any); len(in) != 2 {
+		t.Fatalf("edited u1 input len = %d, want 2: %+v", len(in), in)
+	}
+}
+
 func newTestWSChatGPTProvider(t *testing.T, url string, tokens chatgptoauth.Tokens) *chatGPTProvider {
 	testutil.FakeStore(t)
 	t.Helper()

@@ -25,47 +25,98 @@ import (
 type followUpRequest struct {
 	BranchID string `json:"branch_id"`
 	ParentID string `json:"parent_id"`
+	Kind     string `json:"kind"`
 	Index    int    `json:"index"`
 	Revision int    `json:"revision"`
 	Prompt   string `json:"prompt"`
 }
 
-// Walk up to the main reply, then replay only the selected prefix of
+func branchTurnAttachments(turn sessions.BranchTurn) []string {
+	for _, m := range turn.Messages {
+		if m.Role == "user" && !m.Internal {
+			return slices.Clone(m.Attachments)
+		}
+	}
+	return nil
+}
+
+// Walk up to the main conversation, then replay only the selected prefix of
 // each ancestor. Later answers and sibling branches never enter context.
-func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpRequest) (sessions.Branch, []llm.Message, error) {
+// Follow-up branches include their anchor reply/turn; edit branches exclude
+// the replaced user prompt/turn while returning its original attachments.
+func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpRequest) (sessions.Branch, []llm.Message, []string, *llm.Compaction, error) {
+	if in.Kind != sessions.BranchKindFollowUp && in.Kind != sessions.BranchKindEdit {
+		return sessions.Branch{}, nil, nil, nil, errors.New("unsupported branch kind")
+	}
 	byID := make(map[string]sessions.Branch, len(all))
 	for _, b := range all {
 		byID[b.ID] = b
 	}
-	branch := sessions.Branch{ParentID: in.ParentID, Index: in.Index}
+	branch := sessions.Branch{ParentID: in.ParentID, Kind: in.Kind, Index: in.Index}
 	if in.BranchID != "" {
 		var ok bool
 		branch, ok = byID[in.BranchID]
 		if !ok || len(branch.Turns) != in.Revision {
-			return branch, nil, sessions.ErrBranchChanged
+			return branch, nil, nil, nil, sessions.ErrBranchChanged
+		}
+		if in.Kind != "" && in.Kind != branch.Kind {
+			return branch, nil, nil, nil, errors.New("branch kind mismatch")
 		}
 	}
 	invalid := errors.New("select a completed assistant reply")
+	if branch.Kind == sessions.BranchKindEdit {
+		invalid = errors.New("select a user prompt to edit")
+	}
+	var origAttachments []string
+	var parentCompaction *llm.Compaction
+	if in.BranchID == "" && branch.ParentID != "" {
+		if parent, ok := byID[branch.ParentID]; ok {
+			parentCompaction = parent.Compaction
+		}
+	}
 	parts := [][]sessions.BranchTurn{branch.Turns}
 	cursor := branch
 	for cursor.ParentID != "" {
 		parent, ok := byID[cursor.ParentID]
 		i := cursor.Index
-		if !ok || i < 0 || i >= len(parent.Turns) || parent.Turns[i].Answer == "" || len(parts) > len(all) {
-			return branch, nil, invalid
+		if !ok || i < 0 || i >= len(parent.Turns) || len(parts) > len(all) {
+			return branch, nil, nil, nil, invalid
 		}
-		parts = append(parts, parent.Turns[:i+1])
+		if cursor.Kind == sessions.BranchKindEdit {
+			if in.BranchID == "" && len(parts) == 1 {
+				origAttachments = branchTurnAttachments(parent.Turns[i])
+			}
+			parts = append(parts, parent.Turns[:i])
+		} else {
+			if parent.Turns[i].Answer == "" {
+				return branch, nil, nil, nil, invalid
+			}
+			parts = append(parts, parent.Turns[:i+1])
+		}
 		cursor = parent
 	}
 	if cursor.Index < 0 || cursor.Index >= len(messages) {
-		return branch, nil, invalid
+		return branch, nil, nil, nil, invalid
 	}
-	anchor := messages[cursor.Index]
-	if anchor.Role != "assistant" || len(anchor.ToolCalls) > 0 || strings.TrimSpace(anchor.Content) == "" {
-		return branch, nil, invalid
+	var mainPrefix []llm.Message
+	if cursor.Kind == sessions.BranchKindEdit {
+		anchor := messages[cursor.Index]
+		if anchor.Role != "user" || anchor.Internal {
+			return branch, nil, nil, nil, errors.New("select a user prompt to edit")
+		}
+		if in.BranchID == "" && branch.ParentID == "" {
+			origAttachments = slices.Clone(anchor.Attachments)
+		}
+		mainPrefix = messages[:cursor.Index]
+	} else {
+		anchor := messages[cursor.Index]
+		if anchor.Role != "assistant" || len(anchor.ToolCalls) > 0 || strings.TrimSpace(anchor.Content) == "" {
+			return branch, nil, nil, nil, invalid
+		}
+		mainPrefix = messages[:cursor.Index+1]
 	}
 	var history []llm.Message
-	for _, m := range messages[:cursor.Index+1] {
+	for _, m := range mainPrefix {
 		if m.Role == "system" {
 			continue
 		}
@@ -88,7 +139,7 @@ func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpReq
 			}
 		}
 	}
-	return branch, history, nil
+	return branch, history, origAttachments, parentCompaction, nil
 }
 
 func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id string) {
@@ -128,7 +179,11 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			writeErr(w, 413, errors.New("follow-up too large"))
 			return
 		}
-		if json.Unmarshal(data, &in) != nil || strings.TrimSpace(in.Prompt) == "" {
+		if json.Unmarshal(data, &in) != nil {
+			writeErr(w, 400, errors.New("enter a question"))
+			return
+		}
+		if strings.TrimSpace(in.Prompt) == "" && !(in.Kind == sessions.BranchKindEdit && in.BranchID == "") {
 			writeErr(w, 400, errors.New("enter a question"))
 			return
 		}
@@ -167,6 +222,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	// uploads stage their files first, so a rejected file creates no turn.
 	var branch sessions.Branch
 	var history []llm.Message
+	var origAttachments []string
 	var sessionTools *tools.Registry
 	var run *os.File
 	defer func() {
@@ -175,12 +231,12 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		}
 	}()
 	prepared := false
-	prepare := func(prompt string) error {
+	prepare := func(prompt string, uploadedFiles int) error {
 		if prepared {
 			return nil
 		}
 		prepared = true
-		b, h, e := branchHistory(sess.Messages, all, in)
+		b, h, inheritedAttachments, parentCompaction, e := branchHistory(sess.Messages, all, in)
 		if e != nil {
 			code := http.StatusBadRequest
 			if errors.Is(e, sessions.ErrBranchChanged) {
@@ -188,7 +244,21 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			}
 			return &statusError{code, e}
 		}
-		branch, history = b, h
+		if in.BranchID == "" && b.Kind == sessions.BranchKindEdit {
+			if uploadedFiles > 0 {
+				return &statusError{http.StatusBadRequest, errors.New("prompt edits keep existing attachments")}
+			}
+			if strings.TrimSpace(prompt) == "" && len(inheritedAttachments) == 0 {
+				return &statusError{http.StatusBadRequest, errors.New("enter a prompt")}
+			}
+		}
+		if in.BranchID == "" {
+			if b.ParentID == "" {
+				parentCompaction = sess.Compaction
+			}
+			b.Compaction = agent.CompactionForPrefix(parentCompaction, len(h))
+		}
+		branch, history, origAttachments = b, h, inheritedAttachments
 		meta, e := s.vault.Lease("metadata/"+id, true)
 		if e != nil {
 			return &statusError{http.StatusInternalServerError, e}
@@ -244,6 +314,8 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				in.BranchID = value
 			case "parent_id":
 				in.ParentID = value
+			case "kind":
+				in.Kind = value
 			case "index":
 				n, e := strconv.Atoi(value)
 				if e != nil {
@@ -266,7 +338,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 			return
 		}
 		stagedCleanup(true)
-		if e := prepare(promptText); e != nil {
+		if e := prepare(promptText, len(msg.Attachments)); e != nil {
 			fail(e)
 			return
 		}
@@ -288,9 +360,23 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				}
 			}
 		}
-	} else if e := prepare(in.Prompt); e != nil {
+	} else if e := prepare(in.Prompt, 0); e != nil {
 		fail(e)
 		return
+	}
+	if len(origAttachments) > 0 && len(msg.Attachments) == 0 {
+		msg.Attachments = slices.Clone(origAttachments)
+	}
+	cacheID := sess.CacheSessionID
+	if !llm.IsValidCacheSessionID(cacheID) {
+		lk := s.lockFor(id)
+		lk.Lock()
+		if fresh, err := s.store.Get(id); err == nil {
+			s.ensureSessionCacheID(fresh)
+			cacheID = fresh.CacheSessionID
+			_ = s.store.Save(fresh)
+		}
+		lk.Unlock()
 	}
 	scope := id + "/" + branch.ID
 	choice, client, secrets := s.settings.capture()
@@ -316,6 +402,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	ag := agent.New(client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
 	ag.SetCompaction(branch.Compaction)
+	ag.SetCacheSessionID(cacheID)
 	if limit, ok := s.settings.cachedContextWindow(choice.Provider, choice.Model); ok && limit > 0 {
 		ag.SetAutoCompact(limit, s.cfg.Agent.AutoCompactRemaining)
 	}
@@ -351,7 +438,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	}
 	unregister := s.registerSteering(w, id, ag, func(prompt string) { send("steer", prompt) })
 	defer unregister()
-	sendObj(map[string]any{"branch_id": branch.ID, "attachments": msg.Attachments, "snapshot": snap.ID})
+	sendObj(map[string]any{"branch_id": branch.ID, "kind": branch.Kind, "attachments": msg.Attachments, "snapshot": snap.ID})
 
 	imageModel := sessionTools.ImageModel()
 	sessionTools.OnWebProgress = func(p tools.WebProgress) { sendObj(map[string]any{"web_progress": p}) }
@@ -447,6 +534,15 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	}
 	s.log.Chatf("followup done session=%s branch=%s answer=%dchars msgs=%d took=%s",
 		id, branch.ID, len(answer), len(turnMsgs), time.Since(start).Round(time.Millisecond))
+	var turnUsage []*llm.Usage
+	for _, m := range turnMsgs {
+		if m.Role == "assistant" {
+			turnUsage = append(turnUsage, m.Usage)
+		}
+	}
 	send("snapshot", snap.ID)
+	if len(turnUsage) > 0 {
+		sendObj(map[string]any{"usage": turnUsage})
+	}
 	send("answer", answer)
 }

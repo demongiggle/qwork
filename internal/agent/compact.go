@@ -115,6 +115,30 @@ func estimateMessagesTokens(msgs []llm.Message) int {
 	return EstimateTokens(clean)
 }
 
+// CompactionForPrefix derives a prefix-safe compaction checkpoint for a branch
+// forked at prefixLen non-system messages. Keeping the parent's compacted prefix
+// preserves prompt cache hits when editing/forking after compacted turns, while
+// discarding any Stage 2 summary that already absorbed messages at or after the
+// fork point.
+func CompactionForPrefix(c *llm.Compaction, prefixLen int) *llm.Compaction {
+	if c == nil || prefixLen <= 0 {
+		return nil
+	}
+	if c.SummaryUpTo > prefixLen {
+		return nil
+	}
+	pruneUpTo := min(c.PruneUpTo, prefixLen)
+	if c.SummaryUpTo == 0 && pruneUpTo == 0 {
+		return nil
+	}
+	return &llm.Compaction{
+		SummaryUpTo: c.SummaryUpTo,
+		Summary:     c.Summary,
+		PruneUpTo:   pruneUpTo,
+		AtCount:     min(c.AtCount, prefixLen),
+	}
+}
+
 // ApplyCompaction projects a full non-system transcript into the compacted
 // message list sent to the model. The original slice is never modified.
 func ApplyCompaction(nonSystem []llm.Message, c *llm.Compaction) []llm.Message {

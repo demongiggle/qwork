@@ -281,14 +281,19 @@ func TestFollowUpAttachUIServed(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, want := range []string{"follow-attachments", "btn-attach"} {
+	for _, want := range []string{"follow-attachments", "btn-attach", "edit-prompt", "edit-heading"} {
 		if !strings.Contains(get("/"), want) {
-			t.Fatalf("/ missing follow-up attach markup %q", want)
+			t.Fatalf("/ missing follow-up/edit markup %q", want)
 		}
 	}
-	for _, want := range []string{"btn-attach", "follow-attachments", `body.append("files"`, "showSentFiles"} {
+	for _, want := range []string{"btn-attach", "follow-attachments", `body.append("files"`, "showSentFiles", "attachEdit", `meta.kind = tab.kind`} {
 		if !strings.Contains(get("/followup.js"), want) {
-			t.Fatalf("/followup.js missing follow-up attach wiring %q", want)
+			t.Fatalf("/followup.js missing follow-up/edit wiring %q", want)
+		}
+	}
+	for _, want := range []string{"attachEdit", "activeUsage", "promptIndex"} {
+		if !strings.Contains(get("/app.js"), want) {
+			t.Fatalf("/app.js missing edit/cache wiring %q", want)
 		}
 	}
 }
@@ -660,5 +665,244 @@ func TestFollowUpBlocksSessionDeleteWhileRunning(t *testing.T) {
 	s.Handler().ServeHTTP(delOK, httptest.NewRequest("DELETE", "/api/sessions/"+sess.ID, nil))
 	if delOK.Code != 200 {
 		t.Fatalf("want 200 after follow-up finished, got %d", delOK.Code)
+	}
+}
+
+func TestEditPromptForksWithWarmPromptCacheAndWorkspaceAsIs(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(testConfig(), root, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := s.store.Create("Edit cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var seenReqs []llm.Request
+	s.settings.entry("echo").client = &scriptedFollowUpProvider{
+		step: func(_ context.Context, req llm.Request, emit llm.StreamCallback) (llm.Response, error) {
+			seenReqs = append(seenReqs, req)
+			last := req.Messages[len(req.Messages)-1].Content
+			ans := "reply:" + last
+			if emit != nil {
+				emit(ans)
+			}
+			return llm.Response{
+				Message: llm.Message{Role: "assistant", Content: ans},
+				Usage:   &llm.Usage{InputTokens: llm.IntPtr(120), OutputTokens: llm.IntPtr(20), CacheReadTokens: llm.IntPtr(100)},
+			}, nil
+		},
+	}
+
+	// Turn 1 in main chat with an uploaded attachment.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("prompt", "first prompt"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := mw.CreateFormFile("files", "notes.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("k,v\na,1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r1 := httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/chat?stream=0", &body)
+	r1.Header.Set("Content-Type", mw.FormDataContentType())
+	w1 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w1, r1)
+	if w1.Code != 200 {
+		t.Fatalf("main turn 1: %d %s", w1.Code, w1.Body.String())
+	}
+
+	// Turn 2 in main chat, plus a workspace file created after Turn 1.
+	w2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w2, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/chat?stream=0",
+		strings.NewReader(`{"prompt":"second prompt"}`)))
+	if w2.Code != 200 {
+		t.Fatalf("main turn 2: %d %s", w2.Code, w2.Body.String())
+	}
+	reg, err := s.tools.ForSession(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reg.WorkspaceDir(), "later.txt"), []byte("keep-me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit Turn 2 (index 2 in main) -> forks into an edit branch.
+	wEdit2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wEdit2, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"kind":"edit","index":2,"prompt":"second prompt edited"}`)))
+	if wEdit2.Code != 200 {
+		t.Fatalf("edit turn 2: %d %s", wEdit2.Code, wEdit2.Body.String())
+	}
+	if len(seenReqs) != 3 {
+		t.Fatalf("requests = %d, want 3", len(seenReqs))
+	}
+	mainTurn2Req := seenReqs[1]
+	editTurn2Req := seenReqs[2]
+
+	// Prompt cache contract: identical PromptCacheKey and byte-for-byte identical prefix [0..len-2].
+	if editTurn2Req.PromptCacheKey == "" || editTurn2Req.PromptCacheKey != mainTurn2Req.PromptCacheKey {
+		t.Fatalf("PromptCacheKey mismatch: main=%q edit=%q", mainTurn2Req.PromptCacheKey, editTurn2Req.PromptCacheKey)
+	}
+	if len(editTurn2Req.Messages) != len(mainTurn2Req.Messages) {
+		t.Fatalf("message count mismatch: main=%d edit=%d", len(mainTurn2Req.Messages), len(editTurn2Req.Messages))
+	}
+	for i := 0; i < len(mainTurn2Req.Messages)-1; i++ {
+		a, _ := json.Marshal(mainTurn2Req.Messages[i])
+		b, _ := json.Marshal(editTurn2Req.Messages[i])
+		if string(a) != string(b) {
+			t.Fatalf("prefix message %d diverged:\nmain: %s\nedit: %s", i, a, b)
+		}
+	}
+	if got := editTurn2Req.Messages[len(editTurn2Req.Messages)-1].Content; got != "second prompt edited" {
+		t.Fatalf("edited prompt = %q", got)
+	}
+
+	// Main transcript must remain untouched.
+	savedMain, err := s.store.Get(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(savedMain.Messages) != 4 || savedMain.Messages[2].Content != "second prompt" {
+		t.Fatalf("main transcript mutated: %+v", savedMain.Messages)
+	}
+
+	// Edit branch workspace must keep later.txt as-is and isolate branch writes from main.
+	branches, err := s.store.Branches(sess.ID)
+	if err != nil || len(branches) != 1 || branches[0].Kind != "edit" || branches[0].Index != 2 {
+		t.Fatalf("branches = %+v, err=%v", branches, err)
+	}
+	branchWS := filepath.Join(s.branchRoot(sess.ID), "workspace", branches[0].ID)
+	if got, err := os.ReadFile(filepath.Join(branchWS, "later.txt")); err != nil || string(got) != "keep-me" {
+		t.Fatalf("edit branch missing later workspace file: %q %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(branchWS, "later.txt"), []byte("branch-only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(reg.WorkspaceDir(), "later.txt")); err != nil || string(got) != "keep-me" {
+		t.Fatalf("branch write leaked to main workspace: %q %v", got, err)
+	}
+
+	// Edit Turn 1 (index 0, with attachment) -> keeps existing attachment & clears prior history.
+	wEdit1 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wEdit1, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"kind":"edit","index":0,"prompt":"first prompt revised"}`)))
+	if wEdit1.Code != 200 {
+		t.Fatalf("edit turn 1: %d %s", wEdit1.Code, wEdit1.Body.String())
+	}
+	editTurn1Req := seenReqs[3]
+	if editTurn1Req.PromptCacheKey != mainTurn2Req.PromptCacheKey {
+		t.Fatalf("edit turn 1 PromptCacheKey = %q, want %q", editTurn1Req.PromptCacheKey, mainTurn2Req.PromptCacheKey)
+	}
+	if editTurn1Req.Messages[0].Content != mainTurn2Req.Messages[0].Content {
+		t.Fatalf("edit turn 1 system prompt diverged from main")
+	}
+	lastMsg := editTurn1Req.Messages[len(editTurn1Req.Messages)-1]
+	if !strings.Contains(lastMsg.Content, "first prompt revised") || !strings.Contains(lastMsg.Content, "notes.csv") {
+		t.Fatalf("edit turn 1 lost prompt or attachment: %q", lastMsg.Content)
+	}
+
+	// Nested edit: edit Turn 0 of the edit branch -> preserves attachment across repeated edits.
+	branches, _ = s.store.Branches(sess.ID)
+	edit1ID := branches[1].ID
+	wNested := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wNested, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(fmt.Sprintf(`{"kind":"edit","parent_id":%q,"index":0,"prompt":"first prompt v3"}`, edit1ID))))
+	if wNested.Code != 200 {
+		t.Fatalf("nested edit: %d %s", wNested.Code, wNested.Body.String())
+	}
+	nestedReq := seenReqs[4]
+	nestedLast := nestedReq.Messages[len(nestedReq.Messages)-1]
+	if !strings.Contains(nestedLast.Content, "first prompt v3") || !strings.Contains(nestedLast.Content, "notes.csv") {
+		t.Fatalf("nested edit lost preserved attachment: %q", nestedLast.Content)
+	}
+
+	// Invalid edit anchors: assistant reply index and internal tool-image user message.
+	wBad := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wBad, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"kind":"edit","index":1,"prompt":"cannot edit assistant"}`)))
+	if wBad.Code != 400 {
+		t.Fatalf("editing assistant reply returned %d, want 400", wBad.Code)
+	}
+}
+
+func TestEditPromptCompactionInheritance(t *testing.T) {
+	s, err := New(testConfig(), t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := s.store.Create("Compact edit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Messages = []llm.Message{
+		{Role: "user", Content: "u0"},
+		{Role: "assistant", Content: "a0"},
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1"},
+		{Role: "user", Content: "u2"},
+		{Role: "assistant", Content: "a2"},
+	}
+	sess.Compaction = &llm.Compaction{
+		SummaryUpTo: 2,
+		Summary:     "Summary of turn 0.",
+		PruneUpTo:   4,
+		AtCount:     6,
+	}
+	if err := s.store.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenReqs []llm.Request
+	s.settings.entry("echo").client = &scriptedFollowUpProvider{
+		step: func(_ context.Context, req llm.Request, emit llm.StreamCallback) (llm.Response, error) {
+			seenReqs = append(seenReqs, req)
+			emit("ok")
+			return llm.Response{Message: llm.Message{Role: "assistant", Content: "ok"}}, nil
+		},
+	}
+
+	// Edit u2 (index 4 >= SummaryUpTo 2, PruneUpTo 4): inherits Summary + PruneUpTo=4.
+	wAfter := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wAfter, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"kind":"edit","index":4,"prompt":"u2-edited"}`)))
+	if wAfter.Code != 200 {
+		t.Fatalf("edit after summary: %d %s", wAfter.Code, wAfter.Body.String())
+	}
+	foundSummary := false
+	for _, m := range seenReqs[0].Messages {
+		if strings.Contains(m.Content, "Summary of turn 0.") {
+			foundSummary = true
+		}
+		if m.Content == "u0" {
+			t.Fatalf("expected summarized turn 0 to remain compacted")
+		}
+	}
+	if !foundSummary {
+		t.Fatalf("edit branch after SummaryUpTo did not inherit compaction summary: %+v", seenReqs[0].Messages)
+	}
+
+	// Edit u0 (index 0 < SummaryUpTo 2): must discard Summary so old turn 0 cannot leak.
+	wBefore := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wBefore, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"kind":"edit","index":0,"prompt":"u0-edited"}`)))
+	if wBefore.Code != 200 {
+		t.Fatalf("edit before summary: %d %s", wBefore.Code, wBefore.Body.String())
+	}
+	for _, m := range seenReqs[1].Messages {
+		if strings.Contains(m.Content, "Summary of turn 0.") {
+			t.Fatalf("edit branch before SummaryUpTo leaked old summary: %+v", seenReqs[1].Messages)
+		}
+	}
+	branches, _ := s.store.Branches(sess.ID)
+	if len(branches) != 2 || branches[0].Compaction == nil || branches[1].Compaction != nil {
+		t.Fatalf("unexpected branch compactions: b0=%+v b1=%+v", branches[0].Compaction, branches[1].Compaction)
 	}
 }

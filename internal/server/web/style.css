@@ -804,8 +804,8 @@ qwork-widget:empty { height: min(340px, 65vh); }
   #settings-form { max-height: 100dvh; }
 }
 
-/* Follow-up branches share the chat palette but own their scroll containers. */
-#main.in-follow-up :is(#messages, #composer, #hint, #btn-rename, .header-actions),
+/* Follow-up and edit branches share the chat palette but own their scroll containers. */
+#main.in-follow-up :is(#messages, #composer, #hint, #btn-rename, #btn-raw, #btn-pin, #btn-delete),
 .follow-panel[hidden], #main:not(.in-follow-up) #follow-panels { display: none; }
 #follow-nav {
   display: flex; flex: none; align-items: center; padding-left: 12px;
@@ -882,7 +882,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #follow-tree nav button[aria-busy=true] .tree-meta::before { background: none; margin: 0; color: inherit; }
 #follow-tree nav button:focus-visible { outline: 2px solid var(--secondary); outline-offset: -2px; }
 #follow-tabs > div { display: flex; flex: none; }
-#follow-tabs button, .follow-icon, #follow-prompt .follow-heading button, #follow-prompt .btn-attach, #follow-prompt button[type="submit"] {
+#follow-tabs button, .follow-icon, .edit-icon, #follow-prompt .follow-heading button, #follow-prompt .btn-attach, #follow-prompt button[type="submit"], #edit-prompt .follow-heading button, #edit-prompt button[type="submit"] {
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--subtle); background: transparent; border: none; border-radius: 7px;
   padding: 7px; cursor: pointer; font: inherit;
@@ -890,31 +890,36 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #follow-tabs button { display: block; flex: none; max-width: min(220px, 40vw);
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px;
   border-radius: 6px 6px 0 0; padding: 9px; }
-#follow-tabs button:hover, .follow-icon:hover, #follow-prompt .follow-heading button:hover, #follow-prompt .btn-attach:hover { background: var(--bg); color: var(--text); }
+#follow-tabs > div[data-kind="edit"] > button:first-child::before { content: "✎ "; opacity: 0.75; }
+#follow-tabs button:hover, .follow-icon:hover, .edit-icon:hover, #follow-prompt .follow-heading button:hover, #follow-prompt .btn-attach:hover, #edit-prompt .follow-heading button:hover { background: var(--bg); color: var(--text); }
 #follow-tabs button[aria-pressed=true] { color: var(--text); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
 .follow-icon { margin: 5px 0 -5px -5px; vertical-align: middle; }
-#follow-prompt {
+.edit-icon { display: inline-flex; margin: 4px -4px -4px auto; padding: 5px; opacity: 0.72; }
+.msg.user:hover .edit-icon, .edit-icon:focus-visible { opacity: 1; }
+#follow-prompt, #edit-prompt {
   position: fixed; inset: 0; margin: auto; padding: 12px 14px; width: min(410px, 96vw);
   max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); color: var(--text);
   border-radius: 14px; box-shadow: 0 8px 34px #1c191724;
 }
-#follow-prompt::backdrop { background: #1c19170a; }
+#edit-prompt { width: min(520px, 96vw); }
+#follow-prompt::backdrop, #edit-prompt::backdrop { background: #1c19170a; }
 .follow-heading, .follow-submit { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .follow-submit-actions { display: flex; align-items: center; gap: 6px; }
 .follow-heading { font-size: 14px; }
 .follow-submit small { color: var(--muted); }
-#follow-prompt textarea {
+#follow-prompt textarea, #edit-prompt textarea {
   font: inherit; line-height: 1.5; color: inherit; width: 100%; resize: vertical;
   max-height: 25dvh; border: none; outline: none; padding: 8px 0; min-width: 0;
 }
-#follow-prompt button[type=submit] { background: var(--accent); color: var(--accent-text); font-size: 14px; padding: 8px 14px; }
+#edit-prompt textarea { max-height: 40dvh; }
+#follow-prompt button[type=submit], #edit-prompt button[type=submit] { background: var(--accent); color: var(--accent-text); font-size: 14px; padding: 8px 14px; }
 #follow-panels, .follow-panel, .follow-messages { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .follow-source { margin: 12px 16px 0; font-size: 13px; color: var(--subtle); overflow: auto; max-height: 30vh; }
 .follow-source summary { cursor: pointer; }
 .follow-source div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-left: 2px solid var(--muted); }
 .follow-messages { padding: 16px; gap: 12px; overflow: auto; }
 .follow-panel form { margin-bottom: 16px; }
-#follow-prompt:focus-within { border-color: var(--accent); }
+#follow-prompt:focus-within, #edit-prompt:focus-within { border-color: var(--accent); }
 #follow-tabs select {
   max-width: 170px; margin: 3px 0 5px auto; padding: 4px 8px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px;

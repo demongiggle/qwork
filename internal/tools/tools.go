@@ -352,7 +352,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "read", Description: "Read lines from a file. For DOCX, returns numbered body paragraphs and table cells for edit_docx.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
+				"path":   strParam("Workspace-relative path, $TMPDIR/filename, or $QWORK_TOOLS_DIR/filename."),
 				"offset": intParam("1-based start line, default 1."),
 				"limit":  intParam("Max lines, default 200."),
 			},
@@ -361,7 +361,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "list_directory", Description: "List files and subdirectories by name, including hidden entries, one level at a time. Use this for directory listings instead of shell dir or ls.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":   strParam("Default . for the current workspace. Accepts workspace-relative paths, absolute workspace or scratch paths, and $QWORK_TOOLS_DIR or its subdirectories."),
+				"path":   strParam("Default . for the current workspace. Accepts workspace-relative paths, $TMPDIR or its subdirectories, and $QWORK_TOOLS_DIR or its subdirectories."),
 				"offset": intParam("1-based start entry, default 1."),
 				"limit":  intParam("Maximum entries to return, default and maximum 200."),
 			},
@@ -369,7 +369,7 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "write", Description: "Create or overwrite a file.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
+				"path":    strParam("Workspace-relative path, $TMPDIR/filename, or $QWORK_TOOLS_DIR/filename."),
 				"content": strParam("Full file content."),
 			},
 			"required": []string{"path", "content"},
@@ -412,14 +412,14 @@ func (r *Registry) Schemas() []llm.Tool {
 		{Name: "view_image", Description: "Inspect a PNG, JPEG, WEBP or GIF.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("Workspace-relative path, absolute workspace/scratch path, or $QWORK_TOOLS_DIR/filename."),
+				"path": strParam("Workspace-relative path, $TMPDIR/filename, or $QWORK_TOOLS_DIR/filename."),
 			},
 			"required": []string{"path"},
 		}},
 		{Name: "preview_html", Description: "Preview local HTML in a headless browser. Inspect the screenshot and JS errors, edit and retry as needed.", Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": strParam("HTML file path relative to the active workspace (do not prefix with workspace/), or absolute inside the workspace, scratch (TMPDIR), or tools (QWORK_TOOLS_DIR) directory."),
+				"path": strParam("HTML file path relative to the active workspace (do not prefix with workspace/), or under $TMPDIR or $QWORK_TOOLS_DIR."),
 			},
 			"required": []string{"path"},
 		}},
@@ -596,6 +596,13 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (llm.
 func (r *Registry) openPath(p string) (*os.Root, string, error) {
 	if p == "" {
 		return nil, "", fmt.Errorf("path is required")
+	}
+	if rel, ok := strings.CutPrefix(p, "$TMPDIR/"); ok {
+		if !filepath.IsLocal(rel) {
+			return nil, "", fmt.Errorf("invalid scratch path")
+		}
+		root, err := openCheckedRoot(r.tmp)
+		return root, rel, err
 	}
 	if rel, ok := strings.CutPrefix(p, "$QWORK_TOOLS_DIR/"); ok {
 		if !filepath.IsLocal(rel) {
