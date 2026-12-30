@@ -95,7 +95,7 @@ func TestContextEndpointKnownSessionAndBranch(t *testing.T) {
 		t.Fatalf("save session: %v", err)
 	}
 
-	// Main chat uses the latest assistant usage (74k + 1k = 75k -> 25% remaining).
+	// Main chat uses the latest assistant usage (74k + 1k = 75k -> 25% remaining, exact).
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID, nil))
 	if rec.Code != 200 {
@@ -105,8 +105,8 @@ func TestContextEndpointKnownSessionAndBranch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &mainCtx); err != nil {
 		t.Fatalf("decode main: %v", err)
 	}
-	if !mainCtx.Known || mainCtx.ContextWindow != 100000 || mainCtx.UsedTokens != 75000 || mainCtx.RemainingPercent != 25 {
-		t.Fatalf("main context = %+v; want known=true window=100000 used=75000 remaining=25", mainCtx)
+	if !mainCtx.Known || mainCtx.ContextWindow != 100000 || mainCtx.UsedTokens != 75000 || mainCtx.RemainingPercent != 25 || mainCtx.Estimated {
+		t.Fatalf("main context = %+v; want known=true window=100000 used=75000 remaining=25 estimated=false", mainCtx)
 	}
 
 	// Create a follow-up branch anchored at the first reply (index 1, 20k tokens)

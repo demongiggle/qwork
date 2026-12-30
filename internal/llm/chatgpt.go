@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -103,6 +104,9 @@ type chatGPTProvider struct {
 	path           string
 	efforts        atomic.Pointer[map[string][]string]
 	contextWindows atomic.Pointer[map[string]int]
+	catalogFetchMu sync.Mutex
+	catalogMu      sync.Mutex
+	catalogExpires time.Time
 }
 
 func newChatGPT(level string) *chatGPTProvider {
@@ -213,9 +217,10 @@ func (p *chatGPTProvider) ListModels(ctx context.Context) ([]string, error) {
 	})
 	if err == nil {
 		p.efforts.Store(&levels)
-		if len(windows) > 0 {
-			p.contextWindows.Store(&windows)
-		}
+		p.contextWindows.Store(&windows)
+		p.catalogMu.Lock()
+		p.catalogExpires = time.Now().Add(time.Hour)
+		p.catalogMu.Unlock()
 	}
 	return ids, err
 }

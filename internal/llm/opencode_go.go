@@ -26,8 +26,9 @@ import (
 
 // Default endpoint + model for opencode-go.
 const (
-	DefaultOpenCodeGoBaseURL = "https://opencode.ai/zen/go/v1"
-	DefaultOpenCodeGoModel   = "kimi-k3"
+	DefaultOpenCodeGoBaseURL   = "https://opencode.ai/zen/go/v1"
+	InferenceOpenCodeGoBaseURL = "https://opencode.ai/inference/go/v1"
+	DefaultOpenCodeGoModel     = "kimi-k3"
 )
 
 // OpenCodeGoModelRoutes mirrors qcode's routing table (checked 2026-09-12).
@@ -113,7 +114,7 @@ func (p *OpenCodeGo) Complete(ctx context.Context, req Request, onText StreamCal
 // endpoint. Empty means built-in will be used.
 func IsOfficialOpenCodeGoEndpoint(baseURL string) bool {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	return baseURL == "" || baseURL == DefaultOpenCodeGoBaseURL
+	return baseURL == "" || baseURL == DefaultOpenCodeGoBaseURL || baseURL == InferenceOpenCodeGoBaseURL
 }
 
 // newOpenCodeSessionID returns a UUIDv4 stable for the provider lifetime.

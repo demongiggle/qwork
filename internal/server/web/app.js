@@ -255,6 +255,9 @@ function setToolDebug(enabled) {
     backendInfo.textContent = [providerLabel(current) + "/" + config.model, version].filter(Boolean).join(" · ");
     refreshContext();
     followUps.refreshContext();
+  }, () => {
+    refreshContext();
+    followUps.refreshContext();
   });
 
   async function refreshBackend() {

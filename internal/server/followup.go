@@ -472,7 +472,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		sendObj(map[string]any{"compacted": map[string]any{
 			"mode":         ev.Mode,
 			"saved_tokens": ev.SavedTokens,
-			"context":      buildContextStatus(choice.Provider, choice.Model, limit, ev.AfterTokens),
+			"context":      buildContextStatus(choice.Provider, choice.Model, limit, ev.AfterTokens, true),
 		}})
 	})
 	ag.SetToolObserver(

@@ -56,13 +56,21 @@ func RemainingPercent(window, used int) int {
 
 // EstimateUsedTokens estimates the current context occupancy for a non-system
 // conversation history and optional Compaction checkpoint.
-//
-// When a post-compaction assistant completion has reported InputTokens, its
-// InputTokens + OutputTokens (never double-counting cached/reasoning subsets)
-// is used as the baseline plus a local estimate for any trailing messages.
-// Otherwise, occupancy is estimated locally from system prompt + tool schemas +
-// the compacted model-view messages.
 func EstimateUsedTokens(history []llm.Message, compaction *llm.Compaction, systemPrompt string, schemas []llm.Tool) int {
+	used, _ := MeasureUsedTokens(history, compaction, systemPrompt, schemas)
+	return used
+}
+
+// MeasureUsedTokens returns the current context occupancy and whether the count
+// relies on local estimation.
+//
+// When the latest post-compaction message is an assistant completion with
+// reported InputTokens, its InputTokens + OutputTokens (never double-counting
+// cached/reasoning subsets) is returned as an exact measurement (estimated=false).
+// If trailing messages follow that completion, their estimated size is added
+// (estimated=true). Otherwise, occupancy is estimated locally from system
+// prompt + tool schemas + the compacted model-view messages (estimated=true).
+func MeasureUsedTokens(history []llm.Message, compaction *llm.Compaction, systemPrompt string, schemas []llm.Tool) (int, bool) {
 	minUsageIdx := 0
 	if compaction != nil && compaction.AtCount > 0 {
 		minUsageIdx = compaction.AtCount
@@ -77,11 +85,11 @@ func EstimateUsedTokens(history []llm.Message, compaction *llm.Compaction, syste
 		}
 		used := m.Usage.Total()
 		if i+1 < len(history) {
-			used += estimateMessagesTokens(history[i+1:])
+			return used + estimateMessagesTokens(history[i+1:]), true
 		}
-		return used
+		return used, false
 	}
-	return estimateLocalTokens(history, compaction, systemPrompt, schemas)
+	return estimateLocalTokens(history, compaction, systemPrompt, schemas), true
 }
 
 func estimateLocalTokens(history []llm.Message, compaction *llm.Compaction, systemPrompt string, schemas []llm.Tool) int {
