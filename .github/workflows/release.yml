@@ -72,4 +72,10 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           flags=(--latest)
           if [[ "$VERSION" == *-rc.* ]]; then flags=(--prerelease --latest=false); fi
-          gh release create "$VERSION" release/* --verify-tag --generate-notes "${flags[@]}"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            # Release already exists (e.g. created manually); refresh its
+            # assets instead of failing on a duplicate create.
+            gh release upload "$VERSION" release/* --clobber
+          else
+            gh release create "$VERSION" release/* --verify-tag --generate-notes "${flags[@]}"
+          fi
