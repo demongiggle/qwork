@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const context = vm.createContext({});
 vm.runInContext(readFileSync(join(__dirname, "../internal/server/web/followup.js"), "utf8"), context);
-const {mainTimeline, timelineLanes, timelineConnector} = context;
+const {mainTimeline, timelineLanes, timelineConnector, selectionAssistantMessage, selectionPopupPosition} = context;
 
 function branch(branchID, index, parentID = "") {
   return {branchID, parentID, index, turns: [{index: 0}, {index: 1}, {index: 2}]};
@@ -125,4 +125,110 @@ test("edit branches align side-by-side with replaced turns and highlight only pr
   assert.equal(lanes[0].highlight, 0);
   assert.equal(lanes[1].highlight, 0);
   assert.equal(lanes[2].highlight, 0);
+});
+
+test("selectionAssistantMessage resolves only eligible single assistant reply body selections", () => {
+  function makeNode(nodeType, opts = {}) {
+    const node = {
+      nodeType,
+      classes: new Set(opts.classes || []),
+      childNodes: [],
+      parentNode: null,
+      parentElement: null,
+      previousSibling: null,
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      closest(selector) {
+        const wanted = selector.split(".").filter(Boolean);
+        let cur = nodeType === 1 ? node : node.parentElement;
+        while (cur) {
+          if (wanted.every(c => cur.classes.has(c))) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelector(selector) {
+        const cls = selector.replace(/^\./, "");
+        for (const child of node.childNodes) {
+          if (child.nodeType === 1 && child.classes.has(cls)) return child;
+        }
+        return null;
+      },
+    };
+    return node;
+  }
+  function append(parent, child) {
+    child.previousSibling = parent.childNodes.at(-1) || null;
+    child.parentNode = parent;
+    child.parentElement = parent.nodeType === 1 ? parent : parent.parentElement;
+    parent.childNodes.push(child);
+    return child;
+  }
+
+  const list = makeNode(1);
+  const assistant = append(list, makeNode(1, {classes: ["msg", "assistant"]}));
+  const role = append(assistant, makeNode(1, {classes: ["role"]}));
+  const roleText = append(role, makeNode(3));
+  const body = append(assistant, makeNode(1, {classes: ["body"]}));
+  const para = append(body, makeNode(1));
+  const bodyText = append(para, makeNode(3));
+  const nextUser = append(list, makeNode(1, {classes: ["msg", "user"]}));
+  const userText = append(nextUser, makeNode(3));
+  const eligible = new Set([assistant]);
+
+  const sel = (range, text = "selected", collapsed = false) => ({
+    isCollapsed: collapsed,
+    rangeCount: 1,
+    toString: () => text,
+    getRangeAt: () => range,
+  });
+
+  // Normal selection inside assistant body.
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: bodyText, endOffset: 5}), el => eligible.has(el)), assistant);
+  // Triple-click at end of assistant body where endContainer lands at offset 0 of next message.
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: userText, endOffset: 0}), el => eligible.has(el)), assistant);
+  // Selection spanning into next message is rejected.
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: userText, endOffset: 2}), el => eligible.has(el)), null);
+  // Selection only inside the "assistant" role header (including triple-click landing at body offset 0) is rejected.
+  assert.equal(selectionAssistantMessage(sel({startContainer: roleText, startOffset: 0, endContainer: roleText, endOffset: 9}), el => eligible.has(el)), null);
+  assert.equal(selectionAssistantMessage(sel({startContainer: roleText, startOffset: 0, endContainer: bodyText, endOffset: 0}), el => eligible.has(el)), null);
+  // Ineligible (e.g. streaming) assistant reply is rejected.
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: bodyText, endOffset: 5}), () => false), null);
+  // Empty / whitespace / collapsed selection is rejected.
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: bodyText, endOffset: 1}, "   "), el => eligible.has(el)), null);
+  assert.equal(selectionAssistantMessage(sel({startContainer: bodyText, startOffset: 0, endContainer: bodyText, endOffset: 0}, "a", true), el => eligible.has(el)), null);
+});
+
+test("selectionPopupPosition places popup above selection, falls back below, and hides when scrolled out", () => {
+  const viewport = {width: 1000, height: 800};
+  const bounds = {top: 60, bottom: 720, left: 0, right: 1000};
+  const popupSize = {width: 120, height: 32};
+
+  // Standard placement above selection, centered horizontally.
+  // Spread into a host-realm object: strict deepEqual rejects the vm realm's prototype.
+  assert.deepEqual(
+    {...selectionPopupPosition({left: 300, right: 500, top: 200, bottom: 220, width: 200, height: 20}, popupSize, viewport, bounds)},
+    {left: 340, top: 160}
+  );
+  // Near top edge of scroll container: flips below selection.
+  assert.deepEqual(
+    {...selectionPopupPosition({left: 300, right: 500, top: 70, bottom: 90, width: 200, height: 20}, popupSize, viewport, bounds)},
+    {left: 340, top: 98}
+  );
+  // Clamps horizontally inside viewport.
+  assert.deepEqual(
+    {...selectionPopupPosition({left: 0, right: 20, top: 200, bottom: 220, width: 20, height: 20}, popupSize, viewport, bounds)},
+    {left: 8, top: 160}
+  );
+  // Completely scrolled outside visible container returns null.
+  assert.equal(
+    selectionPopupPosition({left: 300, right: 500, top: 10, bottom: 50, width: 200, height: 40}, popupSize, viewport, bounds),
+    null
+  );
 });

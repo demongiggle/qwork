@@ -23,12 +23,13 @@ import (
 )
 
 type followUpRequest struct {
-	BranchID string `json:"branch_id"`
-	ParentID string `json:"parent_id"`
-	Kind     string `json:"kind"`
-	Index    int    `json:"index"`
-	Revision int    `json:"revision"`
-	Prompt   string `json:"prompt"`
+	BranchID  string `json:"branch_id"`
+	ParentID  string `json:"parent_id"`
+	Kind      string `json:"kind"`
+	Index     int    `json:"index"`
+	Revision  int    `json:"revision"`
+	Prompt    string `json:"prompt"`
+	Selection string `json:"selection,omitempty"`
 }
 
 func branchTurnAttachments(turn sessions.BranchTurn) []string {
@@ -61,6 +62,12 @@ func branchHistory(messages []llm.Message, all []sessions.Branch, in followUpReq
 		}
 		if in.Kind != "" && in.Kind != branch.Kind {
 			return branch, nil, nil, nil, errors.New("branch kind mismatch")
+		}
+	} else if branch.Kind == sessions.BranchKindFollowUp {
+		branch.Selection = strings.TrimSpace(in.Selection)
+	} else if branch.Kind == sessions.BranchKindEdit && branch.ParentID != "" && branch.Index == 0 {
+		if parent, ok := byID[branch.ParentID]; ok {
+			branch.Selection = parent.Selection
 		}
 	}
 	invalid := errors.New("select a completed assistant reply")
@@ -316,6 +323,8 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				in.ParentID = value
 			case "kind":
 				in.Kind = value
+			case "selection":
+				in.Selection = value
 			case "index":
 				n, e := strconv.Atoi(value)
 				if e != nil {
@@ -366,6 +375,9 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	}
 	if len(origAttachments) > 0 && len(msg.Attachments) == 0 {
 		msg.Attachments = slices.Clone(origAttachments)
+	}
+	if in.BranchID == "" && branch.Selection != "" {
+		msg.Selection = branch.Selection
 	}
 	cacheID := sess.CacheSessionID
 	if !llm.IsValidCacheSessionID(cacheID) {

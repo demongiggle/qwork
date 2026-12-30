@@ -23,6 +23,7 @@ type Branch struct {
 	ParentID   string          `json:"parent_id"`
 	Kind       string          `json:"kind,omitempty"`
 	Index      int             `json:"index"`
+	Selection  string          `json:"selection,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`
 	Turns      []BranchTurn    `json:"turns"`
 	Compaction *llm.Compaction `json:"compaction,omitempty"`

@@ -382,14 +382,22 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	}
 
 	for i, msg := range msgs {
+		if sel := strings.TrimSpace(msg.Selection); sel != "" {
+			block := formatSelection(sel)
+			if strings.TrimSpace(msgs[i].Content) == "" {
+				msgs[i].Content = block
+			} else {
+				msgs[i].Content = block + "\n\n" + msgs[i].Content
+			}
+		}
 		if len(msg.Attachments) == 0 {
 			continue
 		}
 		block := formatAttachments(msg.Attachments, ws, hasWS)
-		if strings.TrimSpace(msg.Content) == "" {
+		if strings.TrimSpace(msgs[i].Content) == "" {
 			msgs[i].Content = block
 		} else {
-			msgs[i].Content = msg.Content + "\n\n" + block
+			msgs[i].Content = msgs[i].Content + "\n\n" + block
 		}
 	}
 	if catalog != "" {
@@ -415,6 +423,19 @@ func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 		Messages:        msgs,
 		Tools:           schemas,
 	}
+}
+
+func formatSelection(selection string) string {
+	var sb strings.Builder
+	sb.WriteString("[Follow-up focus — the user selected the following excerpt from your previous reply. Use the full conversation for context, and focus your answer specifically on this selected text:]\n")
+	for i, line := range strings.Split(selection, "\n") {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString("> ")
+		sb.WriteString(line)
+	}
+	return sb.String()
 }
 
 func formatAttachments(attachments []string, ws WorkspaceInfo, hasWS bool) string {

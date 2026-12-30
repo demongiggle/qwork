@@ -143,6 +143,7 @@ func (a *Agent) redactMessages(msgs []llm.Message, cache *redactionCache) {
 			m.ResponseItems = nil
 		}
 		m.Content = safe
+		m.Selection = a.redactContent(m.Selection)
 		m.Attachments = slices.Clone(m.Attachments)
 		for j := range m.Attachments {
 			m.Attachments[j] = a.redactText(m.Attachments[j])

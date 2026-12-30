@@ -47,6 +47,7 @@ type Message struct {
 	Internal      bool              `json:"internal,omitempty"` // Keep in history, omit from chat bubbles.
 	Role          string            `json:"role"`
 	Attachments   []string          `json:"attachments,omitempty"`
+	Selection     string            `json:"selection,omitempty"`
 	Content       string            `json:"content,omitempty"`
 	Name          string            `json:"name,omitempty"`
 	ToolCallID    string            `json:"tool_call_id,omitempty"`

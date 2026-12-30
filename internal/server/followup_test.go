@@ -281,15 +281,18 @@ func TestFollowUpAttachUIServed(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, want := range []string{"follow-attachments", "btn-attach", "edit-prompt", "edit-heading"} {
+	for _, want := range []string{"follow-attachments", "btn-attach", "edit-prompt", "edit-heading", "follow-selection-popup", "Ask follow-up", "follow-selection"} {
 		if !strings.Contains(get("/"), want) {
 			t.Fatalf("/ missing follow-up/edit markup %q", want)
 		}
 	}
-	for _, want := range []string{"btn-attach", "follow-attachments", `body.append("files"`, "showSentFiles", "attachEdit", `meta.kind = tab.kind`} {
+	for _, want := range []string{"btn-attach", "follow-attachments", `body.append("files"`, "showSentFiles", "attachEdit", `meta.kind = tab.kind`, `meta.selection = tab.selection`, "follow-selection-popup", "selectionAssistantMessage", "selectionPopupPosition"} {
 		if !strings.Contains(get("/followup.js"), want) {
 			t.Fatalf("/followup.js missing follow-up/edit wiring %q", want)
 		}
+	}
+	if !strings.Contains(get("/style.css"), "#follow-selection-popup") {
+		t.Fatalf("/style.css missing #follow-selection-popup styling")
 	}
 	for _, want := range []string{"attachEdit", "activeUsage", "promptIndex"} {
 		if !strings.Contains(get("/app.js"), want) {
@@ -904,5 +907,131 @@ func TestEditPromptCompactionInheritance(t *testing.T) {
 	branches, _ := s.store.Branches(sess.ID)
 	if len(branches) != 2 || branches[0].Compaction == nil || branches[1].Compaction != nil {
 		t.Fatalf("unexpected branch compactions: b0=%+v b1=%+v", branches[0].Compaction, branches[1].Compaction)
+	}
+}
+
+func TestFollowUpSelectionFocus(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(testConfig(), root, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := s.store.Create("Selection follow-up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Messages = []llm.Message{
+		{Role: "user", Content: "Compare merge sort and quicksort."},
+		{Role: "assistant", Content: "Merge sort is O(n log n) worst-case and stable. Quicksort is O(n log n) average and in-place."},
+		{Role: "user", Content: "unrelated later turn"},
+		{Role: "assistant", Content: "unrelated later answer"},
+	}
+	if err := s.store.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+
+	var seen []llm.Request
+	s.settings.entry("echo").client = &scriptedFollowUpProvider{
+		step: func(_ context.Context, req llm.Request, emit llm.StreamCallback) (llm.Response, error) {
+			seen = append(seen, req)
+			emit("focused answer")
+			return llm.Response{Message: llm.Message{Role: "assistant", Content: "focused answer"}}, nil
+		},
+	}
+
+	// Turn 1: JSON follow-up with a selected excerpt inherits full prefix and focuses on the selection.
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(`{"index":1,"prompt":"Why is it stable?","selection":"Merge sort is O(n log n) worst-case and stable."}`)))
+	if w.Code != 200 {
+		t.Fatalf("selection follow-up = %d %s", w.Code, w.Body.String())
+	}
+	if len(seen) != 1 {
+		t.Fatalf("expected 1 model request, got %d", len(seen))
+	}
+	msgs := seen[0].Messages
+	if len(msgs) != 4 || msgs[1].Content != "Compare merge sort and quicksort." || !strings.Contains(msgs[2].Content, "Quicksort") {
+		t.Fatalf("expected inherited context prefix before focused follow-up: %+v", msgs)
+	}
+	if !strings.Contains(msgs[3].Content, "> Merge sort is O(n log n) worst-case and stable.") || !strings.Contains(msgs[3].Content, "Why is it stable?") {
+		t.Fatalf("expected outbound user prompt to include selection focus and user question, got: %q", msgs[3].Content)
+	}
+
+	// Saved branch keeps Selection separate from clean user Question/Content and survives GET.
+	branches, err := s.store.Branches(sess.ID)
+	if err != nil || len(branches) != 1 {
+		t.Fatalf("branches = %+v, err = %v", branches, err)
+	}
+	b := branches[0]
+	if b.Selection != "Merge sort is O(n log n) worst-case and stable." {
+		t.Fatalf("branch.Selection = %q", b.Selection)
+	}
+	if b.Turns[0].Question != "Why is it stable?" {
+		t.Fatalf("turn question polluted: %q", b.Turns[0].Question)
+	}
+	if b.Turns[0].Messages[0].Content != "Why is it stable?" || b.Turns[0].Messages[0].Selection != b.Selection {
+		t.Fatalf("saved user message unexpected: %+v", b.Turns[0].Messages[0])
+	}
+
+	// Turn 2: continuing in the same tab replays Turn 1's selection focus without repeating it on Turn 2.
+	w2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w2, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(fmt.Sprintf(`{"branch_id":%q,"index":1,"revision":1,"prompt":"Show a trace."}`, b.ID))))
+	if w2.Code != 200 {
+		t.Fatalf("turn 2 = %d %s", w2.Code, w2.Body.String())
+	}
+	msgs2 := seen[1].Messages
+	if len(msgs2) != 6 {
+		t.Fatalf("expected 6 messages on turn 2, got %d: %+v", len(msgs2), msgs2)
+	}
+	if msgs2[3].Content != msgs[3].Content {
+		t.Fatalf("turn 1 prompt formatting drifted between turns (breaks prompt cache):\nwant: %q\ngot:  %q", msgs[3].Content, msgs2[3].Content)
+	}
+	if msgs2[5].Content != "Show a trace." {
+		t.Fatalf("turn 2 should not repeat selection wrapper: %q", msgs2[5].Content)
+	}
+
+	// Editing Turn 0 of a selection follow-up inherits the selection focus.
+	wEdit := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wEdit, httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up",
+		strings.NewReader(fmt.Sprintf(`{"kind":"edit","parent_id":%q,"index":0,"prompt":"What about memory?"}`, b.ID))))
+	if wEdit.Code != 200 {
+		t.Fatalf("edit turn 0 = %d %s", wEdit.Code, wEdit.Body.String())
+	}
+	msgsEdit := seen[2].Messages
+	if !strings.Contains(msgsEdit[3].Content, "> Merge sort is O(n log n) worst-case and stable.") || !strings.Contains(msgsEdit[3].Content, "What about memory?") {
+		t.Fatalf("edited turn 0 did not preserve selection focus: %q", msgsEdit[3].Content)
+	}
+
+	// Multipart upload follow-up also accepts the selection field.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, kv := range [][2]string{
+		{"index", "1"},
+		{"prompt", "Compare with my notes"},
+		{"selection", "Quicksort is O(n log n) average and in-place."},
+	} {
+		if err := mw.WriteField(kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := mw.CreateFormFile("files", "notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("sort notes\n"))
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "/api/sessions/"+sess.ID+"/follow-up", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	wMP := httptest.NewRecorder()
+	s.Handler().ServeHTTP(wMP, req)
+	if wMP.Code != 200 {
+		t.Fatalf("multipart selection follow-up = %d %s", wMP.Code, wMP.Body.String())
+	}
+	msgsMP := seen[3].Messages
+	if !strings.Contains(msgsMP[3].Content, "> Quicksort is O(n log n) average and in-place.") ||
+		!strings.Contains(msgsMP[3].Content, "Compare with my notes") ||
+		!strings.Contains(msgsMP[3].Content, "notes.txt") {
+		t.Fatalf("multipart selection follow-up missing selection/prompt/attachment: %q", msgsMP[3].Content)
 	}
 }

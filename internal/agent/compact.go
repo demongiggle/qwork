@@ -225,6 +225,7 @@ func pruneToolHistory(msgs []llm.Message) []llm.Message {
 			cp := llm.Message{
 				Role:        "user",
 				Content:     m.Content,
+				Selection:   m.Selection,
 				Attachments: m.Attachments,
 				Snapshot:    m.Snapshot,
 			}
@@ -501,6 +502,14 @@ func capSummaryInput(msgs []llm.Message, maxTokens int) []llm.Message {
 	out := make([]llm.Message, 0, end)
 	for _, m := range msgs[:end] {
 		cp := llm.Message{Role: m.Role, Content: m.Content}
+		if sel := strings.TrimSpace(m.Selection); sel != "" {
+			block := formatSelection(sel)
+			if strings.TrimSpace(cp.Content) == "" {
+				cp.Content = block
+			} else {
+				cp.Content = block + "\n\n" + cp.Content
+			}
+		}
 		if len(m.Attachments) > 0 {
 			note := "[Attachments: " + strings.Join(m.Attachments, ", ") + "]"
 			if strings.TrimSpace(cp.Content) == "" {

@@ -64,12 +64,69 @@ function timelineConnector(lane) {
   return null;
 }
 
+function selectionAssistantMessage(selection, isEligible) {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  if (!String(selection.toString() || "").trim()) return null;
+  const range = selection.getRangeAt(0);
+  const toElement = node => (node?.nodeType === 1 ? node : node?.parentElement || null);
+  const prevBefore = node => {
+    let cur = node;
+    while (cur && !cur.previousSibling) cur = cur.parentNode;
+    return cur?.previousSibling || null;
+  };
+  let startNode = range.startContainer;
+  if (startNode?.nodeType === 1 && startNode.childNodes?.length) {
+    startNode = startNode.childNodes[range.startOffset] || startNode;
+  }
+  let endNode = range.endContainer;
+  if (range.endOffset === 0 && endNode !== range.startContainer) {
+    endNode = prevBefore(endNode) || endNode;
+  } else if (endNode?.nodeType === 1 && range.endOffset > 0 && endNode.childNodes?.length) {
+    endNode = endNode.childNodes[range.endOffset - 1] || endNode;
+  }
+  const startMsg = toElement(startNode)?.closest?.(".msg.assistant");
+  const endMsg = toElement(endNode)?.closest?.(".msg.assistant");
+  if (!startMsg || startMsg !== endMsg || !isEligible(startMsg)) return null;
+  const body = startMsg.querySelector?.(".body");
+  if (!body) return null;
+  const inBody = node => Boolean(node && (node === body || body.contains?.(node)));
+  if (!inBody(startNode) && !inBody(endNode)) {
+    const wrapsBody = Boolean(startNode?.contains?.(body));
+    const spansBody = typeof body.compareDocumentPosition === "function" &&
+      Boolean(body.compareDocumentPosition(startNode) & 2) &&
+      Boolean(body.compareDocumentPosition(endNode) & 4);
+    if (!wrapsBody && !spansBody) return null;
+  }
+  return startMsg;
+}
+
+function selectionPopupPosition(selectionRect, popupSize, viewport, bounds = null) {
+  if (!selectionRect || (!selectionRect.width && !selectionRect.height)) return null;
+  const pad = 8;
+  const gap = 8;
+  const area = bounds || {top: 0, bottom: viewport.height, left: 0, right: viewport.width};
+  if (selectionRect.bottom <= area.top || selectionRect.top >= area.bottom) return null;
+  const minTop = Math.max(pad, area.top + 4);
+  const maxBottom = Math.min(viewport.height - pad, area.bottom - 4);
+  let left = selectionRect.left + selectionRect.width / 2 - popupSize.width / 2;
+  left = Math.max(pad, Math.min(viewport.width - popupSize.width - pad, left));
+  const above = selectionRect.top - popupSize.height - gap;
+  const below = selectionRect.bottom + gap;
+  let top;
+  if (above >= minTop) top = above;
+  else if (below + popupSize.height <= maxBottom) top = below;
+  else top = Math.max(minTop, Math.min(above, Math.max(minTop, maxBottom - popupSize.height)));
+  return {left: Math.round(left), top: Math.round(top)};
+}
+
 // Branch content lives on the server. Only collapsed tabs are browser-local.
 function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const bar = document.getElementById("follow-tabs");
   const tree = document.getElementById("follow-tree");
   const panels = document.getElementById("follow-panels");
   const popup = document.getElementById("follow-prompt");
+  const popupSelection = popup.querySelector(".follow-selection");
+  const selectionPopup = document.getElementById("follow-selection-popup");
   const question = popup.querySelector("textarea");
   const editPopup = document.getElementById("edit-prompt");
   const editInput = editPopup?.querySelector("textarea");
@@ -79,10 +136,39 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const cancelIcon = document.getElementById("btn-cancel").innerHTML;
   const attachIcon = document.getElementById("btn-attach").innerHTML;
   const tabs = new Set();
+  const followTargets = new WeakMap();
   let current, selected, selectedTurn, source, editSource;
+  let selectionTarget = null;
+  let selectionFrame = 0;
+  let pointerDown = false;
+  let popupPressed = false;
   let mainBusy = false;
   let home, hidden;
   const folded = [];
+
+  function hideSelectionPopup() {
+    if (selectionFrame) {
+      cancelAnimationFrame(selectionFrame);
+      selectionFrame = 0;
+    }
+    selectionTarget = null;
+    if (selectionPopup) selectionPopup.hidden = true;
+  }
+
+  function openFollowUp(target, selectedText = "") {
+    hideSelectionPopup();
+    const selection = String(selectedText || "").trim();
+    source = {...target, selection};
+    if (popupSelection) {
+      popupSelection.textContent = selection;
+      popupSelection.hidden = !selection;
+    }
+    question.placeholder = selection ? "Ask about this selection…" : "Ask about this reply…";
+    question.value = "";
+    popupDraft.clear();
+    popup.showModal();
+    question.focus();
+  }
 
   function updateActivity(mainIDs) {
     const working = new Set(mainIDs);
@@ -226,6 +312,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   }
 
   function select(id, tab = null) {
+    hideSelectionPopup();
     if (tab?.folded) fold(tab, false);
     if (current !== id || selected !== tab) selectedTurn = undefined;
     current = id;
@@ -365,7 +452,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       canvas.querySelectorAll("button")[focused]?.focus({preventScroll: true});
     }
   }
-  document.getElementById("show-tree").onclick = () => drawTimeline(true);
+  document.getElementById("show-tree").onclick = () => {
+    hideSelectionPopup();
+    drawTimeline(true);
+  };
 
   function fold(tab, value) {
     tab.folded = value;
@@ -378,21 +468,118 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   }
 
   function attach(div, id, index, reply, parentID = "") {
-    const icon = button("", "Ask a follow-up", () => {
-      source = {id, index, reply, parentID};
-      question.value = "";
-      popupDraft.clear();
-      popup.showModal();
-      question.focus();
-    });
+    const target = {id, index, reply, parentID};
+    followTargets.set(div, target);
+    const icon = button("", "Ask a follow-up", () => openFollowUp(target));
     icon.className = "follow-icon";
     icon.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-9l-5 4zM8 10h8m-4-4v8"/></svg>';
     div.append(icon);
   }
 
+  function visibleSelectionRect(range, bounds) {
+    const raw = typeof range.getClientRects === "function" ? [...range.getClientRects()] : [];
+    const visible = raw.filter(r => (r.width > 0 || r.height > 0) && r.bottom > bounds.top && r.top < bounds.bottom);
+    if (visible.length) {
+      const left = Math.min(...visible.map(r => r.left));
+      const right = Math.max(...visible.map(r => r.right));
+      const top = Math.min(...visible.map(r => r.top));
+      const bottom = Math.max(...visible.map(r => r.bottom));
+      return {left, right, top, bottom, width: right - left, height: bottom - top};
+    }
+    const rect = range.getBoundingClientRect?.();
+    if (!rect || (!rect.width && !rect.height)) return null;
+    return rect;
+  }
+
+  function updateSelectionPopup() {
+    selectionFrame = 0;
+    if (!selectionPopup) return;
+    if (document.querySelector("dialog:modal")) return hideSelectionPopup();
+    const sel = window.getSelection?.();
+    const msg = selectionAssistantMessage(sel, el => followTargets.has(el));
+    if (!msg || !msg.isConnected || msg.closest("[hidden]")) return hideSelectionPopup();
+    const target = followTargets.get(msg);
+    const range = sel.getRangeAt(0);
+    const container = msg.closest("#messages, .follow-messages");
+    const viewport = {width: window.innerWidth, height: window.innerHeight};
+    const bounds = container ? container.getBoundingClientRect() : {top: 0, bottom: viewport.height, left: 0, right: viewport.width};
+    if (!bounds.width || !bounds.height) return hideSelectionPopup();
+    const selRect = visibleSelectionRect(range, bounds);
+    if (!selRect) return hideSelectionPopup();
+    const selectedText = String(sel.toString() || "").trim();
+    if (!selectedText) return hideSelectionPopup();
+    selectionTarget = {...target, selection: selectedText};
+    selectionPopup.hidden = false;
+    const popupRect = selectionPopup.getBoundingClientRect();
+    const pos = selectionPopupPosition(selRect, {width: popupRect.width, height: popupRect.height}, viewport, bounds);
+    if (!pos) return hideSelectionPopup();
+    selectionPopup.style.left = pos.left + "px";
+    selectionPopup.style.top = pos.top + "px";
+  }
+
+  function scheduleSelectionPopup() {
+    if (!selectionPopup || selectionFrame) return;
+    selectionFrame = requestAnimationFrame(updateSelectionPopup);
+  }
+
+  if (selectionPopup) {
+    selectionPopup.addEventListener("pointerdown", () => {
+      popupPressed = true;
+    });
+    selectionPopup.addEventListener("mousedown", event => {
+      event.preventDefault();
+    });
+    selectionPopup.addEventListener("click", () => {
+      popupPressed = false;
+      const target = selectionTarget;
+      if (!target) return hideSelectionPopup();
+      openFollowUp(target, target.selection);
+    });
+    document.addEventListener("pointerdown", event => {
+      if (selectionPopup.contains(event.target)) return;
+      pointerDown = true;
+      hideSelectionPopup();
+    });
+    window.addEventListener("pointerup", () => {
+      if (popupPressed) {
+        setTimeout(() => {
+          if (!popupPressed) return;
+          popupPressed = false;
+          scheduleSelectionPopup();
+        }, 0);
+      }
+      if (!pointerDown) return;
+      pointerDown = false;
+      scheduleSelectionPopup();
+    });
+    window.addEventListener("pointercancel", () => {
+      popupPressed = false;
+      pointerDown = false;
+    });
+    document.addEventListener("selectionchange", () => {
+      if (popupPressed) return;
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        hideSelectionPopup();
+        return;
+      }
+      if (!pointerDown) scheduleSelectionPopup();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !selectionPopup.hidden) hideSelectionPopup();
+    });
+    document.addEventListener("scroll", () => {
+      if (!selectionPopup.hidden) scheduleSelectionPopup();
+    }, {capture: true, passive: true});
+    window.addEventListener("resize", () => {
+      if (!selectionPopup.hidden) scheduleSelectionPopup();
+    });
+  }
+
   function attachEdit(div, id, index, promptText = "", attachments = [], parentID = "", fileOrigin = id) {
     if (!editPopup || div.querySelector(".edit-icon")) return;
     const icon = button("", "Edit prompt", () => {
+      hideSelectionPopup();
       editSource = {id, index, promptText, attachments: attachments || [], parentID, fileOrigin};
       editInput.value = promptText;
       editFilesEl.replaceChildren();
@@ -414,17 +601,25 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   const popupStatus = popup.querySelector(".attach-status");
   const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popupStatus.textContent = msg; });
 
-  popup.addEventListener("close", () => { popupDraft.clear(); source = null; });
+  popup.addEventListener("close", () => {
+    popupDraft.clear();
+    if (popupSelection) {
+      popupSelection.hidden = true;
+      popupSelection.textContent = "";
+    }
+    question.placeholder = "Ask about this reply…";
+    source = null;
+  });
   popup.querySelector("button").onclick = () => popup.close();
   question.onkeydown = enterToSend;
   popup.querySelector("form").onsubmit = event => {
     event.preventDefault();
     const prompt = question.value.trim();
     if (!prompt && !popupDraft.files.length) return;
-    const {id, index, reply, parentID} = source;
+    const {id, index, reply, parentID, selection = ""} = source;
     const files = popupDraft.take();
     popup.close();
-    const tab = createTab(id, index, reply, parentID, prompt || files[0].file.name);
+    const tab = createTab(id, index, reply, parentID, prompt || files[0].file.name, "", "", selection);
     select(id, tab);
     ask(tab, prompt, files);
   };
@@ -442,17 +637,20 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       editPopup.close();
       const label = prompt || attachments[0]?.split("/").pop() || "Attachments";
       const original = promptText || attachments[0]?.split("/").pop() || "Attachments";
-      const tab = createTab(id, index, original, parentID, label, "", "edit");
+      const inheritedSelection = index === 0 && parentID
+        ? ([...tabs].find(t => t.id === id && t.branchID === parentID)?.selection || "")
+        : "";
+      const tab = createTab(id, index, original, parentID, label, "", "edit", inheritedSelection);
       select(id, tab);
       ask(tab, prompt, [], attachments);
     };
   }
 
-  function createTab(id, index, reply, parentID, prompt, branchID = "", kind = "") {
+  function createTab(id, index, reply, parentID, prompt, branchID = "", kind = "", selection = "") {
     const isEdit = kind === "edit";
     const panel = document.createElement("section");
     panel.className = "follow-panel";
-    panel.innerHTML = `<details class="follow-source"><summary>${isEdit ? "Original prompt" : "Original reply"}</summary><div></div></details>
+    panel.innerHTML = `${selection ? '<details class="follow-source follow-source-selection" open><summary>Selected text</summary><div></div></details>' : ""}<details class="follow-source"><summary>${isEdit ? "Original prompt" : "Original reply"}</summary><div></div></details>
       <div class="follow-messages" aria-live="polite"></div>
       <form><div class="follow-attachments" aria-label="Selected files"></div><textarea aria-label="Continue follow-up" rows="2" placeholder="Continue this follow-up…"></textarea>
       <div class="composer-actions">
@@ -461,13 +659,14 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         <button type="button" class="btn-cancel" aria-label="Stop" title="Stop" disabled>${cancelIcon}</button>
         <button type="submit" class="btn-send" aria-label="Send" title="Send (Enter)">${sendIcon}</button>
       </div><span class="attach-status" role="status"></span></form>`;
-    panel.querySelector(".follow-source div").textContent = reply;
+    if (selection) panel.querySelector(".follow-source-selection div").textContent = selection;
+    panel.querySelector(".follow-source:not(.follow-source-selection) div").textContent = reply;
     const group = document.createElement("div");
     if (isEdit) group.dataset.kind = "edit";
     const input = panel.querySelector("textarea");
     const contextEl = panel.querySelector(".context-meter");
     renderContextMeter(contextEl, null);
-    const tab = {id, index, kind, group, panel, input, contextEl, contextReq: 0, parentID, branchID, revision: 0, turns: []};
+    const tab = {id, index, kind, selection, group, panel, input, contextEl, contextReq: 0, parentID, branchID, revision: 0, turns: []};
     const attachStatus = panel.querySelector(".attach-status");
     tab.draft = fileDraft(panel.querySelector(".follow-attachments"), input, panel.querySelector(".btn-attach"), panel, () => !tab.controller, msg => { attachStatus.textContent = msg; });
     try { tab.folded = branchID && localStorage.getItem("qwork.fold." + branchID) === "1"; } catch {}
@@ -581,7 +780,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       if (!tab) {
         const first = row.turns[0];
         const attachment = first.messages?.find(m => m.attachments?.length)?.attachments[0];
-        tab = createTab(id, row.index, sourceText, row.parent_id, first.question || attachment?.split("/").pop() || "", row.id, row.kind || "");
+        tab = createTab(id, row.index, sourceText, row.parent_id, first.question || attachment?.split("/").pop() || "", row.id, row.kind || "", row.selection || "");
       }
       if (tab.revision === row.turns.length && !tab.interrupted) continue;
       const list = tab.panel.querySelector(".follow-messages");
@@ -668,6 +867,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     try {
       const meta = {index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision};
       if (!tab.branchID && tab.kind) meta.kind = tab.kind;
+      if (!tab.branchID && tab.selection) meta.selection = tab.selection;
       let body = JSON.stringify(meta);
       const headers = files.length ? undefined : {"Content-Type": "application/json"};
       if (files.length) {
