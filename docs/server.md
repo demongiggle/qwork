@@ -130,6 +130,7 @@ Provider management requests require a loopback client and host, plus `X-Qwork-A
 | GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
 | GET | `/api/provider-types`, `/api/providers` | Backend defaults and capabilities, or editable connections without key values, paths or variable names |
 | POST | `/api/providers`, `/api/providers/test` | Add a connection or test model discovery without saving |
+| GET | `/api/chatgpt/status` | Whether this directory currently has a usable local ChatGPT login (`{"signed_in": true\|false}`). |
 | POST | `/api/chatgpt/login` | With `Accept: application/x-ndjson`, each attempt sends an `authorize_url` for the browser, followed by `signed_in` or `error`. Disconnect to cancel. Other clients use the server's browser launcher and get one JSON response. |
 | POST | `/api/chatgpt/logout` | Remove the local ChatGPT credential shared by all connections and clear cached ChatGPT models. |
 | PUT, DELETE | `/api/providers/{id}` | Update or remove a connection |

@@ -41,7 +41,7 @@ async function manageProviders(api, changed) {
 
   let types = [], entries = [], activeID = "";
   let editing = null, busy = false, snapshot = "", origURL = "";
-  let prevType = null;
+  let prevType = null, chatGPTSignedIn = false;
   let bannerCallback = null;
 
   const kind = () => types.find(t => t.type === type.value);
@@ -104,9 +104,10 @@ async function manageProviders(api, changed) {
   // --- Data ---
 
   async function loadData() {
-    const [listData, cfg] = await Promise.all([request("providers"), request("config")]);
+    const [listData, cfg, chatGPT] = await Promise.all([request("providers"), request("config"), request("chatgpt/status")]);
     entries = listData;
     activeID = cfg.provider;
+    chatGPTSignedIn = Boolean(chatGPT.signed_in);
   }
 
   async function loadAll() {
@@ -324,11 +325,27 @@ async function manageProviders(api, changed) {
     }
   }
 
+  function syncChatGPT() {
+    const chatGPT = kind()?.type === "chatgpt";
+    el("login").hidden = chatGPTSignedIn;
+    el("logout").hidden = !chatGPTSignedIn;
+    el("chatgpt-hint").textContent = chatGPTSignedIn
+      ? "Signed in with ChatGPT. All ChatGPT connections in this directory share this account."
+      : "Connect your ChatGPT plan in the browser on this computer. All ChatGPT connections use this account.";
+    if (chatGPT && !editing) {
+      el("subtitle").textContent = chatGPTSignedIn
+        ? "QWork will check the connection and choose a model. You can change it in the model picker."
+        : "After you sign in, QWork will connect and save this provider automatically.";
+    }
+  }
+
   el("logout").onclick = () => {
     if (busy) return;
     showBanner("Sign out of all ChatGPT connections in this QWork directory?", "warning", "Sign out", () =>
       run(async () => {
         await request("chatgpt/logout", "POST");
+        chatGPTSignedIn = false;
+        syncChatGPT();
         await changed();
         showBanner("Signed out of ChatGPT in QWork.", "success");
       }));
@@ -338,6 +355,8 @@ async function manageProviders(api, changed) {
     if (busy || !validateForm()) return;
     const signedIn = await run(signInWithChatGPT, "Retry", () => el("login").click());
     if (!signedIn) return;
+    chatGPTSignedIn = true;
+    syncChatGPT();
     if (editing) showBanner("Signed in with ChatGPT.", "success");
     else form.requestSubmit();
   };
@@ -400,10 +419,11 @@ async function manageProviders(api, changed) {
       : "This provider runs locally — no endpoint is needed.";
     const chatGPT = t.type === "chatgpt";
     if (chatGPT) fields.url.value = "";
-    if (!p) el("subtitle").textContent = chatGPT
+    if (!p) el("subtitle").textContent = chatGPT && !chatGPTSignedIn
       ? "After you sign in, QWork will connect and save this provider automatically."
       : "QWork will check the connection and choose a model. You can change it in the model picker.";
     el("chatgpt").hidden = !chatGPT;
+    syncChatGPT();
     el("url-row").hidden = isEcho || chatGPT;
     el("auth-group").hidden = isEcho || chatGPT;
     auth.replaceChildren();

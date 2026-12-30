@@ -1118,7 +1118,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
   font-size: 14px; display: flex; flex-direction: column; overflow: hidden;
 }
 #provider-manager:not([open]) { display: none; }
-#provider-manager :is(section,form,footer,div)[hidden] { display: none; }
+#provider-manager :is(section,form,footer,div,button)[hidden] { display: none; }
 #provider-manager:has(+ #pm-connecting[open]) { visibility: hidden; }
 #pm-connecting[open] { display: flex; align-items: center; gap: 12px; border-radius: 12px; padding: 20px; }
 #pm-connecting button { cursor: pointer; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; }
@@ -1184,7 +1184,7 @@ qwork-widget:empty { height: min(340px, 65vh); }
 #provider-manager input[aria-invalid="true"] { border-color: var(--danger); }
 .pm-field-hint { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .pm-field-error { display: block; color: var(--danger); font-size: 12px; line-height: 1.45; }
-#pm-auth-hint { margin-top: 8px; }
+#pm-auth-hint, #pm-chatgpt-hint { margin-top: 8px; }
 #pm-discard { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--danger); }
 #pm-discard[hidden] { display: none; }
 #pm-cancel[hidden] { display: none; }

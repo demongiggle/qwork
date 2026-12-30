@@ -255,6 +255,17 @@ func awaitCallback(parent context.Context, ln net.Listener, stdin io.Reader, wan
 	}
 }
 
+func (s *Server) chatGPTStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !managementRequest(r) {
+		writeErr(w, 403, errors.New("open QWork on localhost to manage providers"))
+		return
+	}
+	t, err := chatgptoauth.Load("")
+	signedIn := err == nil && !t.IsLegacy() && t.AccessToken != ""
+	writeJSON(w, 200, map[string]bool{"signed_in": signedIn})
+}
+
 func (s *Server) loginChatGPT(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !managementRequest(r) {

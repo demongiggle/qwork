@@ -234,6 +234,36 @@ func TestChatGPTBrowserLogin(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	client := &http.Client{Timeout: 5 * time.Second}
+	checkStatus := func(want bool) {
+		t.Helper()
+		unapproved, err := client.Get(ts.URL + "/api/chatgpt/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		unapproved.Body.Close()
+		if unapproved.StatusCode != 403 {
+			t.Fatalf("unapproved status response %d, want 403", unapproved.StatusCode)
+		}
+		req, _ := http.NewRequest("GET", ts.URL+"/api/chatgpt/status", nil)
+		req.Header.Set("X-Qwork-Approval", "1")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("status returned %s %v: %s", resp.Status, resp.Header, body)
+		}
+		if strings.Contains(string(body), "private") {
+			t.Fatalf("status leaked credentials: %s", body)
+		}
+		var got map[string]bool
+		if err := json.Unmarshal(body, &got); err != nil || len(got) != 1 || got["signed_in"] != want {
+			t.Fatalf("status = %s, want signed_in=%v", body, want)
+		}
+	}
+	checkStatus(false)
 	start := func() *json.Decoder {
 		t.Helper()
 		req, _ := http.NewRequest("POST", ts.URL+"/api/chatgpt/login", nil)
@@ -291,6 +321,7 @@ func TestChatGPTBrowserLogin(t *testing.T) {
 	if err != nil || saved.ClientID != "oaiapp_test" || saved.Subject != "test-user" {
 		t.Fatalf("registration not saved: %v", err)
 	}
+	checkStatus(true)
 	dec = start()
 	authorize(dec, "oaiapp_test", url.Values{"error": {"access_denied"}, "error_description": {"private-message"}})
 	var failure map[string]string
@@ -320,6 +351,53 @@ func TestChatGPTBrowserLogin(t *testing.T) {
 		if approved != (errors.Is(err, os.ErrNotExist)) {
 			t.Fatal("unexpected login state", err)
 		}
+		checkStatus(!approved)
 	}
+}
 
+func TestChatGPTStatusLegacyAndLocked(t *testing.T) {
+	store := testutil.FakeStore(t)
+	t.Chdir(t.TempDir())
+	s, err := NewWithLogger(testConfig(), ".", "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getStatus := func() bool {
+		t.Helper()
+		req := httptest.NewRequest("GET", "http://localhost:7788/api/chatgpt/status", nil)
+		req.RemoteAddr = "127.0.0.1:9999"
+		req.Header.Set("X-Qwork-Approval", "1")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("status = %d: %s", w.Code, w.Body)
+		}
+		var got map[string]bool
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got["signed_in"]
+	}
+	// Legacy credentials require re-signing in.
+	if err := chatgptoauth.Save("", chatgptoauth.Tokens{AccessToken: "legacy", ClientID: chatgptoauth.LegacyClientID}); err != nil {
+		t.Fatal(err)
+	}
+	if getStatus() {
+		t.Fatal("legacy token reported signed_in=true")
+	}
+	// Valid credentials report signed_in=true unless the OS store is locked.
+	if err := chatgptoauth.Save("", chatgptoauth.Tokens{AccessToken: "valid", ClientID: "oaiapp_valid"}); err != nil {
+		t.Fatal(err)
+	}
+	if !getStatus() {
+		t.Fatal("valid token reported signed_in=false")
+	}
+	store.Locked = true
+	if getStatus() {
+		t.Fatal("locked store reported signed_in=true")
+	}
+	store.Locked = false
+	if !getStatus() {
+		t.Fatal("unlocked store reported signed_in=false")
+	}
 }
