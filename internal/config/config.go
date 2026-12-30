@@ -30,9 +30,14 @@ type Server struct {
 	Listen string
 }
 
+// DefaultAutoCompactRemaining is the remaining-context percentage at or below
+// which automatic compaction triggers (20% remaining = 80% used).
+const DefaultAutoCompactRemaining = 20
+
 // Agent holds loop limits.
 type Agent struct {
-	MaxSteps int
+	MaxSteps             int
+	AutoCompactRemaining int
 }
 
 // Provider selects the LLM backend.
@@ -76,7 +81,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Server:   Server{Listen: "127.0.0.1:7788"},
-		Agent:    Agent{MaxSteps: 32},
+		Agent:    Agent{MaxSteps: 32, AutoCompactRemaining: DefaultAutoCompactRemaining},
 		Provider: Provider{Name: "echo", Model: "echo"},
 	}
 }
@@ -582,6 +587,15 @@ func applyKey(cfg *Config, section, key, val string, lineno int) error {
 				return err
 			}
 			cfg.Agent.MaxSteps = n
+		case "auto_compact_remaining":
+			n, err := parseInt(val, lineno)
+			if err != nil {
+				return err
+			}
+			if n < 0 || n > 80 {
+				return fmt.Errorf("line %d: auto_compact_remaining must be between 0 (disabled) and 80", lineno)
+			}
+			cfg.Agent.AutoCompactRemaining = n
 		default:
 			return fmt.Errorf("line %d: unknown [agent] key %q", lineno, key)
 		}

@@ -197,6 +197,31 @@ type ModelValidator interface {
 	ValidateModel(model string) error
 }
 
+// Compaction records a non-destructive context compaction checkpoint for a
+// conversation. Full messages remain intact for UI display and follow-up
+// branch anchors; earlier messages are compacted when building model requests.
+//   - messages[:SummaryUpTo] are replaced by Summary (Stage 2 fallback).
+//   - messages[SummaryUpTo:PruneUpTo] have intermediate tool calls/results and
+//     opaque replay blobs removed while keeping user and assistant text (Stage 1).
+//   - messages[max(SummaryUpTo, PruneUpTo):] are sent verbatim.
+//   - AtCount records the non-system message count when compaction ran so
+//     pre-compaction Usage values are not treated as current occupancy.
+type Compaction struct {
+	SummaryUpTo int    `json:"summary_up_to,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	PruneUpTo   int    `json:"prune_up_to,omitempty"`
+	AtCount     int    `json:"at_count"`
+}
+
+// Clone returns a deep copy of c (or nil when c is nil).
+func (c *Compaction) Clone() *Compaction {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	return &cp
+}
+
 // ContextWindowProvider reports the active model's context capacity in tokens,
 // or zero when unknown.
 type ContextWindowProvider interface {

@@ -50,6 +50,11 @@ type Agent struct {
 
 	cacheSessionID string
 
+	contextWindow        int
+	autoCompactRemaining int
+	compaction           *llm.Compaction
+	onCompact            func(CompactionEvent)
+
 	maxSteps atomic.Int64
 	lastResp atomic.Value // string
 
@@ -169,6 +174,7 @@ func (a *Agent) Messages() []llm.Message {
 // Reset clears history but keeps provider/model/tools/settings (like qcode ResetSession).
 func (a *Agent) Reset() {
 	a.messages = []llm.Message{{Role: "system", Content: a.system}}
+	a.compaction = nil
 	a.setLastResponse("")
 	a.rotateCacheSessionID()
 }
@@ -228,6 +234,7 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 				guard.invalidCount = 0
 			}
 		}
+		a.maybeAutoCompact(ctx, &cache)
 		req := a.buildRequest(&cache)
 		// Give the model one round to choose a different approach. Never
 		// disable the tool in the registry or alter a shared schema slice.
@@ -307,7 +314,15 @@ func (a *Agent) RunMessage(ctx context.Context, message llm.Message, onText llm.
 
 func (a *Agent) buildRequest(cache *redactionCache) llm.Request {
 	schemas := a.tools.EnabledSchemas()
-	msgs := append([]llm.Message(nil), a.messages...)
+	var msgs []llm.Message
+	if len(a.messages) > 0 && a.messages[0].Role == "system" {
+		effective := ApplyCompaction(a.messages[1:], a.compaction)
+		msgs = make([]llm.Message, 0, 1+len(effective))
+		msgs = append(msgs, a.messages[0])
+		msgs = append(msgs, effective...)
+	} else {
+		msgs = append([]llm.Message(nil), ApplyCompaction(a.messages, a.compaction)...)
+	}
 	for i := range msgs {
 		msgs[i].Usage = nil
 		msgs[i].WebPreview = nil

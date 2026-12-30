@@ -628,6 +628,12 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
             renderContextMeter(tab.contextEl, part.context);
             continue;
           }
+          if (part.compacted) {
+            if (part.compacted.context) renderContextMeter(tab.contextEl, part.compacted.context);
+            tab.compactedNotice = formatCompactionNotice(part.compacted);
+            tab.draft?.notify(tab.compactedNotice);
+            continue;
+          }
           if (part.steer) {
             tab.steering?.applied();
             finishBubble();
@@ -725,7 +731,8 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       cancel.onclick = null;
       input.oninput = null;
       updateAction();
-      tab.draft?.notify("");
+      tab.draft?.notify(tab.compactedNotice || "");
+      tab.compactedNotice = "";
       tab.draft?.render();
       refreshTabContext(tab);
       if (!restored) for (const entry of files) if (entry.url) URL.revokeObjectURL(entry.url);
@@ -761,6 +768,14 @@ function formatCompactTokens(n) {
   if (num >= 100_000) return Math.round(num / 1_000) + "K";
   if (num >= 1_000) return (num / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
   return String(num);
+}
+
+function formatCompactionNotice(info) {
+  const base = info?.mode === "summary"
+    ? "Summarized earlier turns to free context"
+    : "Compacted older tool outputs to free context";
+  const saved = Number(info?.saved_tokens) || 0;
+  return saved > 0 ? `${base} (~${formatCompactTokens(saved)} tokens freed)` : base;
 }
 
 function renderContextMeter(el, info) {

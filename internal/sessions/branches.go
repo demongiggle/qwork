@@ -12,11 +12,12 @@ import (
 // ParentID is empty for a fork of the main conversation. Index is the
 // zero-based message in main or the turn in ParentID. Both are append-only.
 type Branch struct {
-	ID        string       `json:"id"`
-	ParentID  string       `json:"parent_id"`
-	Index     int          `json:"index"`
-	CreatedAt time.Time    `json:"created_at"`
-	Turns     []BranchTurn `json:"turns"`
+	ID         string          `json:"id"`
+	ParentID   string          `json:"parent_id"`
+	Index      int             `json:"index"`
+	CreatedAt  time.Time       `json:"created_at"`
+	Turns      []BranchTurn    `json:"turns"`
+	Compaction *llm.Compaction `json:"compaction,omitempty"`
 }
 
 type BranchTurn struct {
@@ -113,6 +114,26 @@ func (s *Store) FinishBranchTurn(id, branchID string, index int, answer string, 
 			if len(messages) > 0 {
 				all[i].Turns[index].Messages = append([]llm.Message(nil), messages...)
 			}
+			return s.writeBranches(path, all)
+		}
+	}
+	return ErrBranchChanged
+}
+
+func (s *Store) SetBranchCompaction(id, branchID string, compaction *llm.Compaction) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.readBranches(path)
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].ID == branchID {
+			all[i].Compaction = compaction.Clone()
 			return s.writeBranches(path, all)
 		}
 	}

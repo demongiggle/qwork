@@ -315,6 +315,10 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	cleanup(true)
 	ag := agent.New(client, choice.Model, sessionTools, nil, s.cfg.Agent.MaxSteps, webSystem)
 	ag.SetHistory(history)
+	ag.SetCompaction(branch.Compaction)
+	if limit, ok := s.settings.cachedContextWindow(choice.Provider, choice.Model); ok && limit > 0 {
+		ag.SetAutoCompact(limit, s.cfg.Agent.AutoCompactRemaining)
+	}
 	baseLen := len(ag.Messages())
 	ag.SetThinkingLevel(choice.ThinkingLevel)
 	ag.SetSensitiveValues(secrets)
@@ -357,9 +361,20 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		if r.Context().Err() != nil {
 			return
 		}
-		if st, ok := s.stepContextStatus(choice.Provider, choice.Model, withoutLeadingSystem(msgs), sessionTools.EnabledSchemas()); ok {
+		if st, ok := s.stepContextStatus(choice.Provider, choice.Model, withoutLeadingSystem(msgs), ag.Compaction(), sessionTools.EnabledSchemas()); ok {
 			sendObj(map[string]any{"context": st})
 		}
+	})
+	ag.SetCompactionObserver(func(ev agent.CompactionEvent) {
+		if r.Context().Err() != nil {
+			return
+		}
+		limit, _ := s.settings.cachedContextWindow(choice.Provider, choice.Model)
+		sendObj(map[string]any{"compacted": map[string]any{
+			"mode":         ev.Mode,
+			"saved_tokens": ev.SavedTokens,
+			"context":      buildContextStatus(choice.Provider, choice.Model, limit, ev.AfterTokens),
+		}})
 	})
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
@@ -408,6 +423,9 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 	defer metadata.Close()
 	turnIdx := len(branch.Turns) - 1
 	turnMsgs := ag.Messages()[baseLen:]
+	if cp := ag.Compaction(); cp != nil {
+		_ = s.store.SetBranchCompaction(id, branch.ID, cp)
+	}
 	if err != nil {
 		_ = s.store.FinishBranchTurn(id, branch.ID, turnIdx, "", turnMsgs, snap.ID)
 		if r.Context().Err() != nil || isCancelErr(err) {

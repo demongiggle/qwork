@@ -41,6 +41,10 @@ type Session struct {
 	// namespacing (see llm/cachekey.go). Persisted across turns; only the
 	// base is stored. Empty in legacy files -> server generates lazily.
 	CacheSessionID string `json:"cache_session_id,omitempty"`
+	// Compaction records the latest non-destructive context compaction
+	// checkpoint for model requests. Full Messages stay intact for the UI
+	// and follow-up branch anchors.
+	Compaction *llm.Compaction `json:"compaction,omitempty"`
 }
 
 // PublicView returns the wire representation of a session. It omits
@@ -54,6 +58,7 @@ func (s *Session) PublicView() Session {
 	}
 	v := *s
 	v.CacheSessionID = ""
+	v.Compaction = nil
 	if v.Messages != nil {
 		v.Messages = append([]llm.Message{}, s.Messages...)
 		for i := range v.Messages {

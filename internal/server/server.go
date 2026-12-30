@@ -917,6 +917,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 	ag.SetLogger(s.log)
 	ag.SetThinkingLevel(choice.ThinkingLevel)
 	ag.SetHistory(sess.Messages[:len(sess.Messages)-1])
+	ag.SetCompaction(sess.Compaction)
+	if limit, ok := s.settings.cachedContextWindow(choice.Provider, choice.Model); ok && limit > 0 {
+		ag.SetAutoCompact(limit, s.cfg.Agent.AutoCompactRemaining)
+	}
 	ag.SetCacheSessionID(sess.CacheSessionID)
 
 	if wantsSSE(r) {
@@ -976,6 +980,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent
 			msgs := result
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
+			sess.Compaction = ag.Compaction()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-cancel error err=%v", sess.ID, saveErr)
@@ -985,6 +990,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent
 		} else if msgs := result; len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
+			sess.Compaction = ag.Compaction()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
@@ -998,6 +1004,7 @@ func (s *Server) runAgent(ctx context.Context, sess *sessions.Session, ag *agent
 	msgs := result
 	sess.Messages = msgs
 	sess.CacheSessionID = ag.CacheSessionID()
+	sess.Compaction = ag.Compaction()
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {
 		s.log.Storef("save session=%s error err=%v", sess.ID, err)
@@ -1109,9 +1116,20 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		if ctx.Err() != nil {
 			return
 		}
-		if st, ok := s.stepContextStatus(provider, model, withoutLeadingSystem(msgs), sessionTools.EnabledSchemas()); ok {
+		if st, ok := s.stepContextStatus(provider, model, withoutLeadingSystem(msgs), ag.Compaction(), sessionTools.EnabledSchemas()); ok {
 			send("context", st)
 		}
+	})
+	ag.SetCompactionObserver(func(ev agent.CompactionEvent) {
+		if ctx.Err() != nil {
+			return
+		}
+		limit, _ := s.settings.cachedContextWindow(provider, model)
+		send("compacted", map[string]any{
+			"mode":         ev.Mode,
+			"saved_tokens": ev.SavedTokens,
+			"context":      buildContextStatus(provider, model, limit, ev.AfterTokens),
+		})
 	})
 	ag.SetToolObserver(
 		func(tc llm.ToolCall) {
@@ -1146,6 +1164,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 			msgs := result
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
+			sess.Compaction = ag.Compaction()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Chatf("error session=%s save-cancel err=%v", sess.ID, saveErr)
@@ -1163,6 +1182,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 		if msgs := result; len(msgs) > len(sess.Messages) {
 			sess.Messages = msgs
 			sess.CacheSessionID = ag.CacheSessionID()
+			sess.Compaction = ag.Compaction()
 			sessions.Touch(sess)
 			if saveErr := s.store.Save(sess); saveErr != nil {
 				s.log.Storef("save session=%s partial-error error err=%v", sess.ID, saveErr)
@@ -1177,6 +1197,7 @@ func (s *Server) runChatSSE(w http.ResponseWriter, sess *sessions.Session, ag *a
 	msgs := result
 	sess.Messages = msgs
 	sess.CacheSessionID = ag.CacheSessionID()
+	sess.Compaction = ag.Compaction()
 	_ = final
 	sessions.Touch(sess)
 	if err := s.store.Save(sess); err != nil {

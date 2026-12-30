@@ -7,6 +7,8 @@ listen = "127.0.0.1:28763"
 
 [agent]
 max_steps = 128
+# Automatically compact older context when remaining context drops to or below this percentage (0 disables).
+# auto_compact_remaining = 20
 
 [provider]
 # echo = offline stub (default when no file), chatgpt / openai / ollama / opencode-go = real backends.

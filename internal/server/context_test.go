@@ -197,3 +197,84 @@ func TestChatSSEEmitsContextEvent(t *testing.T) {
 		t.Fatalf("expected remaining_percent 80 in SSE stream, got:\n%s", body)
 	}
 }
+
+func TestChatSSEAutoCompactsAndPersists(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewWithLogger(testConfig(), dir, "test", nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	srv.settings.providers[0].client = &fakeContextProvider{
+		window: 16000,
+		usage:  nil, // omit new usage so post-compaction estimate is verified directly
+	}
+	sess, err := srv.store.Create("Compact chat")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	bigTool := strings.Repeat("col1,col2,col3\n", 2500) // ~37.5KB (~9.4k tokens)
+	sess.Messages = []llm.Message{
+		{Role: "user", Content: "Read big.csv"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c1", Name: "read"}}},
+		{Role: "tool", ToolCallID: "c1", Name: "read", Content: bigTool},
+		{Role: "assistant", Content: "Key finding: Q4 grew 22%.", Usage: &llm.Usage{
+			InputTokens:  llm.IntPtr(13500),
+			OutputTokens: llm.IntPtr(500),
+		}},
+		{Role: "user", Content: "Thanks"},
+		{Role: "assistant", Content: "Anytime!"},
+	}
+	if err := srv.store.Save(sess); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Warm cached context window (starts below 20% remaining: 14k/16k = 12%).
+	warm := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(warm, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID, nil))
+	if warm.Code != 200 {
+		t.Fatalf("warm /api/context = %d", warm.Code)
+	}
+	var before contextStatus
+	if err := json.Unmarshal(warm.Body.Bytes(), &before); err != nil {
+		t.Fatalf("decode before: %v", err)
+	}
+	if before.RemainingPercent > 20 {
+		t.Fatalf("expected initial remaining <= 20%%, got %+v", before)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sess.ID+"/chat", strings.NewReader(`{"prompt":"Now summarize"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("chat status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: compacted\n") || !strings.Contains(body, `"mode":"prune"`) {
+		t.Fatalf("expected SSE compacted prune event, got:\n%s", body)
+	}
+
+	// Saved session must persist Compaction while keeping full durable Messages.
+	saved, err := srv.store.Get(sess.ID)
+	if err != nil {
+		t.Fatalf("reload session: %v", err)
+	}
+	if saved.Compaction == nil || saved.Compaction.PruneUpTo == 0 {
+		t.Fatalf("expected persisted Compaction, got %+v", saved.Compaction)
+	}
+	if len(saved.Messages) != 8 {
+		t.Fatalf("expected full durable transcript (8 messages), got %d", len(saved.Messages))
+	}
+
+	// Subsequent GET /api/context must reflect reclaimed headroom.
+	afterRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(afterRec, httptest.NewRequest(http.MethodGet, "/api/context?session="+sess.ID, nil))
+	var after contextStatus
+	if err := json.Unmarshal(afterRec.Body.Bytes(), &after); err != nil {
+		t.Fatalf("decode after: %v", err)
+	}
+	if after.RemainingPercent <= 20 || after.RemainingPercent <= before.RemainingPercent {
+		t.Fatalf("expected post-compaction remaining > 20%% and > %d%%, got %+v", before.RemainingPercent, after)
+	}
+}

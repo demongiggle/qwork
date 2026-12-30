@@ -1027,7 +1027,7 @@ function setToolDebug(enabled) {
       activeChats.delete(id);
       outgoing.uploading = false;
       if (outgoing === draft) {
-        status.textContent = "";
+        status.textContent = run.compactedNotice || "";
         renderDraft();
       }
       refreshActivity();
@@ -1120,7 +1120,7 @@ function setToolDebug(enabled) {
       }
       outgoing.uploading = false;
       if (outgoing === draft) {
-        status.textContent = "";
+        status.textContent = run.compactedNotice || "";
         renderDraft();
       }
       const ct = resp.headers.get("content-type") || "";
@@ -1165,6 +1165,12 @@ function setToolDebug(enabled) {
             waiting.textContent = "Thinking…";
           } else if (ev === "context") {
             if (currentId === id) renderContextMeter(contextMeter, payload);
+          } else if (ev === "compacted") {
+            run.compactedNotice = formatCompactionNotice(payload);
+            if (currentId === id) {
+              if (payload.context) renderContextMeter(contextMeter, payload.context);
+              status.textContent = run.compactedNotice;
+            }
           } else if (ev === "steer") {
             run.steering?.applied();
             finishBubble();

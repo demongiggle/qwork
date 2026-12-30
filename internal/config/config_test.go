@@ -20,6 +20,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.Agent.MaxSteps != 32 {
 		t.Fatalf("default max_steps = %d", cfg.Agent.MaxSteps)
 	}
+	if cfg.Agent.AutoCompactRemaining != DefaultAutoCompactRemaining {
+		t.Fatalf("default auto_compact_remaining = %d", cfg.Agent.AutoCompactRemaining)
+	}
 	if cfg.Provider.Name != "echo" {
 		t.Fatalf("default provider = %q", cfg.Provider.Name)
 	}
