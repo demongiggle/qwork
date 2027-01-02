@@ -1,4 +1,4 @@
-// Workspace-wide web settings. The server owns the catalog and the saved choice.
+// One picker follows the active composer. Only saved conversations have a PUT target.
 function createComposerPicker(api, onConfig) {
   const el = id => document.getElementById(id);
   const dialog = el("selection-picker");
@@ -37,23 +37,70 @@ function createComposerPicker(api, onConfig) {
     return {provider, model, thinking_level};
   }
 
-  async function refresh() {
-    if (saving) return;
+  const pills = el("selection-pills");
+  let host = el("composer");
+  let endpoint = "/api/config";
+  let draft = true;
+  let override;
+  let loading;
+
+  function setStarting(value) {
+    modelPill.disabled = effortPill.disabled = value;
+  }
+
+  function activate(id, tab, popup = null) {
+    const branch = tab?.branchID || tab?.parentID || "";
+    const next = id ? "/api/config?" + new URLSearchParams({session:id, branch}) : "/api/config";
+    const target = popup || tab?.input.form || el("composer");
+    const temporary = Boolean(popup || !id || (tab && !tab.branchID));
+    if (host === target && endpoint === next && draft === temporary) return;
+    cancelModelLoad();
+    listing = null;
+    host = target;
+    endpoint = next;
+    draft = temporary;
+    override = !popup && temporary ? tab?.modelChoice : undefined;
+    config = choice = null;
+    showError("");
+    pills.hidden = true;
+    // The first turn already carries its choice while the server allocates the branch ID.
+    setStarting(Boolean(!popup && tab && !tab.branchID && tab.controller));
+    const row = host.querySelector(".composer-actions");
+    row.insertBefore(pills, row.querySelector(".context-meter"));
+    dialog.classList.toggle("for-draft", Boolean(popup));
+    refresh().catch(e => showError(e.message));
+  }
+
+  function refresh() {
     const at = ++revision;
-    const latest = await (await api("/api/config")).json();
-    if (at !== revision) return;
-    config = latest;
-    choice = selected(latest);
-    render();
-    onConfig(config);
+    const url = endpoint;
+    loading = pending.then(async () => {
+      if (at !== revision) return;
+      let latest;
+      try {
+        latest = await (await api(url)).json();
+      } catch (e) {
+        if (at === revision) throw e;
+        return;
+      }
+      if (at !== revision) return;
+      if (!config) showError("");
+      config = latest;
+      if (override && !config.providers.some(p => p.name === override.provider)) override = undefined;
+      choice = override || selected(latest);
+      render();
+      if (!host.matches("dialog")) onConfig({...config, ...choice});
+    });
+    return loading;
   }
 
   function showError(message) {
     saveError = message;
     el("selection-error").textContent = message;
-    if (message || el("composer-status").hasAttribute("data-selection-error")) {
-      el("composer-status").textContent = message;
-      el("composer-status").toggleAttribute("data-selection-error", Boolean(message));
+    const status = host.querySelector("#composer-status, .attach-status") || el("composer-status");
+    if (message || status.hasAttribute("data-selection-error")) {
+      status.textContent = message;
+      status.toggleAttribute("data-selection-error", Boolean(message));
     }
   }
 
@@ -63,18 +110,25 @@ function createComposerPicker(api, onConfig) {
       next.thinking_level = "";
     }
     ++revision;
-    ++saving;
+    const url = endpoint;
+    const before = {...config, ...choice};
     choice = next;
     showError("");
     render();
+    if (draft) {
+      override = next;
+      if (!host.matches("dialog")) onConfig({...config, ...next});
+      return;
+    }
+    ++saving;
     // Preserve click order even when two settings are changed in quick succession.
     pending = pending.then(async () => {
       try {
-        const before = config;
-        config = await (await api("/api/config", {
+        const saved = await (await api(url, {
           method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(next)
         })).json();
-        globalThis.qworkActivity?.("model", {before, after: config});
+        globalThis.qworkActivity?.("model", {before, after: saved});
+        if (endpoint === url && !draft) config = saved;
         if (choice === next) {
           choice = selected(config);
           render();
@@ -128,7 +182,7 @@ function createComposerPicker(api, onConfig) {
     } finally {
       if (modelAbort === abort) modelAbort = null;
       request.loading = false;
-      if (listing === request && choice.provider === entry.name) render();
+      if (listing === request && choice?.provider === entry.name) render();
     }
   }
 
@@ -216,7 +270,7 @@ function createComposerPicker(api, onConfig) {
   }
 
   function position() {
-    const box = el("composer").getBoundingClientRect();
+    const box = host.getBoundingClientRect();
     dialog.style.setProperty("--picker-left", box.left + "px");
     dialog.style.setProperty("--picker-width", box.width + "px");
     dialog.style.setProperty("--picker-bottom", (innerHeight - box.top + 6) + "px");
@@ -224,7 +278,7 @@ function createComposerPicker(api, onConfig) {
   }
 
   function open(effort = false) {
-    if (!config || dialog.open) return;
+    if (!config || dialog.open || modelPill.disabled) return;
     search.value = "";
     cursor = -1;
     position();
@@ -240,7 +294,7 @@ function createComposerPicker(api, onConfig) {
     cancelModelLoad();
     modelPill.setAttribute("aria-expanded", "false");
     effortPill.setAttribute("aria-expanded", "false");
-    el("input").focus();
+    host.querySelector("textarea")?.focus();
   });
   dialog.addEventListener("click", e => {
     if (e.target !== dialog) return;
@@ -256,6 +310,13 @@ function createComposerPicker(api, onConfig) {
       listing = null;
       search.value = "";
       await refresh();
+    }, {
+      current: () => ({...config, ...choice}),
+      async use(next) {
+        choose(next);
+        await pending;
+        if (saveError) throw new Error(saveError);
+      }
     });
   };
   modelPill.onclick = () => open();
@@ -264,7 +325,8 @@ function createComposerPicker(api, onConfig) {
     if (saveError) showError("");
     dialog.close();
   };
-  el("composer").addEventListener("keydown", e => {
+  document.addEventListener("keydown", e => {
+    if (!host.contains(e.target) && !dialog.contains(e.target)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p" && config) {
       e.preventDefault();
       if (dialog.open) dialog.close(); else open();
@@ -283,8 +345,14 @@ function createComposerPicker(api, onConfig) {
     }
   });
 
-  return {refresh, async readyToSend() {
+  return {refresh, activate, setStarting, draftChoice: () => override, async readyToSend() {
+    const target = host;
+    if (!config) {
+      try { await (loading || refresh()); } catch (e) { showError(e.message); return false; }
+    }
+    if (!config || host !== target) return false;
     while (saving) await pending;
+    if (host !== target) return false;
     if (saveError) { open(); return false; }
     return true;
   }};

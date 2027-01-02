@@ -41,7 +41,7 @@ function setToolDebug(enabled) {
   const picker = $("file-picker");
   const attachBtn = $("btn-attach");
   const status = $("composer-status");
-  const followUps = createFollowUps(api, { createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard, chip, showSentFiles, onCacheChange() { if ($("cache-report").open) renderCacheReport(); } }, refreshActivity);
+  const followUps = createFollowUps(api, { picker: () => selectionPicker, createSVGPreviews, appendTool, renderToolMessage, startToolCard, attachToolApproval, finishToolCard, chip, showSentFiles, onCacheChange() { if ($("cache-report").open) renderCacheReport(); } }, refreshActivity);
   const drafts = new Map();
   let draft = { text: "", files: [] };
 
@@ -253,8 +253,8 @@ function setToolDebug(enabled) {
     $("image-state").title = config.image_active || "";
     const current = config.providers.find(p => p.name === config.provider);
     backendInfo.textContent = [providerLabel(current) + "/" + config.model, version].filter(Boolean).join(" · ");
-    refreshContext();
-    followUps.refreshContext();
+    if (followUps.active()) followUps.refreshContext();
+    else refreshContext();
   });
 
   async function refreshBackend() {
@@ -961,7 +961,10 @@ function setToolDebug(enabled) {
   }
 
   async function newChat() {
-    const r = await api("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const model_choice = currentId ? undefined : selectionPicker.draftChoice();
+    const r = await api("/api/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({model_choice})
+    });
     const s = await r.json();
     // A background completion may still be refreshing an older list.
     sessionListRequest++;

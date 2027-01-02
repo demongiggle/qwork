@@ -517,7 +517,8 @@ func (s *Server) handleList(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title string `json:"title"`
+		ModelChoice *selection `json:"model_choice"`
+		Title       string     `json:"title"`
 	}
 	if r.Body != nil {
 		data, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -528,14 +529,25 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.Title) == "" {
 		body.Title = "New chat"
 	}
-	sess, err := s.store.Create(body.Title)
+	var sess *sessions.Session
+	err := s.settings.initializeChat(r.Context(), "", body.ModelChoice, func() (string, error) {
+		var e error
+		sess, e = s.store.Create(body.Title)
+		if e != nil {
+			return "", &statusError{500, e}
+		}
+		return sess.ID, nil
+	})
 	if err != nil {
-		s.log.Sessionf("create error title=%q err=%v", qlog.Preview(body.Title, 80), err)
-		writeErr(w, 500, err)
+		if sess != nil {
+			_ = s.store.Delete(sess.ID)
+		}
+		writeChoiceError(w, err)
 		return
 	}
 	if _, err := s.tools.ForSession(sess.ID); err != nil {
 		_ = s.store.Delete(sess.ID)
+		_ = s.settings.forgetChat(sess.ID)
 		s.log.Sessionf("create workspace error id=%s err=%v", sess.ID, err)
 		writeErr(w, 500, err)
 		return
@@ -660,6 +672,9 @@ func (s *Server) handleSessionSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err)
 			return
 		}
+		if err := s.settings.forgetChat(id); err != nil {
+			s.log.Storef("delete chat settings: %v", err)
+		}
 		s.mu.Lock()
 		delete(s.imageGrants, id)
 		s.mu.Unlock()
@@ -743,7 +758,7 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 404, err)
 		return
 	}
-	choice := s.settings.snapshot()
+	choice := s.settings.forChat(id)
 	reg, err := s.tools.ForSession(id)
 	if err != nil {
 		writeErr(w, 500, err)
@@ -849,7 +864,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	defer release()
-	choice, client, secrets := s.settings.capture()
+	choice, client, secrets := s.settings.capture(id)
 	s.applyImageChoice(sessionTools, choice.Image)
 	message, cleanup, err := s.readChatMessage(w, r, sessionTools)
 	if err != nil {

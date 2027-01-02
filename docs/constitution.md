@@ -41,7 +41,7 @@ When launched from the portable package directory, qwork uses this layout.
     workspace.json    data schema version for this work root
     workspace.lock    stable file for process locks; never remove while qwork runs
     migration.json    pending migration, present only until committed
-    selection.json    latest web selection and two recent models for this workspace
+    selection.json    web defaults, chat and branch selections, and two recent models
     achievements/     optional workspace progress for the web UI
     vault/            permanent local content and revision history
     branches/         private follow-up workspaces and scratch
@@ -89,7 +89,7 @@ Keys currently allowed (per `qwork.toml.example`):
 [image_gen.<id>] model / api_key_path
 ```
 
-The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. It remembers its choice across chats. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
+The web composer discovers the configured provider’s models on first use and caches the list in memory until a provider edit or shutdown. Each chat and follow-up remembers its own provider, model and thinking level. New chats inherit the web default and new branches inherit their parent’s selection. Each send captures the current choice for the full agent run. The one-shot CLI uses the configured default and its command-line overrides.
 
 ChatGPT sign-in from the provider manager opens in the user's current browser. The local server handles the loopback callback, token exchange, validation and credential storage. The web UI receives no saved tokens. ChatGPT reasoning options come from the selected model’s catalog entry. Default omits the effort parameter, including when a saved choice is no longer supported.
 

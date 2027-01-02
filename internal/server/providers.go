@@ -308,7 +308,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	committed = true
 	// Purge removed selections so reusing an ID cannot revive an old account's model.
 	if replacement == nil {
-		if _, err := candidate.persist(candidate.state); err != nil {
+		if err := candidate.persist(candidate.state, candidate.chats); err != nil {
 			s.log.Storef("save selection after provider deletion: %v", err)
 		}
 	}
@@ -318,6 +318,7 @@ func (s *Server) manageProviders(w http.ResponseWriter, r *http.Request) {
 	settings.catalogs = candidate.catalogs
 	settings.contextWindows = candidate.contextWindows
 	settings.state = candidate.state
+	settings.chats = candidate.chats
 	settings.mu.Unlock()
 	if old != nil && old.APIKeyRef != "" && (replacement == nil || replacement.APIKeyRef != old.APIKeyRef) {
 		if err := old.DeleteKey(); err != nil {

@@ -559,6 +559,9 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   border-radius: 14px; box-shadow: 0 16px 40px rgb(0 0 0 / 14%);
 }
 #selection-picker::backdrop { background: transparent; }
+#selection-picker.for-draft { inset: 0; margin: auto; max-height: 80dvh; width: min(480px, 94vw); }
+#selection-picker.for-draft::backdrop { background: rgb(28 25 23 / 18%); }
+.draft-model { margin: 8px 0; }
 #selection-picker section + section { margin-top: 16px; }
 #selection-picker h2 { font-size: 13px; margin: 0 0 8px; }
 .picker-choices { display: flex; flex-wrap: wrap; gap: 6px; }

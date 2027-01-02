@@ -167,6 +167,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     question.value = "";
     popupDraft.clear();
     popup.showModal();
+    toolUI.picker().activate(target.id, {parentID: target.parentID}, popup);
     question.focus();
   }
 
@@ -318,6 +319,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     current = id;
     if (selected !== tab) documentViewer.close();
     selected = tab;
+    if (!popup.open && !editPopup?.open) toolUI.picker().activate(id, tab);
     panels.parentElement.classList.toggle("in-follow-up", Boolean(tab));
     home = button("Main chat", "Main chat", () => select(id));
     home.setAttribute("aria-pressed", String(!tab));
@@ -590,6 +592,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         ? "Existing attachments are kept · Opens in a new tab"
         : "Opens in a new tab";
       editPopup.showModal();
+      toolUI.picker().activate(id, {parentID}, editPopup);
       editInput.focus();
       editInput.setSelectionRange(editInput.value.length, editInput.value.length);
     });
@@ -598,6 +601,9 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     div.append(icon);
   }
 
+  for (const modal of [popup, editPopup]) {
+    modal?.addEventListener("close", () => toolUI.picker().activate(current, selected));
+  }
   const popupStatus = popup.querySelector(".attach-status");
   const popupDraft = fileDraft(popup.querySelector(".follow-attachments"), question, popup.querySelector(".btn-attach"), popup, () => true, msg => { popupStatus.textContent = msg; });
 
@@ -612,14 +618,17 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
   });
   popup.querySelector("button").onclick = () => popup.close();
   question.onkeydown = enterToSend;
-  popup.querySelector("form").onsubmit = event => {
+  popup.querySelector("form").onsubmit = async event => {
     event.preventDefault();
     const prompt = question.value.trim();
     if (!prompt && !popupDraft.files.length) return;
+    if (!await toolUI.picker().readyToSend() || !popup.open) return;
+    const modelChoice = toolUI.picker().draftChoice();
     const {id, index, reply, parentID, selection = ""} = source;
     const files = popupDraft.take();
     popup.close();
     const tab = createTab(id, index, reply, parentID, prompt || files[0].file.name, "", "", selection);
+    tab.modelChoice = modelChoice;
     select(id, tab);
     ask(tab, prompt, files);
   };
@@ -628,9 +637,10 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     editPopup.addEventListener("close", () => { editFilesEl.replaceChildren(); editSource = null; });
     editPopup.querySelector("button").onclick = () => editPopup.close();
     editInput.onkeydown = enterToSend;
-    editPopup.querySelector("form").onsubmit = event => {
+    editPopup.querySelector("form").onsubmit = async event => {
       event.preventDefault();
-      if (!editSource) return;
+      if (!editSource || !await toolUI.picker().readyToSend() || !editPopup.open) return;
+      const modelChoice = toolUI.picker().draftChoice();
       const prompt = editInput.value.trim();
       const {id, index, promptText, attachments, parentID} = editSource;
       if (!prompt && !attachments.length) return;
@@ -641,6 +651,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
         ? ([...tabs].find(t => t.id === id && t.branchID === parentID)?.selection || "")
         : "";
       const tab = createTab(id, index, original, parentID, label, "", "edit", inheritedSelection);
+      tab.modelChoice = modelChoice;
       select(id, tab);
       ask(tab, prompt, [], attachments);
     };
@@ -676,9 +687,11 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       select(id, selected === tab ? null : selected);
     }));
     input.onkeydown = enterToSend;
-    input.form.onsubmit = event => {
+    input.form.onsubmit = async event => {
       event.preventDefault();
       if (tab.controller) return tab.steering?.submit();
+      if (!await toolUI.picker().readyToSend() || selected !== tab || tab.controller) return;
+      if (!tab.branchID) tab.modelChoice = toolUI.picker().draftChoice();
       const value = input.value.trim();
       if (!value && !tab.draft.files.length) return;
       input.value = "";
@@ -821,6 +834,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
     messages.append(waiting);
     messages.scrollTop = messages.scrollHeight;
     tab.controller = new AbortController();
+    if (!tab.branchID && selected === tab) toolUI.picker().setStarting(true);
     refreshActivity();
     const updateAction = () => updateComposerAction(input, send, cancel, tab.controller && tab);
     input.oninput = updateAction;
@@ -866,13 +880,14 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
 
     try {
       const meta = {index: tab.index, prompt, parent_id: tab.parentID, branch_id: tab.branchID, revision: tab.revision};
+      if (!tab.branchID && tab.modelChoice) meta.model_choice = tab.modelChoice;
       if (!tab.branchID && tab.kind) meta.kind = tab.kind;
       if (!tab.branchID && tab.selection) meta.selection = tab.selection;
       let body = JSON.stringify(meta);
       const headers = files.length ? undefined : {"Content-Type": "application/json"};
       if (files.length) {
         body = new FormData();
-        for (const [name, value] of Object.entries(meta)) body.append(name, String(value));
+        for (const [name, value] of Object.entries(meta)) body.append(name, name === "model_choice" ? JSON.stringify(value) : String(value));
         for (const entry of files) body.append("files", entry.file);
       }
       const res = await api("/api/sessions/" + encodeURIComponent(id) + "/follow-up", {
@@ -897,6 +912,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
           if (part.branch_id) {
             accepted = true;
             tab.branchID = part.branch_id;
+            if (selected === tab && !popup.open && !editPopup?.open) toolUI.picker().activate(id, tab);
             const turnAttachments = part.attachments?.length ? part.attachments : preservedAttachments;
             const promptSource = fileSource(id, part.snapshot);
             if (part.attachments?.length) {
@@ -1022,6 +1038,7 @@ function createFollowUps(api, toolUI = {}, refreshActivity = () => {}) {
       tab.steering?.close();
       tab.steering = null;
       tab.controller = null;
+      if (!tab.branchID && selected === tab) toolUI.picker().setStarting(false);
       refreshActivity();
       cancel.onclick = null;
       input.oninput = null;

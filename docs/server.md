@@ -80,7 +80,9 @@ List each connection once in `qwork.toml`, using `[provider]` for the startup de
 
 Use **Manage providers** in the picker or Settings to add, edit, test, use or delete connections on localhost. Saving rewrites the affected provider section in the active configuration file and refreshes the catalog. If the file changed externally, restart before editing. Saved key file paths stay hidden. Select a credential source again when changing the endpoint. Deleting the active connection selects the default, with offline Echo available when the file has no providers left.
 
-The server saves each choice immediately in `.qwork/selection.json` under the workspace root. Other tabs refresh when focused. A saved choice takes precedence over the startup default while its provider is configured. Every send captures its settings for all model and tool rounds. **Default** lets the model choose its own reasoning effort. Ollama also offers **Off**. Echo has no thinking control. Available effort hints describe what the adapter sends, and individual model support depends on the endpoint.
+Settings controls the defaults for new chats. Each chat saves its own provider, model and thinking level in `.qwork/selection.json`. New follow-ups and edits copy the parent’s current choice unless you select another model in the prompt. Changes to an existing tab do not change its parent, children or siblings. Older conversations without a saved choice use the workspace default until you choose a model. Image generation and its approval setting stay shared. Other tabs refresh when focused. A saved choice takes precedence over the startup default while its provider is configured. Every send captures its settings for all model and tool rounds. **Default** lets the model choose its own reasoning effort. Ollama also offers **Off**. Echo has no thinking control. Available effort hints describe what the adapter sends, and individual model support depends on the endpoint.
+
+For a new session or the first follow-up turn, pass an optional `model_choice` object containing `provider`, `model` and `thinking_level`. In multipart follow-ups, encode it as JSON before the file parts.
 
 ## File attachments
 
@@ -127,7 +129,8 @@ Provider management requests require a loopback client and host, plus `X-Qwork-A
 | GET | `/` | web UI (embed) |
 | GET | `/app.js` `/style.css` | static assets (embed, `no-store`) |
 | GET | `/api/health` | `{ok, version, provider, model, time}` |
-| GET | `/api/config` | Active `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
+| GET, PUT | `/api/config?session=ID&branch=ID` | Read or save a conversation’s provider, model and thinking level. Omit `branch` for the main chat. |
+| GET | `/api/config` | Default `provider`, `model`, `thinking_level`, `recents`, public `providers` catalog, `listen`, and `max_steps` |
 | GET | `/api/provider-types`, `/api/providers` | Backend defaults and capabilities, or editable connections without key values, paths or variable names |
 | POST | `/api/providers`, `/api/providers/test` | Add a connection or test model discovery without saving |
 | GET | `/api/chatgpt/status` | Whether this directory currently has a usable local ChatGPT login (`{"signed_in": true\|false}`). |

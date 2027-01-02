@@ -23,13 +23,14 @@ import (
 )
 
 type followUpRequest struct {
-	BranchID  string `json:"branch_id"`
-	ParentID  string `json:"parent_id"`
-	Kind      string `json:"kind"`
-	Index     int    `json:"index"`
-	Revision  int    `json:"revision"`
-	Prompt    string `json:"prompt"`
-	Selection string `json:"selection,omitempty"`
+	ModelChoice *selection `json:"model_choice,omitempty"`
+	BranchID    string     `json:"branch_id"`
+	ParentID    string     `json:"parent_id"`
+	Kind        string     `json:"kind"`
+	Index       int        `json:"index"`
+	Revision    int        `json:"revision"`
+	Prompt      string     `json:"prompt"`
+	Selection   string     `json:"selection,omitempty"`
 }
 
 func branchTurnAttachments(turn sessions.BranchTurn) []string {
@@ -277,7 +278,22 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				return &statusError{http.StatusConflict, e}
 			}
 		}
-		branch, e = s.store.BeginBranchTurn(id, branch, prompt)
+		if branch.ID == "" {
+			e = s.settings.initializeChat(r.Context(), chatScope(id, branch.ParentID), in.ModelChoice, func() (string, error) {
+				var err error
+				branch, err = s.store.BeginBranchTurn(id, branch, prompt)
+				if err != nil {
+					return "", &statusError{409, err}
+				}
+				return chatScope(id, branch.ID), nil
+			})
+			if e != nil {
+				meta.Close()
+				return e
+			}
+		} else {
+			branch, e = s.store.BeginBranchTurn(id, branch, prompt)
+		}
 		scope := id + "/" + branch.ID
 		if e == nil && run == nil {
 			run, e = s.vault.Lease("run/"+scope, false)
@@ -323,6 +339,10 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 				in.ParentID = value
 			case "kind":
 				in.Kind = value
+			case "model_choice":
+				if err := json.Unmarshal([]byte(value), &in.ModelChoice); err != nil {
+					return err
+				}
 			case "selection":
 				in.Selection = value
 			case "index":
@@ -391,7 +411,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, id strin
 		lk.Unlock()
 	}
 	scope := id + "/" + branch.ID
-	choice, client, secrets := s.settings.capture()
+	choice, client, secrets := s.settings.capture(scope)
 	s.applyImageChoice(sessionTools, choice.Image)
 	sessionTools.BindImageHistory(history)
 	sessionTools.BindImageReferences(msg.Attachments)

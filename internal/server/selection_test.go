@@ -407,3 +407,113 @@ api_key_path = "private.key"
 		})
 	}
 }
+
+func TestPerChatAndFollowUpModels(t *testing.T) {
+	root := t.TempDir()
+	cfg := testConfig()
+	cfg.Providers = []config.Provider{{Name: "openai", Model: "alternate", APIKey: "local-test"}}
+	start := func() *Server {
+		t.Helper()
+		s, err := New(cfg, root, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	recorder := &followUpRecorder{}
+	s.settings.entry("openai").client = recorder
+	request := func(method, path, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if strings.HasSuffix(path, "/chat") {
+			r.Header.Set("Accept", "text/event-stream")
+		}
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	create := func() string {
+		t.Helper()
+		var out struct{ ID string }
+		if err := json.Unmarshal([]byte(request("POST", "/api/sessions", "{}", 200)), &out); err != nil || out.ID == "" {
+			t.Fatal(err)
+		}
+		return out.ID
+	}
+	first, second := create(), create()
+	main := "?session=" + first
+	chat := "/api/sessions/" + first
+	const alternate = `{"provider":"openai","model":"alternate","thinking_level":"high"}`
+	const echo = `{"provider":"echo","model":"echo","thinking_level":""}`
+	request("PUT", "/api/config"+main, alternate, 200)
+	request("POST", chat+"/chat", `{"prompt":"start"}`, 200)
+	if recorder.req.Model != "alternate" || recorder.req.ThinkingLevel != "high" {
+		t.Fatal("main used the wrong model or effort")
+	}
+	fork := func(body string) string {
+		t.Helper()
+		result := request("POST", chat+"/follow-up", body, 200)
+		var out struct {
+			ID string `json:"branch_id"`
+		}
+		if err := json.NewDecoder(strings.NewReader(result)).Decode(&out); err != nil || out.ID == "" {
+			t.Fatal(result)
+		}
+		return out.ID
+	}
+	firstBranch := fork(`{"index":1,"prompt":"inherited"}`)
+	secondBranch := fork(`{"index":1,"prompt":"override","model_choice":` + echo + `}`)
+	nested := fork(fmt.Sprintf(`{"index":0,"parent_id":%q,"prompt":"nested"}`, firstBranch))
+	branch := func(id string) string { return main + "&branch=" + id }
+	request("PUT", "/api/config"+branch(firstBranch), echo, 200)
+	request("PUT", "/api/config", alternate, 200)
+	request("PUT", "/api/config"+branch("missing"), echo, 404)
+	request("GET", "/api/config?session="+second+"&branch="+firstBranch, "", 404)
+	request("PUT", "/api/config"+main, `{"provider":"echo","model":"echo","image_choice":"off"}`, 400)
+	request("POST", chat+"/follow-up", `{"index":1,"prompt":"invalid","model_choice":{"provider":"missing","model":"x"}}`, 400)
+	if all, err := s.store.Branches(first); err != nil || len(all) != 3 {
+		t.Fatal("invalid choice created a branch", err)
+	}
+	s = start()
+	check := func(scope, want string) {
+		t.Helper()
+		var got selection
+		raw := request("GET", "/api/config"+scope, "", 200)
+		if strings.Contains(raw, first) || strings.Contains(raw, second) {
+			t.Fatal("config exposed other conversation IDs")
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		var expected selection
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if got != expected {
+			t.Fatalf("scope %s got %+v, want %+v", scope, got, expected)
+		}
+	}
+	check(main, alternate)
+	check("?session="+second, echo)
+	check(branch(firstBranch), echo)
+	check(branch(secondBranch), echo)
+	check(branch(nested), alternate)
+	check("?session="+create(), alternate)
+	result := request("POST", chat+"/follow-up", fmt.Sprintf(`{"branch_id":%q,"revision":1,"prompt":"continue"}`, firstBranch), 200)
+	if !strings.Contains(result, "echo: continue") {
+		t.Fatalf("wrong continuation: %s", result)
+	}
+	if raw := request("GET", "/api/context"+branch(firstBranch), "", 200); !strings.Contains(raw, `"provider":"echo"`) {
+		t.Fatal(raw)
+	}
+	request("DELETE", chat, "", 200)
+	data, err := os.ReadFile(s.settings.path)
+	if err != nil || bytes.Contains(data, []byte(first)) {
+		t.Fatal("orphaned selection", err)
+	}
+	check("?session="+second, echo)
+}

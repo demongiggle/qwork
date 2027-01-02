@@ -148,7 +148,7 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	choice, client, _ := s.settings.capture()
+	choice, client, _ := s.settings.capture(chatScope(sessionID, branchID))
 	st := s.computeContextStatus(r.Context(), choice.Provider, choice.Model, client, history, compaction, s.tools.EnabledSchemas())
 	writeJSON(w, 200, st)
 }

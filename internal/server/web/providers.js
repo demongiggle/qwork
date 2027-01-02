@@ -23,7 +23,7 @@ function providerLabel(p) {
 // form (Connection / Authentication) with inline validation. Saving
 // returns to the list with a persistent confirmation and the option to use
 // the provider right away, so the add/edit loop always ends somewhere useful.
-async function manageProviders(api, changed) {
+async function manageProviders(api, changed, picker = null) {
   const el = id => document.getElementById("pm-" + id);
   const dialog = document.getElementById("provider-manager");
   const form = el("form"), listView = el("list-view"), list = el("list"), scroll = el("scroll");
@@ -104,7 +104,7 @@ async function manageProviders(api, changed) {
   // --- Data ---
 
   async function loadData() {
-    const [listData, cfg, chatGPT] = await Promise.all([request("providers"), request("config"), request("chatgpt/status")]);
+    const [listData, cfg, chatGPT] = await Promise.all([request("providers"), picker ? picker.current() : request("config"), request("chatgpt/status")]);
     entries = listData;
     activeID = cfg.provider;
     chatGPTSignedIn = Boolean(chatGPT.signed_in);
@@ -156,13 +156,15 @@ async function manageProviders(api, changed) {
 
   async function useProvider(p) {
     await run(async () => {
-      const cfg = await request("config");
+      const cfg = picker ? picker.current() : await request("config");
       const entry = cfg.providers.find(x => x.name === p.id);
-      await request("config", "PUT", {
+      const next = {
         provider: p.id,
         model: entry?.default_model || p.model || "",
         thinking_level: entry?.default_thinking || p.thinking_level || "",
-      });
+      };
+      if (picker) await picker.use(next);
+      else await request("config", "PUT", next);
       await changed();
       await loadData();
       showListView({focusId: p.id});

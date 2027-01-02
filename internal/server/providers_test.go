@@ -127,7 +127,7 @@ func TestManageProviders(t *testing.T) {
 	}
 	call("GET", "providers", nil, 200)
 	call("PUT", "config", map[string]string{"provider": "work", "model": "work-model"}, 200)
-	choice, client, secrets := s.settings.capture()
+	choice, client, secrets := s.settings.capture("")
 	if choice.Provider != "work" || client.Name() != "opencode-go" || !strings.Contains(strings.Join(secrets, ","), "work-secret") {
 		t.Fatal("wrong active client or redaction values")
 	}

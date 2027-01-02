@@ -43,7 +43,7 @@ Multiple connections with separate credentials, model lists, and thinking levels
 
 ### Adding providers in the web UI
 
-Open **Settings → Chat → Manage providers**, or **Manage providers** in the model picker. Choose **Add provider**, select the provider type, and optionally enter a display name; qwork generates the connection ID automatically. For Ollama you can choose **No API key**. Choose **API key (OS credential store)** to enter a key directly, or **API key file** to enter a path. Check the endpoint before entering a key. Adding a provider sends the key to that endpoint for model discovery. Click **Add provider** to test the connection and save it. qwork uses the provider's default model if available, or the first model returned, with the default thinking level. Changes apply without a restart.
+Open **Settings → New chat defaults → Manage providers**, or **Manage providers** in the model picker. Choose **Add provider**, select the provider type, and optionally enter a display name; qwork generates the connection ID automatically. For Ollama you can choose **No API key**. Choose **API key (OS credential store)** to enter a key directly, or **API key file** to enter a path. Check the endpoint before entering a key. Adding a provider sends the key to that endpoint for model discovery. Click **Add provider** to test the connection and save it. qwork uses the provider's default model if available, or the first model returned, with the default thinking level. Changes apply without a restart.
 
 The manager writes to `qwork.toml` (or the file passed with `-config`) and saves only a file path or an opaque `api_key_ref`. Relative paths start in the configuration file's directory.
 

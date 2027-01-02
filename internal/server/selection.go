@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/DemonGiggle/qwork/internal/config"
 	"github.com/DemonGiggle/qwork/internal/llm"
+	"github.com/DemonGiggle/qwork/internal/sessions"
 	"github.com/DemonGiggle/qwork/internal/tools"
 )
 
@@ -34,6 +36,20 @@ type selectionState struct {
 	selection
 	Image   string        `json:"image_choice,omitempty"`
 	Recents []modelChoice `json:"recents"`
+}
+
+// Keep other conversations out of public config responses. The empty scope
+// names the default, a session ID names its main chat, and id/branch a fork.
+type selectionFile struct {
+	selectionState
+	Chats map[string]selection `json:"chats,omitempty"`
+}
+
+func chatScope(id, branch string) string {
+	if branch == "" {
+		return id
+	}
+	return id + "/" + branch
 }
 
 type providerEntry struct {
@@ -62,6 +78,7 @@ type webSettings struct {
 	path           string
 	mu             sync.RWMutex
 	state          selectionState
+	chats          map[string]selection
 	catalogs       map[string]*modelLookup
 	contextWindows map[modelChoice]int
 }
@@ -135,12 +152,18 @@ func newWebSettings(cfg config.Config, path string) (*webSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	saved := selectionState{ConfirmImages: true}
+	saved := selectionFile{selectionState: selectionState{ConfirmImages: true}}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return nil, fmt.Errorf("read web selection %s: %w", path, err)
 	}
 	if settings.validateSettings(saved.selection) == nil {
 		settings.state.selection = saved.selection
+	}
+	settings.chats = saved.Chats
+	for key, choice := range settings.chats {
+		if settings.validateSettings(choice) != nil {
+			delete(settings.chats, key)
+		}
 	}
 	settings.state.Image = saved.Image
 	settings.state.ConfirmImages = saved.ConfirmImages
@@ -266,18 +289,33 @@ func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
 	writeModels(w, r, p.client, models)
 }
 
-func (w *webSettings) snapshot() selectionState {
+func (w *webSettings) snapshot() selectionState { return w.forChat("") }
+
+func (w *webSettings) forChat(scope string) selectionState {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.state // recents are replaced, never modified in place
+	state := w.state
+	if choice, ok := w.chats[scope]; ok {
+		state.selection = choice
+	}
+	return state
 }
 
 // Call after validating the provider, model, and effort.
-func (w *webSettings) save(s selection, image *string, confirmImages *bool) (selectionState, error) {
+func (w *webSettings) save(scope string, s selection, image *string, confirmImages *bool) (selectionState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	next := w.state
-	next.selection = s
+	chats := w.chats
+	if scope == "" {
+		next.selection = s
+	} else {
+		chats = maps.Clone(chats)
+		if chats == nil {
+			chats = make(map[string]selection)
+		}
+		chats[scope] = s
+	}
 	next.Recents = []modelChoice{s.modelChoice}
 	if confirmImages != nil {
 		next.ConfirmImages = *confirmImages
@@ -291,28 +329,46 @@ func (w *webSettings) save(s selection, image *string, confirmImages *bool) (sel
 			break
 		}
 	}
-	return w.persist(next)
+	if err := w.persist(next, chats); err != nil {
+		return selectionState{}, err
+	}
+	next.selection = s
+	return next, nil
 }
 
-func (w *webSettings) persist(next selectionState) (selectionState, error) {
+func (w *webSettings) forgetChat(id string) error {
+	w.catalogMu.RLock()
+	defer w.catalogMu.RUnlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	next := maps.Clone(w.chats)
+	maps.DeleteFunc(next, func(key string, _ selection) bool { return key == id || strings.HasPrefix(key, id+"/") })
+	if len(next) == len(w.chats) {
+		return nil
+	}
+	return w.persist(w.state, next)
+}
+
+func (w *webSettings) persist(next selectionState, chats map[string]selection) error {
 	f, err := os.CreateTemp(filepath.Dir(w.path), "selection-*.tmp")
 	if err != nil {
-		return selectionState{}, err
+		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(next)
+	err = json.NewEncoder(f).Encode(selectionFile{next, chats})
 	closeErr := f.Close()
 	if err != nil {
-		return selectionState{}, err
+		return err
 	}
 	if closeErr != nil {
-		return selectionState{}, closeErr
+		return closeErr
 	}
 	if err := os.Rename(f.Name(), w.path); err != nil {
-		return selectionState{}, err
+		return err
 	}
 	w.state = next
-	return next, nil
+	w.chats = chats
+	return nil
 }
 
 // ActiveSelection reports the effective web settings, including a restored choice.
@@ -321,14 +377,105 @@ func (s *Server) ActiveSelection() (provider, model, thinking string) {
 	return choice.Provider, choice.Model, choice.ThinkingLevel
 }
 
+// Validate against the same catalog used to commit the choice. Discovery may
+// block, so release the catalog lock and recheck the entry after the lookup.
+func (w *webSettings) withChoice(ctx context.Context, scope string, choice selection, commit func(selection) error) error {
+	var checked *providerEntry
+	for {
+		w.catalogMu.RLock()
+		if err := w.validateSettings(choice); err != nil {
+			w.catalogMu.RUnlock()
+			return err
+		}
+		p := w.entry(choice.Provider)
+		checkModel := choice.Model != p.DefaultModel && choice.modelChoice != w.forChat(scope).modelChoice
+		checkEffort := p.Type == "chatgpt" && choice.ThinkingLevel != ""
+		if p == checked || !(checkModel || checkEffort) {
+			defer w.catalogMu.RUnlock()
+			return commit(choice)
+		}
+		lookup := w.lookupModels(p)
+		w.catalogMu.RUnlock()
+		ids, err := lookup.wait(ctx)
+		if err != nil {
+			return &statusError{502, fmt.Errorf("could not load models from %s", p.Name)}
+		}
+		if checkEffort {
+			l, ok := p.client.(effortCatalog)
+			if !ok || !slices.Contains(l.ThinkingLevels()[choice.Model], choice.ThinkingLevel) {
+				choice.ThinkingLevel = ""
+			}
+		}
+		if checkModel && !slices.Contains(ids, choice.Model) {
+			return fmt.Errorf("unknown model %q for %s", choice.Model, p.Name)
+		}
+		checked = p
+	}
+}
+
+func writeChoiceError(w http.ResponseWriter, err error) {
+	var se *statusError
+	if errors.As(err, &se) {
+		writeErr(w, se.code, err)
+		return
+	}
+	writeErr(w, 400, err)
+}
+
+// Snapshot the parent when a chat or fork is created, without rediscovering
+// an already selected model. Explicit overrides use normal picker validation.
+func (w *webSettings) initializeChat(ctx context.Context, parent string, override *selection, create func() (string, error)) error {
+	commit := func(choice selection) error {
+		scope, err := create()
+		if err != nil {
+			return err
+		}
+		if _, err = w.save(scope, choice, nil, nil); err != nil {
+			return &statusError{500, errors.New("could not save chat model")}
+		}
+		return nil
+	}
+	if override != nil {
+		return w.withChoice(ctx, parent, *override, commit)
+	}
+	w.catalogMu.RLock()
+	defer w.catalogMu.RUnlock()
+	return commit(w.forChat(parent).selection)
+}
+
 func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	id, branch := r.URL.Query().Get("session"), r.URL.Query().Get("branch")
+	scope := chatScope(id, branch)
+	if scope != "" {
+		if sessions.ValidateID(id) != nil {
+			writeErr(w, 400, errors.New("invalid session"))
+			return
+		}
+		lease, err := s.vault.Lease("session/"+id, false, true)
+		if err != nil {
+			writeErr(w, 409, err)
+			return
+		}
+		defer lease.Close()
+		if _, err = s.store.Get(id); err != nil {
+			writeErr(w, 404, err)
+			return
+		}
+		if branch != "" {
+			all, err := s.store.Branches(id)
+			if err != nil || !slices.ContainsFunc(all, func(b sessions.Branch) bool { return b.ID == branch }) {
+				writeErr(w, 404, errors.New("unknown follow-up"))
+				return
+			}
+		}
+	}
 	var state selectionState
 	var providers []providerEntry
 	switch r.Method {
 	case http.MethodGet:
 		s.settings.catalogMu.RLock()
-		state = s.settings.snapshot()
+		state = s.settings.forChat(scope)
 		providers = s.settings.providers
 		s.settings.catalogMu.RUnlock()
 	case http.MethodPut:
@@ -351,49 +498,22 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, fmt.Errorf("image model unavailable"))
 			return
 		}
-		var checked *providerEntry
-		for {
-			s.settings.catalogMu.RLock()
-			if err := s.settings.validateSettings(choice); err != nil {
-				s.settings.catalogMu.RUnlock()
-				writeErr(w, 400, err)
-				return
-			}
-			p := s.settings.entry(choice.Provider)
-			checkModel := choice.Model != p.DefaultModel && choice.modelChoice != s.settings.snapshot().modelChoice
-			checkEffort := p.Type == "chatgpt" && choice.ThinkingLevel != ""
-			if p != checked && (checkModel || checkEffort) {
-				lookup := s.settings.lookupModels(p)
-				name := p.Name
-				s.settings.catalogMu.RUnlock()
-				ids, err := lookup.wait(r.Context())
-				if err != nil {
-					writeErr(w, 502, fmt.Errorf("could not load models from %s", name))
-					return
-				}
-				if checkEffort {
-					l, ok := p.client.(effortCatalog)
-					if !ok || !slices.Contains(l.ThinkingLevels()[choice.Model], choice.ThinkingLevel) {
-						// A provider default or older tab can carry a stale effort.
-						choice.ThinkingLevel = ""
-					}
-				}
-				if checkModel && !slices.Contains(ids, choice.Model) {
-					writeErr(w, 400, fmt.Errorf("unknown model %q for %s", choice.Model, name))
-					return
-				}
-				checked = p
-				continue
-			}
-			state, err = s.settings.save(choice, request.Image, request.ConfirmImages)
+		if scope != "" && (request.Image != nil || request.ConfirmImages != nil) {
+			writeErr(w, 400, errors.New("image settings are workspace-wide"))
+			return
+		}
+		err = s.settings.withChoice(r.Context(), scope, choice, func(valid selection) error {
+			state, err = s.settings.save(scope, valid, request.Image, request.ConfirmImages)
 			providers = s.settings.providers
-			s.settings.catalogMu.RUnlock()
 			if err != nil {
 				s.log.Storef("save web selection: %v", err)
-				writeErr(w, 500, fmt.Errorf("could not save the web selection"))
-				return
+				return &statusError{500, errors.New("could not save the web selection")}
 			}
-			break
+			return nil
+		})
+		if err != nil {
+			writeChoiceError(w, err)
+			return
 		}
 		if request.ConfirmImages != nil && *request.ConfirmImages {
 			s.mu.Lock()
@@ -469,9 +589,9 @@ func (s *Server) applyImageChoice(reg *tools.Registry, choice string) {
 	reg.ConfigureImages(cfg)
 }
 
-func (w *webSettings) capture() (selectionState, llm.Provider, []string) {
+func (w *webSettings) capture(scope string) (selectionState, llm.Provider, []string) {
 	w.catalogMu.RLock()
 	defer w.catalogMu.RUnlock()
-	choice := w.snapshot()
+	choice := w.forChat(scope)
 	return choice, w.entry(choice.Provider).client, w.config.ProviderSecrets()
 }

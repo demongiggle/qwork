@@ -76,7 +76,7 @@ Use 1–64 lowercase letters, digits, underscores or hyphens for an ID, starting
 
 Without a stored key or key file, chat providers can read their standard environment variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY` or `QWORK_API_KEY`, and `OLLAMA_API_KEY`). Set `auth = "none"` to disable this fallback for unauthenticated Ollama. Only use trusted endpoints. Testing requests the model list with the selected credentials and sends no chat prompt.
 
-Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. The latest web choice is shared across chats and saved under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
+Click the provider/model pill or press **Ctrl/Cmd+P** in the composer to switch. Each chat and follow-up saves its own choice under the workspace’s `.qwork/`. A running reply keeps the settings it started with. CLI prompts use the configured default and command-line flags.
 
 
 ## Providers
@@ -165,8 +165,9 @@ Auto `mkdir .qwork/sessions`. Same-origin, no auth, bind `127.0.0.1` by default.
 ```text
 GET  /, /app.js, /style.css      embedded UI (vanilla JS, no CDN)
 GET  POST /api/achievements       read progress / submit local web actions
-GET  /api/health, /api/config    active web selection and public config
-PUT  /api/config                 select provider, model and thinking_level for web chats
+GET  /api/health, /api/config    new chat defaults and public config
+PUT  /api/config                 set new chat defaults and workspace image settings
+GET  PUT /api/config?session=ID   chat selection, add &branch=ID for a follow-up
 GET  POST /api/sessions           list newest-first / create
 GET  DELETE /api/sessions/{id}    {id} = [A-Za-z0-9_-]; DELETE also removes workspace/{id}/ & tmp/{id}/
 POST /api/sessions/{id}/rename
